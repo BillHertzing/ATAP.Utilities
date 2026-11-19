@@ -188,6 +188,104 @@ and consumer evidence must be materialized on both hosts, acknowledgements must
 reach Verified, and a fresh scheduled comparison must pass before Task 15.100.i
 or Task 15.167.c can close.
 
+## WinGet inventory preparation (unreleased)
+
+The November 18 source preparation adds WinGet inventory to the package collector.
+It has not been built, released, installed, or exercised by a scheduled account.
+The manifest/version files remain unchanged; select a fresh unused version before
+the separately approved release. None of this source work authorizes a host change.
+
+The collector first queries `Microsoft.WinGet.Client\Get-WinGetPackage -Source winget`
+and reads `InstalledVersion`. If that command is unavailable, it selects the newest
+valid Microsoft-signed x64 DesktopAppInstaller `winget.exe` under the explicit
+`C:\Program Files\WindowsApps` root. It never uses the PATH alias or parses a
+localized `winget list` table. The fallback exports JSON with the winget source,
+installed versions and interactivity disabled. It does not accept agreements,
+repair sources, install clients or change permissions. Each export is retained in
+a unique directory beneath the audit's `StatePath\_generated\WinGetInventory`;
+that is operational audit scratch, separate from repository verification evidence.
+Scheduled-account access to the client and export root still requires live proof.
+
+The review correction gives the fallback a default 60-second export-process wait
+(`ExportTimeoutSeconds`, 1–300). Both redirected streams start draining before
+that wait. A timeout returns `AuditError=WinGetExportTimeout;LimitSeconds=N`, attempts
+to stop only that invocation's owned process tree, and uses finite 2-second cleanup
+and stream waits. Completion is never inferred from a failed stop. A separate
+`ExportDiagnostic.json` retains timeout/cleanup flags and separate stdout/stderr
+prefixes (at most 4096 characters each). No generic native/Chocolatey helper is
+changed. Module-query, filesystem and OS call latency are not a hard wall-clock SLA.
+These process behaviors have mocked coverage; no real WinGet timeout was induced.
+
+Export roots and every child output path are canonicalized before any write, then
+checked against the exact `_generated` directory boundary. A cancelled boundary
+such as `_generated\..\outside` or sibling `_generated-other` is refused. Exported
+identifiers and versions must be actual nonempty scalar strings before conversion;
+booleans, numbers, arrays, objects and nulls cannot become successful inventory.
+A single opaque string version remains supported.
+
+Every returned package, including packages outside the ownership allowlist, emits:
+
+- `PackageManager/Machine/WinGet/<normalized-id>`: newest returned installed version.
+- `PackageManager/Machine/WinGet/<normalized-id>/Installed`: unique versions in
+  ascending order, joined with `;`.
+- `PackageManagerStatus/Machine/WinGet`: `Available;PackageCount=N`,
+  `<not-installed>` or `AuditError=...`.
+
+Numeric dotted versions and prereleases are ordered numerically. Unknown/missing
+versions, colliding normalized IDs, malformed exports and distinct unorderable
+version strings fail collection explicitly. An empty successful query emits a
+status row with count zero. Inventory is limited to packages correlated with the
+winget source and visible to the running identity. The `Machine` comparison label
+does not establish machine-only installer scope, original installer ownership,
+complete .NET disk coverage or service-account health.
+
+Journal categories remain unchanged. The SQLite keys use category `PackageManager`
+and items `Machine/WinGet/sqlite-sqlite` and
+`Machine/WinGet/sqlite-sqlite/Installed`. `SQLite.SQLite` remains the installer's
+identifier. Chocolatey's separate item is `Machine/Chocolatey/sqlite`. Each item
+needs its own matching declaration. Existing dotted journal items are preserved;
+they are not silently rewritten or treated as canonical matches. No live journal
+entry was read or appended by this preparation.
+
+`Update-HostPackageFromDriftReport` now refuses every unsupported manager, including
+WinGet, before any report/package/credential/remoting work. Chocolatey remediation
+also requires an explicit validated ownership contract; it never defaults to an
+empty denylist. The proposed contract is:
+
+```powershell
+$ownership = @{
+  WinGet = @('SQLite.SQLite', 'PDQ.PDQInventory')
+  ChocolateyExcluded = @('^sqlite$', '^pdq-inventory$')
+}
+```
+
+Supply it as `-ManagerOwnership`, or explicitly select
+`-UseRegisteredManagerOwnership` to consume the value of an actually registered
+root and nested manager fields from global settings. The two
+inputs cannot be combined, and there is no automatic settings fallback. This module
+does not declare keys or create an IAC policy. C2247 selects
+`settings[configRootKeys['PackageOwnershipConfigRootKey']]` as the root, schema field
+`configRootKeys['PackageOwnershipSchemaVersionConfigRootKey']` (integer schema 1),
+and nested ownership field
+`configRootKeys['PackageOwnershipManagerOwnershipConfigRootKey']`. The proposed
+values are `PackageOwnership`, `SchemaVersion` and `ManagerOwnership`, respectively.
+A flat top-level `settings['ManagerOwnership']` is never consumed. Those configuration
+files are owned separately by Claude Senior Dev For Scope Creep (C2245/C2247);
+their publication and deployed consumption remain separate prerequisites.
+Invalid/missing policy refuses remediation;
+matching excluded packages return `OwnedByOtherManager`, even when explicitly
+selected or previewed. Only `PowerShell.7` is accepted for later remote remediation.
+All unfiltered-remediation, Chocolatey-record-removal, broker, build, installation
+and task-change holds remain. The future WinGet installer/broker is a separate slice.
+
+The three new `WinGetPreparation` test files dot-source only the selected functions
+and mock client/export/package/credential/remoting boundaries. They do not build or
+import the module, query a live package manager, or change tasks. Existing full-suite
+fixtures need explicit ownership input and mocked WinGet collection before a later
+release run. The excluded dirty StatePath fixtures remain untouched. Per-host SQLite
+hash/PATH/pin findings and equal-but-wrong policy reporting are still separate work;
+these inventory/key checks do not establish that Phase C may proceed.
+
 ## Coverage boundary
 
 The audit covers the surfaces explicitly emitted by `Invoke-ParityAudit`: operating

@@ -1,5 +1,20 @@
 # Release Notes — ATAP.Utilities.SystemParityMonitor.PowerShell
 
+## 0.1.36
+
+- Inventory WinGet packages through the module-qualified Microsoft.WinGet.Client command or
+  a validated Microsoft-signed x64 WindowsApps client. Emit status, normalized newest-version
+  and distinct installed-version surfaces, with bounded native waiting and diagnostics.
+- Keep inventory output beneath the supplied generated state root and reject malformed
+  package identities, versions, escaped paths and ambiguous inventory results.
+- Refuse unsupported remediation managers before side effects. Apply explicit WinGet ownership
+  and Chocolatey exclusions; registered ownership is an opt-in using the agreed nested
+  PackageOwnership schema and ConfigRootKeys 0.1.20. Preserve existing journal key semantics.
+- Integrate legacy package-manager and administrator fixtures with deterministic WinGet and
+  ownership mocks. Retain the owned Cloud Files fixture checks in the full unit selection.
+- SQLite absolute policy, scheduled-audit activation and migration acceptance are separate
+  follow-up work. Installing this module does not repoint or register scheduled tasks.
+
 ## 0.1.35
 
 - Combine the consumer-probe refresh feature and its single-module test bootstrap with the

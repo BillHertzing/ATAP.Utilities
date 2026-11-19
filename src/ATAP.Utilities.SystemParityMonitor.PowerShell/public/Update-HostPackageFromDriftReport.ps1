@@ -10,10 +10,10 @@
   upgrade actions.
 
   Execution strategy:
-    - If the target host is the local computer ($env:COMPUTERNAME), choco is
+    - If the target host is the local computer ([Environment]::MachineName), choco is
       invoked directly in the local elevated process.
     - If the target host is remote, PowerShell 7 remoting (with the managed
-      profiled endpoint, e.g. 'ATAP.PS7.Profiled' or 'PowerShell.7') is used
+      endpoint 'PowerShell.7') is used
       under the svcAnsibleAdmin identity to invoke choco on that remote host.
 
 .PARAMETER ReportPath
@@ -21,8 +21,17 @@
   'C:\ProgramData\ATAP\ParityState\DriftReport.utat022.utat01.20260915T093007Z.md').
 
 .PARAMETER PackageManager
-  Package manager to target. Defaults to 'Chocolatey'. Prepared for extension
-  to 'WinGet', 'PowerShellGet', 'npm', 'pip', and 'NuGet'.
+  Package manager to target. Only Chocolatey remediation is implemented.
+  WinGet, PowerShellGet, npm, pip and NuGet are refused before report/package access.
+
+.PARAMETER ManagerOwnership
+  Explicit WinGet and ChocolateyExcluded arrays. Missing/invalid
+  ownership refuses remediation. Excluded packages return OwnedByOtherManager.
+
+.PARAMETER UseRegisteredManagerOwnership
+  Explicit opt-in to the already registered
+  PackageOwnershipManagerOwnershipConfigRootKey settings value instead of
+  ManagerOwnership. No automatic global-settings fallback is performed.
 
 .PARAMETER TargetHosts
   Optional list of hostnames to restrict remediation to. Defaults to all hosts
@@ -34,7 +43,7 @@
 
 .PARAMETER ConfigurationName
   PowerShell remoting session configuration endpoint name. Defaults to
-  'ATAP.PS7.Profiled' with fallback to 'PowerShell.7'.
+  'PowerShell.7'. No fallback endpoint is used.
 
 .PARAMETER Credential
   Explicit PSCredential for remote execution. If omitted, the function attempts
@@ -55,7 +64,7 @@
     - PackageName     [string]
     - CurrentVersion  [string]
     - TargetVersion   [string]
-    - Action          [string] ('LocalInstall' | 'LocalUpgrade' | 'RemoteInstall' | 'RemoteUpgrade' | 'UpToDate' | 'Skipped')
+    - Action          [string] ('LocalInstall' | 'LocalUpgrade' | 'RemoteInstall' | 'RemoteUpgrade' | 'UpToDate' | 'Skipped' | 'OwnedByOtherManager')
     - Success         [bool]
     - Output          [string]
     - Error           [string]
@@ -104,7 +113,12 @@ function Update-HostPackageFromDriftReport {
     [string[]]$PackageNames,
 
     [Parameter(Mandatory = $false)]
-    [string]$ConfigurationName = 'ATAP.PS7.Profiled',
+    [ValidateSet('PowerShell.7')]
+    [string]$ConfigurationName = 'PowerShell.7',
+
+    [object]$ManagerOwnership,
+
+    [switch]$UseRegisteredManagerOwnership,
 
     [Parameter(Mandatory = $false)]
     [PSCredential]$Credential,
@@ -123,6 +137,11 @@ function Update-HostPackageFromDriftReport {
     if (-not (Test-ParityAdministrator -ErrorAction Stop)) {
       throw [System.UnauthorizedAccessException]::new('Update-HostPackageFromDriftReport requires Administrator rights, including WhatIf. Use an already elevated session.')
     }
+
+    if ($PackageManager -ine 'Chocolatey') {
+      throw [NotSupportedException]::new("Package manager '$PackageManager' has no supported remediation implementation. No package command was admitted.")
+    }
+    $ownership = Get-ParityManagerOwnership -ManagerOwnership $ManagerOwnership -UseRegisteredSettings:$UseRegisteredManagerOwnership -ErrorAction Stop
 
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.SystemParityMonitor.PowerShell'
@@ -247,18 +266,35 @@ function Update-HostPackageFromDriftReport {
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Found $($driftRecords.Count) drifted '$PackageManager' package entries in report."
 
     # ── Execution Plan Formulation ─────────────────────────────────────────
-    $localComputerName = $env:COMPUTERNAME.ToLowerInvariant()
+    $localComputerName = [Environment]::MachineName.ToLowerInvariant()
     $remediationResults = [System.Collections.Generic.List[PSCustomObject]]::new()
 
     foreach ($record in $driftRecords) {
       $pkg = $record.PackageName
       $targetVersion = $record.LatestVersion
 
+      # Apply even to explicitly selected packages and WhatIf. Never substitute
+      # a Chocolatey action for a package owned by WinGet or another manager.
+      $excluded = $false
+      foreach ($pattern in $ownership.ExclusionPatterns) {
+        if ($pattern.IsMatch($pkg)) { $excluded = $true; break }
+      }
+
       foreach ($hostEntry in $record.HostVersions.GetEnumerator()) {
         $targetHost = $hostEntry.Key.ToLowerInvariant()
         $currentVersion = $hostEntry.Value
 
         if ($TargetHosts -and ($TargetHosts -notcontains $targetHost)) {
+          continue
+        }
+
+        if ($excluded) {
+          $remediationResults.Add([PSCustomObject]@{
+            HostName = $targetHost; PackageManager = $PackageManager; PackageName = $pkg
+            CurrentVersion = $currentVersion; TargetVersion = $targetVersion
+            Action = 'OwnedByOtherManager'; Success = $false
+            Output = 'Refused by ManagerOwnership.ChocolateyExcluded; no package operation admitted.'; Error = 'OwnedByOtherManager'
+          })
           continue
         }
 

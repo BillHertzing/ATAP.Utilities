@@ -7,9 +7,9 @@ Writes a local parity audit JSON snapshot.
 Captures deterministic host parity surfaces into a timestamped JSON snapshot in
 ParityState. The scope includes OS, PowerShell, selected service state, SMB shares,
 ParityState files, SQL instance/version/login/permission/Agent-job/endpoint/path
-surfaces, and Chocolatey, pip, npm, and NuGet-managed package versions. Packages
-with the same normalized name under multiple managers produce action-required
-conflict surfaces.
+surfaces, and Chocolatey, WinGet, pip, npm, and NuGet-managed package versions.
+The existing cross-manager normalized-name conflict check covers Chocolatey,
+pip, npm and NuGet. WinGet catalog correlation is inventory, not ownership proof.
 
 .PARAMETER StatePath
 Local ParityState folder where the snapshot is written.
@@ -120,7 +120,7 @@ Invoke-ParityAudit -StatePath C:\ProgramData\ATAP\ParityState -HostName utat022
         $surfaces.Add($sqlSurface)
       }
 
-      foreach ($packageSurface in @(Get-PackageManagerParitySurfaces -HostName $HostName -PackageManagerProfiles $PackageManagerProfiles)) {
+      foreach ($packageSurface in @(Get-PackageManagerParitySurfaces -HostName $HostName -PackageManagerProfiles $PackageManagerProfiles -WinGetExportRoot (Join-Path $StatePath '_generated/WinGetInventory'))) {
         $surfaces.Add($packageSurface)
       }
 

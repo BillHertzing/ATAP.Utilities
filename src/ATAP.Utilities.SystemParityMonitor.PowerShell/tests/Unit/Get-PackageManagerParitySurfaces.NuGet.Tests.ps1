@@ -19,6 +19,9 @@ BeforeAll {
 
 Describe 'Get-PackageManagerParitySurfaces NuGet parsing' -Tag 'Unit', 'ParityNuGet' {
   BeforeEach {
+    Mock Get-WinGetParitySurfaces -ModuleName 'ATAP.Utilities.SystemParityMonitor.PowerShell' {
+      [pscustomobject]@{ Category = 'PackageManagerStatus'; Item = 'Machine/WinGet'; Value = '<not-installed>'; Source = 'Fixture only' }
+    }
     $script:profiles = @(
       [pscustomobject]@{
         Identity = 'ATAP\Developer'

@@ -1,3 +1,18 @@
+function Get-OwnedParityFixtureReparseTag {
+  param([string] $Path)
+
+  try {
+    $fsutil = Join-Path ([Environment]::SystemDirectory) 'fsutil.exe'
+    $metadata = & $fsutil reparsepoint query $Path 2>&1
+    if ($global:LASTEXITCODE -ne 0) { return }
+  } catch {
+    return
+  }
+  $headers = [regex]::Matches(($metadata -join [Environment]::NewLine),
+    '(?im)^Reparse Tag Value\s*:\s*(0x[0-9a-f]+)\s*$')
+  if ($headers.Count -eq 1) { $headers[0].Groups[1].Value }
+}
+
 function Invoke-OwnedParityTestFixture {
   <#
   .SYNOPSIS
@@ -26,6 +41,10 @@ function Invoke-OwnedParityTestFixture {
     Explicit named state/input/output paths, each strictly beneath this case.
   .PARAMETER HostNames
     Explicit named host arguments, restricted to fixture-left/fixture-right.
+  .PARAMETER IsolatedDesktopAudit
+    Explicit opt-in at Create, Validate and Remove for the same owned case.
+    Requires only the fixed desktop audit OutputPath and fixture-left HostName.
+    Allows verified Cloud Files tags on the marker and final output files.
   .OUTPUTS
     PSCustomObject containing status and normalized paths; never production state.
   .EXAMPLE
@@ -45,7 +64,8 @@ function Invoke-OwnedParityTestFixture {
     [AllowNull()][AllowEmptyString()][string] $CaseId,
     [AllowNull()][AllowEmptyString()][string] $OwnerToken,
     [AllowNull()][hashtable] $Paths = @{},
-    [AllowNull()][hashtable] $HostNames = @{}
+    [AllowNull()][hashtable] $HostNames = @{},
+    [switch] $IsolatedDesktopAudit
   )
 
   begin {
@@ -160,6 +180,25 @@ function Invoke-OwnedParityTestFixture {
         [pscustomobject]@{ Path = $directory; CreationTicks = $item.CreationTimeUtc.Ticks }
       }
     }
+    $assertCaseFileReparse = {
+      param($Item, [string] $Path, [string] $StrictError)
+      if (-not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+      if (-not $IsolatedDesktopAudit -or $Item -isnot [IO.FileInfo] -or $Item.PSIsContainer -or
+        -not [StringComparer]::OrdinalIgnoreCase.Equals($Item.FullName, $Path) -or
+        (-not [StringComparer]::OrdinalIgnoreCase.Equals($Path, $markerPath) -and
+         -not [StringComparer]::OrdinalIgnoreCase.Equals($Path, $desktopOutputPath))) {
+        throw $StrictError
+      }
+
+      try { $target = $Item.ResolveLinkTarget($false) } catch {
+        throw "Cannot verify isolated desktop audit file link identity at '$Path'."
+      }
+      if ($null -ne $target) { throw "Isolated desktop audit file is redirected at '$Path'." }
+      $tag = Get-OwnedParityFixtureReparseTag -Path $Path
+      if ($tag -isnot [string] -or $tag -notmatch '\A0x9000[0-9a-f]01a\z') {
+        throw "Isolated desktop audit file has an unsupported or unavailable reparse tag at '$Path'."
+      }
+    }
     $assertOwned = {
       if (-not $registry.ContainsKey($caseRoot)) {
         throw 'No process registry ownership exists; a marker cannot authorize adoption.'
@@ -169,6 +208,11 @@ function Invoke-OwnedParityTestFixture {
         $entry.OwnerToken -cne $owner -or $entry.Status -ne 'Active' -or
         -not [StringComparer]::OrdinalIgnoreCase.Equals($entry.RepositoryRoot, $repo)) {
         throw 'Process registry identity or fixture state does not match this owner.'
+      }
+      $registeredDesktopAudit = $entry.PSObject.Properties['IsolatedDesktopAudit']
+      if (($null -ne $registeredDesktopAudit -and $registeredDesktopAudit.Value -isnot [bool]) -or
+        [bool]($null -ne $registeredDesktopAudit -and $registeredDesktopAudit.Value) -ne $IsolatedDesktopAudit.IsPresent) {
+        throw 'Isolated desktop audit opt-in does not match the fixture registration.'
       }
       $currentChain = @(& $readDirectoryChain $caseRoot $true)
       if ($currentChain.Count -ne $entry.Ancestors.Count) {
@@ -181,11 +225,10 @@ function Invoke-OwnedParityTestFixture {
         }
       }
       $markerItem = (& $readLiteralEntry $markerPath $false).Item
-      if ($markerItem.PSIsContainer -or
-        ($markerItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-        $markerItem.Length -gt 2048) {
+      if ($markerItem.PSIsContainer -or $markerItem.Length -gt 2048) {
         throw 'Ownership marker is not the expected ordinary bounded file.'
       }
+      & $assertCaseFileReparse $markerItem $markerPath 'Ownership marker is not the expected ordinary bounded file.'
       $marker = Get-Content -LiteralPath $markerPath -Raw -Encoding utf8 -ErrorAction Stop
       if ($marker -cne $entry.MarkerJson) { throw 'Ownership marker is missing, foreign or tampered.' }
       # Recheck every requested destination's existing ancestors. Future suites
@@ -201,6 +244,9 @@ function Invoke-OwnedParityTestFixture {
             $targetItem = $destinationState.Item
             if ($targetItem.PSObject.Properties['LinkType'] -and $targetItem.LinkType -in @('Junction', 'SymbolicLink')) {
               throw 'Requested fixture destination is an unexpected link.'
+            }
+            if ($IsolatedDesktopAudit) {
+              & $assertCaseFileReparse $targetItem $destination 'Unexpected reparse-tagged audit destination.'
             }
           }
         }
@@ -264,6 +310,13 @@ function Invoke-OwnedParityTestFixture {
           throw 'Host arguments must be named fixed fixture identifiers, never path fragments.'
         }
       }
+      $desktopOutputPath = Join-Path $caseRoot 'ParityIsolatedDesktopAuditResult.json'
+      if ($IsolatedDesktopAudit -and
+        ($normalizedPaths.Count -ne 1 -or -not $normalizedPaths.ContainsKey('OutputPath') -or
+         -not [StringComparer]::OrdinalIgnoreCase.Equals($normalizedPaths.OutputPath, $desktopOutputPath) -or
+         $HostNames.Count -ne 1 -or -not $HostNames.ContainsKey('HostName') -or -not [StringComparer]::Ordinal.Equals($HostNames.HostName, 'fixture-left'))) {
+        throw 'Isolated desktop audit requires the fixed OutputPath and fixture-left HostName.'
+      }
       # Required dependency is autoload-or-throw, never an ad-hoc console logger.
       if (-not (Get-Command -Name Write-PSFMessage -ErrorAction SilentlyContinue)) {
         throw 'Write-PSFMessage is required; preload PSFramework in the admitted test runner.'
@@ -308,6 +361,7 @@ function Invoke-OwnedParityTestFixture {
           $registry.Add($caseRoot, [pscustomobject]@{
               RepositoryRoot = $repo; RunId = $run; CaseId = $case; OwnerToken = $owner
               MarkerJson = $markerJson; Ancestors = @(& $readDirectoryChain $caseRoot $true); Status = 'Active'
+              IsolatedDesktopAudit = $IsolatedDesktopAudit.IsPresent
             })
           [void](& $assertOwned)
           $status = 'Created'
@@ -331,10 +385,10 @@ function Invoke-OwnedParityTestFixture {
             $directories.Add([pscustomobject]@{ Path = $current; CreationTicks = $directory.CreationTimeUtc.Ticks })
             foreach ($child in @(Get-ChildItem -LiteralPath $current -Force -ErrorAction Stop)) {
               & $assertEntryMetadata $child
-              if (-not (& $isWithin $child.FullName $caseRoot) -or
-                ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+              if (-not (& $isWithin $child.FullName $caseRoot)) {
                 throw 'Cleanup refuses an unexpected child link or escaped entry; fixture retained.'
               }
+              & $assertCaseFileReparse $child $child.FullName 'Cleanup refuses an unexpected child link or escaped entry; fixture retained.'
               if ($child.PSIsContainer) { $pending.Push($child.FullName) } else {
                 $files.Add([pscustomobject]@{
                     Path = $child.FullName; Length = $child.Length; LastWriteTicks = $child.LastWriteTimeUtc.Ticks
@@ -351,10 +405,11 @@ function Invoke-OwnedParityTestFixture {
               $orderedFiles = @($files | Sort-Object { [StringComparer]::OrdinalIgnoreCase.Equals($_.Path, $markerPath) })
               foreach ($file in $orderedFiles) {
                 $currentFile = (& $readLiteralEntry $file.Path $false).Item
-                if ($currentFile.PSIsContainer -or ($currentFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                if ($currentFile.PSIsContainer -or
                   $currentFile.Length -ne $file.Length -or $currentFile.LastWriteTimeUtc.Ticks -ne $file.LastWriteTicks) {
                   throw 'Cleanup file identity changed; remaining evidence retained.'
                 }
+                & $assertCaseFileReparse $currentFile $file.Path 'Cleanup file identity changed; remaining evidence retained.'
                 Remove-Item -LiteralPath $file.Path -Force -Confirm:$false -ErrorAction Stop
               }
               for ($index = $directories.Count - 1; $index -ge 0; $index--) {

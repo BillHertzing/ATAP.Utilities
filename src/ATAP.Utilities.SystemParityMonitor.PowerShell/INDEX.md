@@ -9,6 +9,12 @@
 | `ReleaseNotes.md` | Deployed 0.1.8 baseline, unreleased next-release behavior, and historical version notes |
 | `public\` | Exported functions: Add-ParityChangeEntry, Get-ParityPrimaryRole, Set-ParityPrimaryRole, Get-PeerPendingChanges, Confirm-ParityChangeApplied, Invoke-ParityAudit, Invoke-SharedDotNetToolConsumerProbe, Compare-ParityAudits, Update-HostPackageFromDriftReport, Register-ParityConsumerProbeTasks |
 | `private\` | Internal helpers (journal/ack/snapshot paths, atomic JSON and JSONL IO, surface map, whitelist, SQL, package-manager, shared .NET tool and required-change evidence collection, normalized-name conflict detection, native-command adapter, logging shim) |
+| `private\Get-WinGetParitySurfaces.ps1` | Unreleased module-first WinGet inventory; signed explicit fallback with finite export/cleanup waits, canonical output containment and scalar-string validation |
+| `private\ConvertTo-ParityWinGetSurfaces.ps1` | Validates inventory and emits canonical newest-version, `/Installed` and status rows; refuses ambiguous names/versions |
+| `private\Get-ParityManagerOwnership.ps1` | Validates explicit policy or explicitly selected nested registered schema-1 PackageOwnership settings; missing/invalid policy refuses remediation |
+| `tests\Unit\Get-PackageManagerParitySurfaces.WinGet.Tests.ps1` | Mocked inventory, export, normalization, version and integration checks; no live collection |
+| `tests\Unit\Update-HostPackageFromDriftReport.Ownership.Tests.ps1` | Unsupported-manager and Chocolatey-exclusion refusal checks, without package/credential/remoting effects |
+| `tests\Unit\WinGetJournalKeys.Tests.ps1` | Canonical WinGet keys and `/Installed` companion correlation with unchanged journal semantics |
 | `scripts\ParityScheduledTask.Common.ps1` | Shared scheduled-task helper for event-log failure reporting |
 | `scripts\Invoke-ParityScheduledAuditTask.ps1` | Token-free local scheduled audit wrapper; imports this module, writes a snapshot, and records metadata-only task-result JSON with `SecretAccessRequired = false` |
 | `scripts\Invoke-ParityScheduledCompareTask.ps1` | Token-free primary-host scheduled compare wrapper; reads local + peer snapshots, writes a drift report, records metadata-only task-result JSON, and flags stale snapshots using the cadence threshold |

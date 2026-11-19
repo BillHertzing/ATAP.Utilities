@@ -4,13 +4,15 @@ function Get-PackageManagerParitySurfaces {
     [Parameter(Mandatory = $true)]
     [string] $HostName,
 
-    [object[]] $PackageManagerProfiles = @()
+    [object[]] $PackageManagerProfiles = @(),
+
+    [string] $WinGetExportRoot = 'C:\ProgramData\ATAP\ParityState\_generated\WinGetInventory'
   )
 
   begin {
     $fn = 'Get-PackageManagerParitySurfaces'
     $mn = 'ATAP.Utilities.SystemParityMonitor.PowerShell'
-    Write-ParityMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Collecting Chocolatey, pip, npm, and NuGet package surfaces.'
+    Write-ParityMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Collecting Chocolatey, WinGet, pip, npm, and NuGet package surfaces.'
   }
 
   process {
@@ -78,6 +80,10 @@ function Get-PackageManagerParitySurfaces {
             Source = 'PackageManagerProfiles'
           })
       }
+    }
+
+    foreach ($wingetSurface in @(Get-WinGetParitySurfaces -ExportRoot $WinGetExportRoot)) {
+      $surfaces.Add($wingetSurface)
     }
 
     foreach ($definition in $managerDefinitions) {

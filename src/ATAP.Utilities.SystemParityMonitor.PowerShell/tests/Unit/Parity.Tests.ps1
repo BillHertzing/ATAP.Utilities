@@ -28,6 +28,9 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
 
     # Audit collectors see deterministic local surfaces, never the workstation.
     $moduleName = 'ATAP.Utilities.SystemParityMonitor.PowerShell'
+    Mock Get-WinGetParitySurfaces -ModuleName $moduleName {
+      [pscustomobject]@{ Category = 'PackageManagerStatus'; Item = 'Machine/WinGet'; Value = '<not-installed>'; Source = 'Fixture only' }
+    }
     Mock Get-Command -ModuleName $moduleName { $null } -ParameterFilter { $Name -eq 'Write-PSFMessage' }
     Mock Get-Command -ModuleName $moduleName { [pscustomobject]@{ Name = 'Get-SmbShare' } } -ParameterFilter { $Name -eq 'Get-SmbShare' }
     Mock Get-CimInstance -ModuleName $moduleName {
@@ -316,7 +319,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
       $surfaces = @(Get-PackageManagerParitySurfaces -HostName 'utat022' -PackageManagerProfiles $profiles)
 
       @($surfaces | Where-Object Category -eq 'PackageManager') | Should -HaveCount 6
-      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 4
+      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 5
       @($surfaces | Where-Object Item -eq 'ATAP\Developer/pip/requests') | Should -HaveCount 1
       @($surfaces | Where-Object Item -eq 'ATAP\Developer/npm/requests') | Should -HaveCount 1
       @($surfaces | Where-Object Item -eq 'ATAP\Developer/NuGet/dotnet-ef') | Should -HaveCount 1
@@ -348,7 +351,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
       $surfaces = @(Get-PackageManagerParitySurfaces -HostName 'utat022')
 
       @($surfaces | Where-Object Value -eq '<profile-paths-not-configured>') | Should -HaveCount 3
-      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 4
+      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 5
       Should -Invoke -CommandName Get-Command -ParameterFilter {
         $Name -in @('python', 'npm', 'dotnet')
       } -Times 0

@@ -678,4 +678,170 @@ Describe 'Owned parity fixture isolation' -Tag 'StatePathIsolation' {
       Test-Path -LiteralPath $casePath | Should -BeFalse
     }
   }
+
+  Context 'Family10 isolated desktop audit cloud files' -Tag 'IsolatedDesktopCloud' {
+    BeforeAll {
+      $script:fixtureGetChildItem = Get-Command 'Microsoft.PowerShell.Management\Get-ChildItem' -ErrorAction Stop
+      $script:fixtureRemoveItem = Get-Command 'Microsoft.PowerShell.Management\Remove-Item' -ErrorAction Stop
+
+      function Set-SyntheticAuditFileMetadata {
+        param($Item)
+        if ($Item.FullName -notin $script:syntheticPaths) { return $Item }
+        $attributes = if ($Item.FullName -in $script:taggedPaths) {
+          $Item.Attributes -bor [IO.FileAttributes]::ReparsePoint
+        } else {
+          $Item.Attributes -band (-bnot [IO.FileAttributes]::ReparsePoint)
+        }
+        Add-Member -InputObject $Item -Force -NotePropertyName Attributes -NotePropertyValue ([IO.FileAttributes]$attributes)
+        if ($Item.FullName -in $script:redirectedPaths) {
+          Add-Member -InputObject $Item -Force -MemberType ScriptMethod -Name ResolveLinkTarget -Value {
+            param([bool] $Follow)
+            [IO.FileInfo]::new('C:\SyntheticRedirect\never-read.txt')
+          }
+        }
+        $Item
+      }
+    }
+
+    BeforeEach {
+      $script:desktopCase = $casePath
+      $script:desktopMarker = $markerPath
+      $script:desktopResult = Join-Path $casePath 'ParityIsolatedDesktopAuditResult.json'
+      $script:syntheticPaths = @($markerPath, $script:desktopResult)
+      $script:taggedPaths = @($markerPath, $script:desktopResult)
+      $script:redirectedPaths = @()
+      $script:markerTag = '0x9000201a'
+      $script:resultTag = '0x9000a01a'
+      $script:resultReads = 0
+      $script:rejectOnImmediateResult = $false
+      $desktopFixture = $fixture.Clone()
+      $desktopFixture.IsolatedDesktopAudit = $true
+      $desktopFixture.Paths = @{ OutputPath = $script:desktopResult }
+      $desktopFixture.HostNames = @{ HostName = 'fixture-left' }
+
+      Mock Get-Item {
+        $item = & $script:fixtureGetItem -LiteralPath $LiteralPath -Force -ErrorAction Stop
+        if ($LiteralPath -eq $script:desktopResult) {
+          $script:resultReads++
+          if ($script:rejectOnImmediateResult -and $script:resultReads -eq 3) {
+            $script:resultTag = '0x9000a01b'
+          }
+        }
+        Set-SyntheticAuditFileMetadata $item
+      }
+      Mock Get-ChildItem {
+        & $script:fixtureGetChildItem -LiteralPath $LiteralPath -Force -ErrorAction Stop |
+          ForEach-Object { Set-SyntheticAuditFileMetadata $_ }
+      }
+      Mock Get-OwnedParityFixtureReparseTag { throw 'Unexpected fixture tag query.' }
+      Mock Get-OwnedParityFixtureReparseTag {
+        if ($null -eq $script:markerTag) { return }
+        $script:markerTag
+      } -ParameterFilter { $Path -eq $script:desktopMarker }
+      Mock Get-OwnedParityFixtureReparseTag { $script:resultTag } -ParameterFilter { $Path -eq $script:desktopResult }
+    }
+
+    It 'creates and validates a tagged marker, then removes the tagged result and marker in order' {
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Create).Status | Should -BeExactly 'Created'
+      Set-Content -LiteralPath $script:desktopResult -Value 'synthetic result' -Encoding utf8
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Validate).Status | Should -BeExactly 'Validated'
+      $script:removedFiles = [Collections.Generic.List[string]]::new()
+      Mock Remove-Item {
+        if ($LiteralPath -notin ($script:syntheticPaths + @($script:desktopCase))) { throw 'Unexpected fixture deletion.' }
+        if ($LiteralPath -in $script:syntheticPaths) { $script:removedFiles.Add($LiteralPath) }
+        & $script:fixtureRemoveItem -LiteralPath $LiteralPath -Force -Confirm:$false -ErrorAction Stop
+      }
+
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Remove -Confirm:$false).Status | Should -BeExactly 'Removed'
+      $script:removedFiles.Count | Should -Be 2
+      $script:removedFiles[0] | Should -Be $script:desktopResult
+      $script:removedFiles[1] | Should -Be $markerPath
+      Test-Path -LiteralPath $casePath | Should -BeFalse
+      Test-Path -LiteralPath (Split-Path $casePath -Parent) | Should -BeTrue
+      $global:ATAPOwnedParityTestFixtures.ContainsKey($casePath) | Should -BeFalse
+    }
+
+    It 'keeps default creation strict when the marker has a reparse flag' {
+      { Invoke-OwnedParityTestFixture @fixture -Operation Create } | Should -Throw '*ordinary bounded file*'
+      Should -Invoke Get-OwnedParityFixtureReparseTag -Times 0 -Exactly
+      Test-Path -LiteralPath $markerPath | Should -BeTrue
+    }
+
+    It 'refuses switching the opt-in on or off after registration' {
+      $script:taggedPaths = @()
+      (Invoke-OwnedParityTestFixture @fixture -Operation Create).Status | Should -BeExactly 'Created'
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Validate } | Should -Throw '*opt-in does not match*'
+      $desktopFixture.IsolatedDesktopAudit = $false
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Validate).Status | Should -BeExactly 'Validated'
+
+      $desktopFixture.IsolatedDesktopAudit = $true
+      $desktopFixture.CaseId = [guid]::NewGuid().ToString('N')
+      $desktopFixture.StatePath = Join-Path (Split-Path $casePath -Parent) $desktopFixture.CaseId
+      $desktopFixture.Paths = @{ OutputPath = Join-Path $desktopFixture.StatePath 'ParityIsolatedDesktopAuditResult.json' }
+      $script:syntheticPaths += Join-Path $desktopFixture.StatePath '.owned-parity-fixture.json'
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Create).Status | Should -BeExactly 'Created'
+      $desktopFixture.IsolatedDesktopAudit = $false
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Remove } | Should -Throw '*opt-in does not match*'
+    }
+
+    It 'rejects <Variant> before creating a fixture' -ForEach @(
+      @{ Variant = 'a renamed output' }, @{ Variant = 'an extra sink' }, @{ Variant = 'a different host' }
+    ) {
+      switch ($Variant) {
+        'a renamed output' { $desktopFixture.Paths.OutputPath = Join-Path $casePath 'other.json' }
+        'an extra sink' { $desktopFixture.Paths.ReportPath = Join-Path $casePath 'extra.json' }
+        'a different host' { $desktopFixture.HostNames.HostName = 'fixture-right' }
+      }
+      Mock New-Item { throw 'Invalid desktop route must not create.' }
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Create } | Should -Throw '*fixed OutputPath and fixture-left HostName*'
+      Should -Invoke New-Item -Times 0 -Exactly
+    }
+
+    It 'refuses <Variant> on the marker before cleanup' -ForEach @(
+      @{ Variant = 'an unknown tag'; Tag = '0x9000a01b'; Redirect = $false; Expected = '*unsupported or unavailable reparse tag*' }
+      @{ Variant = 'unavailable tag evidence'; Tag = $null; Redirect = $false; Expected = '*unsupported or unavailable reparse tag*' }
+      @{ Variant = 'malformed tag evidence'; Tag = '0x9000a01a extra'; Redirect = $false; Expected = '*unsupported or unavailable reparse tag*' }
+      @{ Variant = 'a redirect even with a cloud tag'; Tag = '0x9000201a'; Redirect = $true; Expected = '*file is redirected*' }
+    ) {
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Create).Status | Should -BeExactly 'Created'
+      $script:markerTag = $Tag
+      if ($Redirect) { $script:redirectedPaths = @($markerPath) }
+      Mock Remove-Item { throw 'Unsafe marker must prevent deletion.' }
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Remove } | Should -Throw $Expected
+      Should -Invoke Remove-Item -Times 0 -Exactly
+      Test-Path -LiteralPath $markerPath | Should -BeTrue
+    }
+
+    It 'refuses a foreign marker even when its cloud tag passes' {
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Create).Status | Should -BeExactly 'Created'
+      Set-Content -LiteralPath $markerPath -Value '{"foreign":true}' -Encoding utf8
+      Mock Remove-Item { throw 'Foreign marker must prevent deletion.' }
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Remove } | Should -Throw '*foreign or tampered*'
+      Should -Invoke Remove-Item -Times 0 -Exactly
+    }
+
+    It 'retains a reparse-tagged pending output during cleanup preflight' {
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Create).Status | Should -BeExactly 'Created'
+      $pendingPath = Join-Path $casePath 'ParityIsolatedDesktopAuditResult.json.pending'
+      Set-Content -LiteralPath $pendingPath -Value 'partial' -Encoding utf8
+      $script:syntheticPaths += $pendingPath
+      $script:taggedPaths += $pendingPath
+      Mock Remove-Item { throw 'Unexpected reparse child must prevent deletion.' }
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Remove } | Should -Throw '*unexpected child link*'
+      Should -Invoke Remove-Item -Times 0 -Exactly
+      Test-Path -LiteralPath $pendingPath | Should -BeTrue
+    }
+
+    It 'refuses a changed final result tag at the immediate file recheck' {
+      (Invoke-OwnedParityTestFixture @desktopFixture -Operation Create).Status | Should -BeExactly 'Created'
+      Set-Content -LiteralPath $script:desktopResult -Value 'synthetic result' -Encoding utf8
+      $script:rejectOnImmediateResult = $true
+      Mock Remove-Item { throw 'Changed tag must prevent deletion.' }
+      { Invoke-OwnedParityTestFixture @desktopFixture -Operation Remove } | Should -Throw '*unsupported or unavailable reparse tag*'
+      $script:resultReads | Should -Be 3
+      Should -Invoke Remove-Item -Times 0 -Exactly
+      Test-Path -LiteralPath $script:desktopResult | Should -BeTrue
+      Test-Path -LiteralPath $markerPath | Should -BeTrue
+    }
+  }
 }

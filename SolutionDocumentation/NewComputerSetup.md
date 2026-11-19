@@ -2921,6 +2921,88 @@ Start-Sleep -Seconds 5
 Expect `result=0` and a current timestamp. Access denied means the grant did not target the
 account that actually runs the build tooling.
 
+### Step 9a.0: Register this host's stable feed for the broker account
+
+**Host-specific.** Do this on every host that runs the broker, once the broker task exists.
+Each host registers its **own** stable feed: `https://<host>:50000/nuget/powershellget-stable/`.
+For example, UTAT022 uses `https://utat022:50000/...` and UTAT01 uses `https://utat01:50000/...`.
+
+PowerShellGet repository registrations belong to each user profile. The broker runs as
+`SvcAnsibleAdmin`, so a `powershellget-stable` registration made by your own account is
+invisible to it. Without this step, `Install-ATAPModuleAllUsers` finds no registered name.
+It then registers and removes an `ATAP-Temp-Feed-Install-<guid>` repository on every
+install. The download still comes from the request's `FeedUrl`. Registering the name once
+removes that per-install side effect.
+
+The registration writes only to the broker account's own `LOCALAPPDATA`, so it needs **no
+elevation**. Run it from a normal shell, as the broker account, through secondary logon. The
+password comes from `Get-SecretATAP` and is never printed:
+
+```powershell
+# NORMAL (non-elevated) pwsh, on the host being set up.
+$h = $env:COMPUTERNAME.ToLower()
+$feed = "https://$h`:50000/nuget/powershellget-stable/"
+$pw = Get-SecretATAP -SecretName "SvcAnsibleAdmin.$h"
+$cred = [pscredential]::new("$env:COMPUTERNAME\SvcAnsibleAdmin", (ConvertTo-SecureString $pw -AsPlainText -Force))
+$pw = $null
+$child = @"
+# Fail closed unless this is the broker account's own environment (see -UseNewEnvironment below).
+`$real = [Environment]::GetFolderPath('LocalApplicationData')
+if (`$env:USERNAME -ne 'SvcAnsibleAdmin' -or `$env:LOCALAPPDATA -ne `$real) { throw "ENVIRONMENT MISMATCH: `$env:LOCALAPPDATA vs `$real" }
+Import-Module PowerShellGet -MinimumVersion 2.2.5 -ErrorAction Stop
+`$r = Get-PSRepository -Name powershellget-stable -ErrorAction SilentlyContinue
+if (`$r -and `$r.SourceLocation.TrimEnd('/') -ne '$feed'.TrimEnd('/')) { throw "CONFLICT: `$(`$r.SourceLocation)" }
+if (-not `$r) { Register-PSRepository -Name powershellget-stable -SourceLocation '$feed' -PublishLocation '$feed' -InstallationPolicy Trusted }
+Get-PSRepository | Format-Table Name, SourceLocation, InstallationPolicy -AutoSize
+'CHILD-COMPLETE'
+"@
+# Secondary logon caps the command line at 1024 characters, so -EncodedCommand is too long.
+# Stage the child where the broker account can read it, run it with -File, then remove it.
+# Staging happens inside the try, so the finally removes the folder on any error or Ctrl+C.
+$stage = Join-Path $env:ProgramData ("ATAP-BrokerStableRepo-{0}" -f [guid]::NewGuid().ToString('N'))
+$out = Join-Path $env:TEMP 'broker-stable-repo.out.txt'
+try {
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  Set-Content -LiteralPath "$stage\child.ps1" -Value $child -Encoding UTF8
+  Start-Process pwsh.exe -Credential $cred -LoadUserProfile -UseNewEnvironment -WorkingDirectory $env:SystemRoot `
+    -ArgumentList '-NoLogo', '-NonInteractive', '-File', "`"$stage\child.ps1`"" `
+    -RedirectStandardOutput $out -RedirectStandardError "$out.err" -Wait
+} finally { $cred = $null; Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+Get-Content $out, "$out.err"
+# Success means the LAST stdout line is CHILD-COMPLETE.
+if ((Get-Content $out | Select-Object -Last 1).Trim() -ne 'CHILD-COMPLETE') { throw 'Child did not complete; read the output above.' }
+```
+
+A command line that is too long fails with "The parameter is incorrect".
+
+**Judge success by the `CHILD-COMPLETE` line, not by the exit code.** A non-elevated caller
+usually cannot open a handle to a process owned by another account, so the child's
+`ExitCode` reads as empty. This was seen on UTAT01 on 2026-11-18. The child prints
+`CHILD-COMPLETE` last, and only when every step before it succeeded.
+
+**Leftover staging folders.** If the shell window or process is killed outright, the
+`finally` block never runs and a `C:\ProgramData\ATAP-BrokerStableRepo-*` folder is left
+behind. It holds only `child.ps1`, with no secret in it, and can be deleted.
+
+**`-UseNewEnvironment` is mandatory.** Without it, `Start-Process -Credential` passes the
+caller's environment block to the child: `USERPROFILE`, `LOCALAPPDATA` and `USERNAME` still
+name the calling user. PowerShellGet then reads and writes the **caller's**
+`PSRepositories.xml` while running as `SvcAnsibleAdmin`. It reports the caller's
+registrations as if they were the broker's, and a registration would land in the wrong
+store. This was seen on UTAT022 on 2026-11-18. The guard at the top of the child refuses to
+run in that state.
+
+- **Idempotent:** it does nothing when the name is already registered with this host's URL.
+- **Fails closed:** it changes nothing when the name points somewhere else.
+- **Do not set `ScriptPublishLocation`.** The broker never publishes, and a cleartext `http` value has no place there.
+- **Verify** with a read-back of `C:\Users\SvcAnsibleAdmin\AppData\Local\Microsoft\Windows\PowerShell\PowerShellGet\PSRepositories.xml`:
+  - `powershellget-stable` must be present.
+  - No `ATAP-Temp-Feed-Install-*` entries may remain.
+  - A normal account may get Access denied on that file (seen on UTAT01). If it does, the child's own `Get-PSRepository` output is the proof. Do not rerun elevated just to read it.
+- **Proof on the next real broker install:** the installer's JSON record under `C:\ProgramData\ATAP\ElevationBroker\_generated\deploy\` must show `TempRepositoryName: null`.
+- **If secondary logon is refused** (for example, the account is denied local logon), run the same child command at the console from `runas /user:<HOST>\SvcAnsibleAdmin pwsh` instead.
+- Do not add a broker installer entry for this.
+
 ### Step 9a.1: Activate hash-pinned corpus sealing
 
 Do this only after ProGet module 0.1.22 and SprintLifecycle module 0.1.37 are installed at
@@ -2977,6 +3059,52 @@ Notes and gotchas:
 The broker is host-local configuration in scope for SystemParityMonitor; journal its
 provisioning with `Add-ParityChangeEntry` so the peer host records a declared change rather
 than undeclared drift. See `Runbook-ElevationBroker-PeerHost.md` for the peer-host steps.
+
+## Step 9b: Prepare the Ace Outpost data folder and host file
+
+**Release 1: UTAT022 only (R28).** Do this after `SvcAceOutpost` exists (Step 5) and before you start the Ace Outpost release that opens the host file. The full installer instructions are in the Ace repository, `AceOutpost.Windows\INSTALLER-README.md`.
+
+All SQLite files of the service live under `C:\ProgramData\ATAP\AceOutpostService\data\` (decision R32):
+
+| Folder | Holds | Release 1 |
+| --- | --- | --- |
+| `data\host\` | The core host file `AceOutpost.Host.sqlite` | Created by hand |
+| `data\host\users\` | Per-user files | Not created |
+| `data\boltons\<ProductCode>\` | A bolt-on's host file | Created with the bolt-on |
+| `data\boltons\<ProductCode>\users\` | A bolt-on's per-user files | Not created |
+
+**`SvcAceOutpost` needs modify on `data\`.** A new folder under the service root inherits only read and execute for the service account. With that alone the service can open the host file but cannot write it: not its `DeviceIdentity` row, and not SQLite's `-journal`, `-wal` and `-shm` sidecar files, which SQLite creates in the same folder as the database. Give `data\` the same explicit grant `state\`, `logs\` and `work\` already have. This was found and fixed on UTAT022 on 2026-11-18.
+
+1. In an **elevated** PowerShell 7 window, create the folder and set the grant:
+
+   ```powershell
+   $data = 'C:\ProgramData\ATAP\AceOutpostService\data'
+   New-Item -ItemType Directory -Path "$data\host" -Force | Out-Null
+   icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$env:COMPUTERNAME\SvcAceOutpost:(OI)(CI)M"
+   ```
+
+2. Read back. `data\` must show inheritance off and exactly three explicit allow rules: SYSTEM full control, Administrators full control and `SvcAceOutpost` modify. `data\host\` must show the same three, inherited, and nothing else:
+
+   ```powershell
+   foreach ($p in $data, "$data\host") {
+     $a = Get-Acl -LiteralPath $p
+     "$p protected=$($a.AreAccessRulesProtected)"
+     $a.Access | ForEach-Object { "  $($_.IdentityReference) $($_.FileSystemRights) $($_.AccessControlType) inherited=$($_.IsInherited)" }
+   }
+   ```
+
+3. Initialize the host file once, by hand (decision R37). The service never creates it. In the Ace sprint worktree, run `_generated\Sprint0017\AO9-HostFile\Initialize-AceOutpostHostFile.ps1`:
+   - It refuses to run if the file or any sidecar already exists.
+   - It requires the WinGet `sqlite3` 3.54.1 and checks both setup scripts against their reviewed hashes.
+   - It runs `0001-HostFile-Tables.sql` and `0002-HostFile-Seed.sql` and reads the result back.
+   - It writes a receipt.
+
+   Never copy, open or edit the file by hand afterwards.
+
+4. Journal the change with `Add-ParityChangeEntry`. The folder and its grant are host-local configuration, so the peer host should record a declared change rather than undeclared drift.
+
+- Never put a SQLite file of the service in a Dropbox folder, a repository worktree or a network share.
+- If the service account cannot write the folder, the service stops at start-up with log event `HostFileRejected` (id 15203). It names the file and the failure `AccessDenied`. This stops the proxy too (decision R36).
 
 ## Step 10: Create Cobian Backup Jobs for the Tooling Databases
 

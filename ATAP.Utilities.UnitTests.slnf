@@ -2,7 +2,16 @@
   "solution": {
     "path": "ATAP.Utilities.sln",
     "projects": [
-      "tests/ATAP.Utilities.Collections.Tests/ATAP.Utilities.Collections.Tests.csproj"
+      "tests/ATAP.Utilities.Collections.Tests/ATAP.Utilities.Collections.Tests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.UnitTests/ATAP.Utilities.BoltOnFoundation.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Model.UnitTests/ATAP.Utilities.BoltOnFoundation.Model.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Registry.UnitTests/ATAP.Utilities.BoltOnFoundation.Registry.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Orm.UnitTests/ATAP.Utilities.BoltOnFoundation.Orm.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Shim.Sqlite.UnitTests/ATAP.Utilities.BoltOnFoundation.Shim.Sqlite.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Installer.UnitTests/ATAP.Utilities.BoltOnFoundation.Installer.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Installer.Shim.Sqlite.UnitTests/ATAP.Utilities.BoltOnFoundation.Installer.Shim.Sqlite.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Updater.UnitTests/ATAP.Utilities.BoltOnFoundation.Updater.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.Updater.Shim.Sqlite.UnitTests/ATAP.Utilities.BoltOnFoundation.Updater.Shim.Sqlite.UnitTests.csproj"
     ]
   }
 }

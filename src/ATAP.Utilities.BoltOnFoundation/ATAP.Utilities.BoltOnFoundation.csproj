@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>Facade for the BoltOn Foundation: the contracts and shared services every Ace BoltOn and every BoltOn host builds on.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="StringConstants\ATAP.Utilities.BoltOnFoundation.StringConstants.csproj" />
+    <ProjectReference Include="Enumerations\ATAP.Utilities.BoltOnFoundation.Enumerations.csproj" />
+    <ProjectReference Include="Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj" />
+    <ProjectReference Include="Model\ATAP.Utilities.BoltOnFoundation.Model.csproj" />
+    <ProjectReference Include="DefaultConfiguration\ATAP.Utilities.BoltOnFoundation.DefaultConfiguration.csproj" />
+    <ProjectReference Include="Registry\ATAP.Utilities.BoltOnFoundation.Registry.csproj" />
+    <ProjectReference Include="Orm\ATAP.Utilities.BoltOnFoundation.Orm.csproj" />
+    <ProjectReference Include="Shim\ATAP.Utilities.BoltOnFoundation.Shim.csproj" />
+    <ProjectReference Include="Installer\ATAP.Utilities.BoltOnFoundation.Installer.csproj" />
+    <ProjectReference Include="Installer\Shim\ATAP.Utilities.BoltOnFoundation.Installer.Shim.csproj" />
+    <ProjectReference Include="Updater\ATAP.Utilities.BoltOnFoundation.Updater.csproj" />
+    <ProjectReference Include="Updater\Shim\ATAP.Utilities.BoltOnFoundation.Updater.Shim.csproj" />
+  </ItemGroup>
+  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+  </ItemGroup>
+</Project>

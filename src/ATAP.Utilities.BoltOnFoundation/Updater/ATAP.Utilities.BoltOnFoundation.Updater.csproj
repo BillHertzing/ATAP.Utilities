@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>Updates an installed BoltOn: reads its schema revisions and applies them to its host files.</PackageDescription>
+  </PropertyGroup>
+  <!-- The Shim subfolder holds its own projects; keep their sources out of this assembly. -->
+  <ItemGroup>
+    <Compile Remove="Shim\**" />
+    <EmbeddedResource Remove="Shim\**" />
+    <None Remove="Shim\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj" />
+    <ProjectReference Include="..\Model\ATAP.Utilities.BoltOnFoundation.Model.csproj" />
+    <ProjectReference Include="..\Orm\ATAP.Utilities.BoltOnFoundation.Orm.csproj" />
+  </ItemGroup>
+  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+  </ItemGroup>
+</Project>

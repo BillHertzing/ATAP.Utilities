@@ -70,30 +70,6 @@
       "version": "8.10.0",
       "license": "url: https://servicestack.net/terms"
     },
-    "ServiceStack.OrmLite": {
-      "version": "8.10.0",
-      "license": "url: https://servicestack.net/terms"
-    },
-    "ServiceStack.OrmLite.Core": {
-      "version": "8.10.0",
-      "license": "url: https://servicestack.net/terms"
-    },
-    "ServiceStack.OrmLite.MySQL.Core": {
-      "version": "8.10.0",
-      "license": "url: https://servicestack.net/terms"
-    },
-    "ServiceStack.OrmLite.Sqlite.Core": {
-      "version": "8.10.0",
-      "license": "url: https://servicestack.net/terms"
-    },
-    "ServiceStack.OrmLite.SqlServer.Data": {
-      "version": "8.10.0",
-      "license": "url: https://servicestack.net/terms"
-    },
-    "ServiceStack.OrmLite.SqlServer.Data.Core": {
-      "version": "8.10.0",
-      "license": "url: https://servicestack.net/terms"
-    },
     "ServiceStack.Text": {
       "version": "8.10.0",
       "license": "url: https://servicestack.net/terms"

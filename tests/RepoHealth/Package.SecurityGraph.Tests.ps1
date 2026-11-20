@@ -86,10 +86,20 @@ Describe 'Task 15.180.n deterministic package-security graph' -Tag 'RepoHealth',
     @($script:inventoryPaths | Where-Object { $_ -match $script:excludedPathPattern }).Count | Should -Be 0
   }
 
-  It 'has no legacy ServiceStack SQL Server provider package ingress or resolution' {
-    $legacyProviders = @('ServiceStack.OrmLite.SqlServer', 'ServiceStack.OrmLite.SqlServer.Core')
-    @($script:packageReferences | Where-Object { $_.Package -in $legacyProviders }).Count | Should -Be 0
-    @($script:lockNodes | Where-Object { $_.Package -in $legacyProviders }).Count | Should -Be 0
+  It 'has no ServiceStack.OrmLite package ingress or lock resolution' {
+    # ServiceStack.OrmLite was retired by SC-0586; database persistence belongs to the BoltOn ORM layer.
+    # The match is case-insensitive because NuGet package ids are case-insensitive (e.g. ServiceStack.ORMLite).
+    $ormLitePattern = '^ServiceStack\.OrmLite(\.|$)'
+    $ingress = @($script:packageReferences | Where-Object { $_.Package -imatch $ormLitePattern } | ForEach-Object { "$($_.Path): $($_.Element) $($_.Package)" })
+    $ingress | Should -BeNullOrEmpty
+    $resolution = @($script:lockNodes | Where-Object { $_.Package -imatch $ormLitePattern } | ForEach-Object { "$($_.Path) [$($_.TargetFramework)]: $($_.Package)" } | Sort-Object -Unique)
+    $resolution | Should -BeNullOrEmpty
+  }
+
+  It 'detects ServiceStack.OrmLite package ids in any casing and leaves the other ServiceStack packages alone' {
+    $ormLitePattern = '^ServiceStack\.OrmLite(\.|$)'
+    foreach ($banned in @('ServiceStack.OrmLite', 'ServiceStack.ORMLite', 'servicestack.ormlite.sqlserver.data', 'ServiceStack.OrmLite.Sqlite.Core')) { $banned | Should -Match $ormLitePattern }
+    foreach ($allowed in @('ServiceStack', 'ServiceStack.Text', 'ServiceStack.HttpClient', 'ServiceStack.Text.EnumMemberSerializer', 'ServiceStack.OrmLiteX')) { $allowed | Should -Not -Match $ormLitePattern }
   }
 
   It 'has no System.Data.SqlClient package or C# namespace ingress' {

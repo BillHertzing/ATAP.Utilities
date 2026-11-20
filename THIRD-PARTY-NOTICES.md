@@ -16,7 +16,7 @@ are not legal advice.
 > extends to any dependency.
 
 Generated: 2026-11-19
-Entries: 101 (13 unresolved on the generating workstation)
+Entries: 93 (11 unresolved on the generating workstation)
 
 | Package | Version | State | License as declared | Copyright | Notice files in package |
 | --- | --- | --- | --- | --- | --- |
@@ -84,14 +84,6 @@ Entries: 101 (13 unresolved on the generating workstation)
 | `SerilogAnalyzer` | `0.15.0` | declared | url: https://github.com/Suchiman/SerilogAnalyzer/blob/master/LICENSE | Copyright 2016 Robin Sue |  |
 | `ServiceStack` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
 | `ServiceStack.HttpClient` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
-| `ServiceStack.OrmLite` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
-| `ServiceStack.OrmLite.Core` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
-| `ServiceStack.OrmLite.MySQL` | `8.10.0` | UNRESOLVED |  |  |  |
-| `ServiceStack.OrmLite.MySQL.Core` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
-| `ServiceStack.OrmLite.Sqlite` | `8.10.0` | UNRESOLVED |  |  |  |
-| `ServiceStack.OrmLite.Sqlite.Core` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
-| `ServiceStack.OrmLite.SqlServer.Data` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
-| `ServiceStack.OrmLite.SqlServer.Data.Core` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
 | `ServiceStack.Text` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
 | `ServiceStack.Text.EnumMemberSerializer` | `3.0.0.50044` | declared | url: https://github.com/Chatham/ServiceStack.Text.EnumMemberSerializer/blob/master/LICENSE | Copyright 2018 Chatham Financial Corp. |  |
 | `Stateless` | `5.1.2` | UNRESOLVED |  |  |  |
@@ -131,8 +123,6 @@ must be resolved before a distribution that includes them.
 - `docfx` `2.56.5` — UNRESOLVED
 - `dotnet-xunit` `2.3.1` — UNRESOLVED
 - `Serilog.Sinks.Debug` `2.0` — UNRESOLVED
-- `ServiceStack.OrmLite.MySQL` `8.10.0` — UNRESOLVED
-- `ServiceStack.OrmLite.Sqlite` `8.10.0` — UNRESOLVED
 - `Stateless` `5.1.2` — UNRESOLVED
 - `System.Dynamic.Runtime` `4.3.0` — UNRESOLVED
 - `System.Net.HTTP` `4.8.1` — UNRESOLVED

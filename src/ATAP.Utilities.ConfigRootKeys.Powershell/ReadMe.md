@@ -23,8 +23,15 @@ function — `Set-CoreConfigRootKeys`, `Set-OrchestrationConfigRootKeys`, then
 invokes the per-database `Set-Databases*ConfigRootKeys` functions),
 `Set-SqlInstanceTopologyConfigRootKeys`, `Set-SystemParityMonitorConfigRootKeys`,
 `Set-PackageOwnershipConfigRootKeys`, `Set-BuildMasterConfigRootKeys`,
-`Set-RulesManagementConfigRootKeys`, and
+`Set-RulesManagementConfigRootKeys`, `Set-ContentSummaryConfigRootKeys`, and
 `Add-PackageRepositoriesConfigRootKeys` — **by name, in a fixed order**.
+
+`Set-ContentSummaryConfigRootKeys` (0.1.21) adds `KeywordDictionaryConfigRootKey` →
+`KeywordDictionary`. That one settings entry is a nested hashtable (`Path`,
+`KeywordsPath`, `RepositoryRoots`) so that `Get-PVal` resolves each leaf by dotted path,
+for example `KeywordDictionary.Path`. The ATAP.IAC fragment
+`HostSettings.IAC.Fragment.ContentSummary.ps1` supplies the values, and the
+ContentSummary module's keyword dictionary functions consume them.
 
 The orchestration section defines seventeen flat setting-name constants immediately
 after Core. This is a **source candidate only, not deployed**. It supplies no

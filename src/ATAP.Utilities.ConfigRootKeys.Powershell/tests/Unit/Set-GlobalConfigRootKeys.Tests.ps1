@@ -84,6 +84,7 @@ Describe 'Set-GlobalConfigRootKeys population' -Tag 'Unit' {
     $global:configRootKeys.ContainsKey('BuildMasterBaseUrlConfigRootKey') | Should -BeTrue                # Set-BuildMasterConfigRootKeys
     $global:configRootKeys.ContainsKey('BuildMasterApplicationByModuleConfigRootKey') | Should -BeTrue    # Set-BuildMasterConfigRootKeys (module->application map)
     $global:configRootKeys.ContainsKey('RulesManagementDatabaseHostConfigRootKey') | Should -BeTrue       # Set-RulesManagementConfigRootKeys
+    $global:configRootKeys['KeywordDictionaryConfigRootKey'] | Should -BeExactly 'KeywordDictionary'       # Set-ContentSummaryConfigRootKeys
     $global:configRootKeys.ContainsKey('ProGetFeedNuGetExperimentalFeedNameConfigRootKey') | Should -BeTrue # Add-PackageRepositoriesConfigRootKeys
     $global:configRootKeys['ProGetAdminApiKeySecretNameConfigRootKey'] | Should -BeExactly 'ProGetAdminApiKeySecretName'
     $global:configRootKeys['ProGetBuildMasterApiKeySecretNameConfigRootKey'] | Should -BeExactly 'ProGetBuildMasterApiKeySecretName'
@@ -193,6 +194,7 @@ Describe 'Set-GlobalConfigRootKeys in-module sibling resolution' -Tag 'Unit' {
       'Set-PackageOwnershipConfigRootKeys'
       'Set-BuildMasterConfigRootKeys'
       'Set-RulesManagementConfigRootKeys'
+      'Set-ContentSummaryConfigRootKeys'
       'Add-PackageRepositoriesConfigRootKeys'
     )
     Mock Get-Command {
@@ -226,6 +228,7 @@ Describe 'ConfigRootKeys section functions precondition guard' -Tag 'Unit' {
     . (Join-Path $script:publicDir 'Set-SqlInstanceTopologyConfigRootKeys.ps1')
     . (Join-Path $script:publicDir 'Set-SystemParityMonitorConfigRootKeys.ps1')
     . (Join-Path $script:publicDir 'Set-PackageOwnershipConfigRootKeys.ps1')
+    . (Join-Path $script:publicDir 'Set-ContentSummaryConfigRootKeys.ps1')
   }
 
   It 'Set-BuildMasterConfigRootKeys throws when $global:configRootKeys is null' {
@@ -253,6 +256,17 @@ Describe 'ConfigRootKeys section functions precondition guard' -Tag 'Unit' {
     { Set-PackageOwnershipConfigRootKeys -Confirm:$false } | Should -Throw -ExpectedMessage '*not initialized*'
   }
 
+  It 'Set-ContentSummaryConfigRootKeys throws when $global:configRootKeys is null' {
+    $global:configRootKeys = $null
+    { Set-ContentSummaryConfigRootKeys -Confirm:$false } | Should -Throw -ExpectedMessage '*not initialized*'
+  }
+
+  It 'Set-ContentSummaryConfigRootKeys adds nothing under -WhatIf' {
+    $global:configRootKeys = @{}
+    Set-ContentSummaryConfigRootKeys -WhatIf
+    $global:configRootKeys.Count | Should -Be 0
+  }
+
   It 'Set-PackageOwnershipConfigRootKeys adds nothing under -WhatIf' {
     $global:configRootKeys = @{}
     Set-PackageOwnershipConfigRootKeys -WhatIf
@@ -274,6 +288,7 @@ Describe 'Orchestration section source integration' -Tag 'Unit' {
       'Set-PackageOwnershipConfigRootKeys'
       'Set-BuildMasterConfigRootKeys'
       'Set-RulesManagementConfigRootKeys'
+      'Set-ContentSummaryConfigRootKeys'
       'Add-PackageRepositoriesConfigRootKeys'
     )
   }

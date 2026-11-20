@@ -26,7 +26,8 @@ Invocation order (each step depends on the hashtable created by the first):
                                          schema version, ManagerOwnership).
   7. Set-BuildMasterConfigRootKeys     — BuildMaster automation-path / endpoint keys.
   8. Set-RulesManagementConfigRootKeys — Rules-Management framework keys.
-  9. Add-PackageRepositoriesConfigRootKeys — ProGet / NuGet / PowerShellGet keys.
+  9. Set-ContentSummaryConfigRootKeys — ContentSummary keyword-dictionary key.
+ 10. Add-PackageRepositoriesConfigRootKeys — ProGet / NuGet / PowerShellGet keys.
 
 In-module sibling resolution (development-from-source guard)
 ------------------------------------------------------------
@@ -105,6 +106,7 @@ function Set-GlobalConfigRootKeys {
       'Set-PackageOwnershipConfigRootKeys'
       'Set-BuildMasterConfigRootKeys'
       'Set-RulesManagementConfigRootKeys'
+      'Set-ContentSummaryConfigRootKeys'
       'Add-PackageRepositoriesConfigRootKeys'
     )
 

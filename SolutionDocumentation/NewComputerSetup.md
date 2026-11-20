@@ -715,15 +715,15 @@ $packTask = Join-Path $dotnetRoot "sdk\$sdkVersion\Sdks\Microsoft.NET.Sdk\tools\
 [Reflection.AssemblyName]::GetAssemblyName($packTask).Version
 ```
 
-The repositories pin stable SDK **10.0.401** with `allowPrerelease=false` (both Ace and
-ATAP.Utilities `global.json`; raised from 10.0.400 on 2026-09-17 so that both hosts run the
+The repositories pin a stable SDK (the version in `global.json`, currently **10.0.404**) with `allowPrerelease=false` (both Ace and
+ATAP.Utilities `global.json`; raised from 10.0.400 to 10.0.401 on 2026-09-17 (historical) so that both hosts run the
 same SDK). **The exact pinned SDK must be installed even when a newer patch is present.**
 `global.json` says `rollForward: latestPatch`, so `dotnet` itself would compile with any
 later patch, but each repository's `Build/Test-ToolchainBaseline.ps1` (run from
 `Directory.Build.targets` on every publish) requires the pinned version to appear in
 `dotnet --list-sdks` and fails the build with `ATAPTOOLCHAIN003: Pinned SDK not installed`
 otherwise — that gate is what makes the build deterministic across hosts. UTAT01 had
-10.0.401 only while the pin still said 10.0.400 and failed the first BuildMaster-driven
+10.0.401 (historical) only while the pin still said 10.0.400 and failed the first BuildMaster-driven
 AceOutpost build this way (Task 15.196.q defect D11, 2026-09-17); the pin was moved
 rather than a second SDK installed. When a host lacks the pinned SDK, install it
 machine-wide from an elevated PowerShell 7 session and verify it is listed:
@@ -3070,8 +3070,8 @@ All SQLite files of the service live under `C:\ProgramData\ATAP\AceOutpostServic
 | --- | --- | --- |
 | `data\host\` | The core host file `AceOutpost.Host.sqlite` | Created by hand |
 | `data\host\users\` | Per-user files | Not created |
-| `data\boltons\<ProductCode>\` | A bolt-on's host file | Created with the bolt-on |
-| `data\boltons\<ProductCode>\users\` | A bolt-on's per-user files | Not created |
+| `data\BoltOns\<ProductCode>\` | A BoltOn's host file | Created with the BoltOn |
+| `data\BoltOns\<ProductCode>\users\` | A BoltOn's per-user files | Not created |
 
 **`SvcAceOutpost` needs modify on `data\`.** A new folder under the service root inherits only read and execute for the service account. With that alone the service can open the host file but cannot write it: not its `DeviceIdentity` row, and not SQLite's `-journal`, `-wal` and `-shm` sidecar files, which SQLite creates in the same folder as the database. Give `data\` the same explicit grant `state\`, `logs\` and `work\` already have. This was found and fixed on UTAT022 on 2026-11-18.
 

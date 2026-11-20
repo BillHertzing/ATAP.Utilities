@@ -1,5 +1,9 @@
 # Production Release Notes in Chronological order
 
+# 0.1.91
+
+- `Invoke-PromotedPackageTests`: the isolated consumer now defaults to `net10.0` (`net10.0-windows` for a package ID ending in `.Windows`) instead of `net8.0`. ATAP.Utilities is net10.0-only from Sprint 0017, so a net8.0 consumer could no longer restore the promoted package. An explicit `-ConsumerTargetFramework` is unchanged. Source only: build, promotion and installation are separate gates.
+
 # 0.1.74
 
 - `Invoke-PromotedModuleTests`: restore the promoted package with PowerShellGet's

@@ -483,7 +483,7 @@ When a new `.csproj` is added to either repo:
 
 4. **Security-patch group is out of order** — `System.Text.Json` 9.0.0 is
    pinned in ATAP.Utilities for the transitive-dependency CVE fix even though
-   the library itself targets `net8.0`. This is deliberate and should not be
+   the library itself now targets `net10.0` only. This is deliberate and should not be
    "fixed" to match the target framework.
 
 5. **`ATAP.Utilities.Configuration` family pinned, not floating** — inside

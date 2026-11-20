@@ -33,11 +33,11 @@ Describe 'ATAP.Utilities.Configuration provider-neutral package boundary' -Tag R
     @($project.Project.ItemGroup.PackageReference | Where-Object { $null -ne $_ }) | Should -HaveCount 0
   }
 
-  It 'contains exactly the approved provider-neutral project closure in every target framework' {
+  It 'contains exactly the approved provider-neutral project closure in every target framework (net10.0 only)' {
     $lock = Get-Content -LiteralPath $script:lockPath -Raw | ConvertFrom-Json -AsHashtable
     $frameworks = @($lock.dependencies.Keys | Where-Object { $_ -notmatch '/' })
 
-    $frameworks | Sort-Object | Should -Be @('net10.0', 'net8.0', 'net9.0')
+    $frameworks | Sort-Object | Should -Be @('net10.0')
     foreach ($framework in $frameworks) {
       $projectNodes = @($lock.dependencies[$framework].Keys |
           Where-Object { $lock.dependencies[$framework][$_].type -eq 'Project' } |

@@ -43,7 +43,7 @@ function Get-FileMetaData {
 
     # requires ATAP.Utilities.Images.Enumerations
     # Add-Type -Path $(Join-Path $env:localappdata 'PackageManagement' 'NuGet' 'Packages' 'ATAP.Utilities.Images.Enumerations.1.0.0' 'lib' 'net7.0' 'ATAP.Utilities.Images.Enumerations.dll')
-    Add-Type -Path "C:\Dropbox\whertzing\GitHub\ATAP.Utilities\src\ATAP.Utilities.Images.Enumerations\obj\Debug\net9.0\ATAP.Utilities.Images.Enumerations.dll"
+    Add-Type -Path "C:\Dropbox\whertzing\GitHub\ATAP.Utilities\src\ATAP.Utilities.Images.Enumerations\obj\Debug\net10.0\ATAP.Utilities.Images.Enumerations.dll"
 
     if ($Path -or $FileMetadataBlockSize -or $GetFileSignatureAsMetadata ) {
       # Not from pipeline

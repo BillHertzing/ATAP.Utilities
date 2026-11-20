@@ -64,8 +64,6 @@ function Test-BuildToolingBootstrapContract {
         $expectedEntries = @(
           'build/ATAP.Utilities.BuildTooling.CSharp.targets',
           'buildTransitive/ATAP.Utilities.BuildTooling.CSharp.targets',
-          'tools/net8.0/ATAP.Utilities.BuildTooling.CSharp.dll',
-          'tools/net9.0/ATAP.Utilities.BuildTooling.CSharp.dll',
           'tools/net10.0/ATAP.Utilities.BuildTooling.CSharp.dll',
           'ReadMe.md'
         )

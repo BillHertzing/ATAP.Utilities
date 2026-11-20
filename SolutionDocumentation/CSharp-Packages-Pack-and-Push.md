@@ -189,7 +189,7 @@ immutable promote-bytes model.
 | **Branch**                       | `git branch --show-current`              | `91-sprint-0003-work-items`                            |
 | **Build Timestamp**              | MSBuild `$(BuildTimestamp)`              | `2026-03-29T14:30:00Z`                                 |
 | **Build Configuration**          | MSBuild `$(Configuration)`               | `Release`, `Debug`, or `Trace`                         |
-| **Target Frameworks**            | .csproj `<TargetFrameworks>`             | `net8.0;net9.0;net10.0`                                |
+| **Target Frameworks**            | .csproj `<TargetFrameworks>`             | `net10.0`                                              |
 | **PackageLifeCycleStage**        | `version.json` prerelease label, normalized in `Directory.Build.props` | `Experimental`, `Development`, `Integration`, `QA`, `Production` |
 | **Authors**                      | `Directory.Build.props` `<Authors>`      | `William Hertzing`                                     |
 | **Description**                  | .csproj `<Description>`                  | Component description                                  |

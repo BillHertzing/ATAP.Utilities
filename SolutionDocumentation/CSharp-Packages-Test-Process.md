@@ -216,7 +216,7 @@ The rules in one place:
 
 | Rule | Test projects | Library projects (for contrast) |
 | --- | --- | --- |
-| Target framework | `net10.0` only, from `tests/Directory.Build.props` (Bill, Q11) | `net8.0;net9.0;net10.0` |
+| Target framework | `net10.0` only, from `tests/Directory.Build.props` (Bill, Q11) | `net10.0` only, from `Directory.Build.props` (Sprint 0017) |
 | Packaging | `IsPackable=false`, never published | packed once at Experimental and promoted |
 | `version.json` | **open question**: on 2026-11-19, 34 older test projects carried one and the 9 BoltOn Foundation test projects did not | required for every new project (BF-D3) |
 | Naming | `{Library}.UnitTests` or `{Library}.IntegrationTests` (§1.1) | `ATAP.Utilities.{Name}` |
@@ -228,9 +228,9 @@ The rules in one place:
 | Package versions | central pins only, never `VersionOverride` (§2) | central pins |
 | Solution filters | added to every `.slnf` that contains its library (for BoltOn Foundation, both Ace filters: BF-D18) | the same |
 
-A scope-creep item tracks a later change: tests targeting the same frameworks as
-the libraries (`net8.0;net9.0;net10.0`). Until it is approved, test projects
-target `net10.0` only.
+Since Sprint 0017 the libraries target `net10.0` only as well, so tests and
+libraries use the same framework. The scope-creep item that asked for tests to
+target `net8.0;net9.0;net10.0` (SC-0588) is satisfied by that move and closed.
 
 **`ATAP.Utilities.Testing` reference** follows the same pattern when the
 library itself is part of the promotion chain. When it is promoted as a

@@ -15,7 +15,7 @@ are not legal advice.
 > the License column; do not assume the MIT license on ATAP.Utilities' own code
 > extends to any dependency.
 
-Generated: 2026-11-19
+Generated: 2026-11-20
 Entries: 93 (11 unresolved on the generating workstation)
 
 | Package | Version | State | License as declared | Copyright | Notice files in package |
@@ -43,17 +43,17 @@ Entries: 93 (11 unresolved on the generating workstation)
 | `Microsoft.CSharp` | `4.7.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.Diagnostics.Tracing.TraceEvent` | `3.2.6` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `Microsoft.Extensions.Configuration` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
-| `Microsoft.Extensions.Configuration.Abstractions` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
+| `Microsoft.Extensions.Configuration.Abstractions` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `Microsoft.Extensions.Configuration.Binder` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.Extensions.Configuration.CommandLine` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.Extensions.Configuration.EnvironmentVariables` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.Extensions.Configuration.Json` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
-| `Microsoft.Extensions.DependencyInjection` | `10.0.2` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
-| `Microsoft.Extensions.DependencyInjection.Abstractions` | `10.0.2` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
+| `Microsoft.Extensions.DependencyInjection` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
+| `Microsoft.Extensions.DependencyInjection.Abstractions` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `Microsoft.Extensions.Hosting` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.Extensions.Localization` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
-| `Microsoft.Extensions.Logging` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
-| `Microsoft.Extensions.Logging.Abstractions` | `10.0.2` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
+| `Microsoft.Extensions.Logging` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
+| `Microsoft.Extensions.Logging.Abstractions` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `Microsoft.Extensions.Options.DataAnnotations` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.NET.Test.Sdk` | `17.0.0` | declared | file: LICENSE_NET.txt | © Microsoft Corporation. All rights reserved. | LICENSE_NET.txt |
 | `Microsoft.SemanticKernel` | `1.71.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
@@ -87,7 +87,7 @@ Entries: 93 (11 unresolved on the generating workstation)
 | `ServiceStack.Text` | `8.10.0` | declared | url: https://servicestack.net/terms | © 2008-2022 ServiceStack, Inc |  |
 | `ServiceStack.Text.EnumMemberSerializer` | `3.0.0.50044` | declared | url: https://github.com/Chatham/ServiceStack.Text.EnumMemberSerializer/blob/master/LICENSE | Copyright 2018 Chatham Financial Corp. |  |
 | `Stateless` | `5.1.2` | UNRESOLVED |  |  |  |
-| `System.Collections.Immutable` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
+| `System.Collections.Immutable` | `10.0.8` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `System.Drawing.Common` | `8.0.2` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `System.Dynamic.Runtime` | `4.3.0` | UNRESOLVED |  |  |  |
 | `System.IO.Abstractions` | `21.1.3` | declared | SPDX MIT | Copyright © Tatham Oddie & friends 2010-2024 |  |

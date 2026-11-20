@@ -27,13 +27,30 @@ and `_Planning/Explainers/0109-nbgv-version-label-promotion.md`.
 - Central Package Management (CPM) / `Directory.Packages.props` / package-pin strategy
   (→ `CSharp-Central-Package-Management.md`).
 - BuildMaster pipeline orchestration across the 5 tiers
-  (→ `BuildMaster-ProGet-CSharp-Package-Pipeline.md`).
+  (→ [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md)).
 
 ---
 
 ## 1. The Two Coexisting Systems
 
-Sprint-0006 is a transition sprint. Two versioning systems are active **simultaneously**
+> **Rule for new projects (Bill, BF-D3, 2026-11-19).** Every **new** library
+> project carries a `version.json` from its first commit, so NBGV is
+> authoritative for it from the start. A new project gets no `Properties/AssemblyInfo.cs`
+> and none of the legacy `MajorVersion`, `MinorVersion`, `PatchVersion`,
+> `PackageLabel` or `PackageLifeCycleStage` properties. A new package starts at
+> `0.1.0` (BF-D4). The reference pattern is the `src/ATAP.Utilities.Secrets`
+> layout, with one caution: on 2026-11-19 the Secrets facade and its
+> StringConstants, Enumerations, Interfaces and Model children still carried
+> stale `MajorVersion`/`MinorVersion`/`PatchVersion` values that disagree with
+> their `version.json` (for example 0.1.2 against 0.1.3 on the facade). Do not
+> copy those properties. `Directory.Build.targets` still computes `$(Version)`
+> from them at evaluation time when they are present.
+> The legacy system below applies only to older projects that have no
+> `version.json` yet. Test projects are not packed. Whether they carry a
+> `version.json` is an open question (see
+> [CSharp-Packages-Test-Process.md §3.2](CSharp-Packages-Test-Process.md#32-the-test-policy-summary)).
+
+Sprint-0006 was a transition sprint. Two versioning systems are active **simultaneously**
 across the `ATAP.Utilities` and `AceCommander` solutions:
 
 | System                                    | Source of truth                          | Status        |

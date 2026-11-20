@@ -1,6 +1,27 @@
 # CSharp Packages — Build Process
 
-> **Task 13.62 security cutover:** Inline `--api-key` and ProGet API-key environment examples below are superseded. `PublishAfterBuild` passes only `ProGet.Admin.API.Key` as a SecretName to its PowerShell wrapper.
+> **Task 13.62 security cutover:** Inline `--api-key` and ProGet API-key environment examples below are superseded. An ordinary build never publishes: Task 15.174.a removed the `PublishAfterBuild` target. Packages are published only by the BuildMaster C# stage runner through `Publish-NuGetPackageToProGet`, which resolves a host-suffixed SecretName with `Get-SecretATAP`.
+
+> **Sprint 0017 review (2026-11-19) — read before §1.** On 2026-11-19 the
+> legacy custom-task system that §1 and §3.1–§8 and §13 describe is **no longer
+> wired into the build**:
+>
+> - `Directory.Build.targets` does not import `ATAP.Utilities.BuildTooling.targets`.
+> - That targets file now holds only the `ATAPValidateBuildToolingCompatibility`
+>   target. It has no `UsingTask`, `UpdatePackageVersion*`,
+>   `SetPackageVersionForPack`, `PublishAfterBuild` or `PrintBuildVariables`.
+> - Versions come from NBGV and a `version.json` per project. Every new project
+>   gets one, with no `MajorVersion`/`MinorVersion`/`PatchVersion`,
+>   `PackageLabel` or `AssemblyInfo.cs`
+>   ([CSharp-Packages-Versioning.md §1](CSharp-Packages-Versioning.md)).
+> - What is still live from the older sections: `Directory.Build.props` defaults
+>   (§2, except §2.4 and §2.7), the lifecycle-to-feed gate, the
+>   `ConstrainATAPPackageDependencyVersionRange` rewrite (§3.5), and the
+>   `$(Version)` property group computed from `MajorVersion` when a project
+>   still sets it (§3.6).
+>
+> Those older sections are kept as a record of how the system worked. Do not
+> follow them to set up a project or a repository.
 
 **Scope.** How `dotnet build` and the sanctioned Visual Studio MSBuild `Pack` target turn the ~170 `.csproj` files in the
 ATAP.Utilities solution into NuGet packages. Focus is on **what happens on a
@@ -32,10 +53,11 @@ that DLL into place, and the end-to-end data flow for one project build.
 - **Pack and push** (nuspec generation, ProGet feed push, meta-package) — see [CSharp-Packages-Pack-and-Push.md](CSharp-Packages-Pack-and-Push.md).
 - **Test execution** (xUnit, coverlet, test-artifact collection) — see [CSharp-Packages-Test-Process.md](CSharp-Packages-Test-Process.md).
 - **Central Package Management** (Directory.Packages.props migration) — see [CSharp-Central-Package-Management.md](CSharp-Central-Package-Management.md).
-- **BuildMaster 5-stage CI pipeline** — see [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md).
+- **BuildMaster 5-stage CI pipeline** — see [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md).
 
 This doc **consolidates and supersedes** the build-process content previously
-scattered across [Building.md](Building.md) and [\_Planning/Explainers/0013-BuildTooling-CSharp-MSBuild-interaction.md](../../_Planning-wt-12-sprint-0006-work-items/Explainers/0013-BuildTooling-CSharp-MSBuild-interaction.md).
+scattered across [Building.md](Building.md) and `_Planning/Explainers/0013-BuildTooling-CSharp-MSBuild-interaction.md`
+(its old sprint-0006 worktree link no longer resolves).
 
 ---
 
@@ -364,7 +386,11 @@ material when they conflict with this ledger or Immutable Build Strategy.
 
 ## 1. The Four Files That Cooperate
 
-Every project build in this solution is driven by four files working together.
+> **Legacy.** Rows 3 and 4 of this table and the import in step 4 below are no
+> longer active (see the Sprint 0017 note at the top). Today a build is driven
+> by `Directory.Build.props`, the `.csproj`, `Directory.Build.targets` and NBGV.
+
+Every project build in this solution was driven by four files working together.
 
 | File                                     | Role                                                                                                                 | Location                                                                              |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -379,11 +405,12 @@ found. Because both files live at the solution root, every project in `src/` and
 `tests/` inherits them automatically — no explicit `<Import>` is needed in any
 individual `.csproj`.
 
-Test projects follow the unified post-sprint-0007 `.Tests` naming convention in
-both folder and project-file names, for example
+Existing test projects use the post-sprint-0007 `.Tests` naming in both folder
+and project-file names, for example
 `tests/ATAP.Utilities.Philote.Tests/ATAP.Utilities.Philote.Tests.csproj`.
-Unit, integration, and performance distinctions now live in source-file suffixes
-and xUnit traits rather than tier-specific project-name suffixes. Test projects
+**New** test projects are named `.UnitTests` or `.IntegrationTests` (Bill, Q1,
+2026-11-19); renaming the existing ones is a scope-creep item. See
+[CSharp-Packages-Test-Process.md §1.1](CSharp-Packages-Test-Process.md). Test projects
 still participate in normal build property inheritance, but they set
 `IsPackable=false` and `GeneratePackageOnBuild=false` so they do not produce
 NuGet packages.
@@ -413,24 +440,21 @@ the legacy versioning flow. (NBGV migration in progress — see §9.)
 
 ### 2.2 Solution-wide defaults for every project
 
-```xml
-<TargetFramework>net10.0</TargetFramework>
-<RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
-<LangVersion>latest</LangVersion>
-<Nullable>enable</Nullable>
-<Configurations>Debug;Release;ReleaseWithTrace</Configurations>
-```
-
-Individual `.csproj` files override any of these when needed. Projects that
-multi-target use the **empty-override escape hatch**:
+On 2026-11-19 `Directory.Build.props` sets:
 
 ```xml
-<TargetFramework></TargetFramework>
+<Configurations>Debug;Release;ReleaseWithTrace;</Configurations>
 <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
 ```
 
-Without clearing the singular form first, MSBuild sees both and ignores the
-plural-form list.
+Every library therefore multi-targets by default; do not add a
+`TargetFramework(s)` to a new library unless it needs a platform TFM. Test
+projects get `net10.0` only from `tests/Directory.Build.props`. There is no
+repository-wide `RuntimeIdentifiers` default: runtime identifiers are
+project- or publish-bound, so platform-neutral libraries do not acquire
+RID-specific lock groups. (Older text here showed a single `net10.0`
+`TargetFramework`, a `win-x64;linux-x64` RID default and an empty-override
+escape hatch. None of that is current.)
 
 ### 2.3 Solution root and build-tools directory
 
@@ -598,6 +622,9 @@ properties the `.csproj` has already set and can extend (rather than replace) th
 standard build pipeline.
 
 ### 3.1 Import the custom BuildTooling targets
+
+> **Legacy: removed.** On 2026-11-19 `Directory.Build.targets` no longer
+> contains this import. §4–§7 describe what it used to load.
 
 ```xml
 <Import Project="$(ATAPUtilitiesBuildToolingTargetsPath)\ATAP.Utilities.BuildTooling.targets"
@@ -909,6 +936,11 @@ packaging step.
 
 ### 5.6 `PublishAfterBuild` — automatic ProGet push
 
+> **Removed (Task 15.174.a).** No ordinary build pushes a package. The block
+> below is historical, and its HTTP feed URL and suffixless SecretName would
+> both fail today. Publication is done only by the BuildMaster C# stage runner;
+> see [CSharp-Packages-Pack-and-Push.md](CSharp-Packages-Pack-and-Push.md).
+
 ```xml
 <Target Name="PublishAfterBuild" AfterTargets="GenerateNuspec">
     <Exec Command="pwsh -File &quot;$(MSBuildThisFileDirectory)Invoke-ProGetNuGetPublish.ps1&quot;
@@ -1036,6 +1068,12 @@ no bootstrap step required after the initial setup.
 
 ## 7. End-to-End Build Flow for One Project
 
+> **Legacy flow.** This was the flow while the custom-task targets were
+> imported. Today the BuildTooling import, the `UpdatePackageVersion*` and
+> `SetPackageVersionForPack` steps and `PublishAfterBuild` do not run. NBGV
+> supplies the version, and `GenerateNuspec` still runs
+> `ConstrainATAPPackageDependencyVersionRange`.
+
 ```text
 dotnet build MyProject.csproj --configuration Release
 │
@@ -1100,8 +1138,12 @@ dotnet build MyProject.csproj --configuration Release
 | `MajorVersion`, `MinorVersion`, `PatchVersion` | Individual `.csproj`                                | `0`, `1`, `0`                                                          | Semantic version parts; read by `UpdateVersion`.                                              |
 | `PackageLifeCycleStage`                        | Individual `.csproj`                                | `Development`                                                          | Controls whether a pre-release suffix is added.                                               |
 | `PackageLabel`                                 | Individual `.csproj`                                | `Alpha`                                                                | Pre-release label string.                                                                     |
-| `ProGetExperimentalFeedUrl`                    | `ATAP.Utilities.BuildTooling.targets`               | `http://localhost:50000/nuget/nuget-experimental/v3/index.json`        | Push destination.                                                                             |
-| `ProGetApiKeySecretName`                       | `ATAP.Utilities.BuildTooling.targets`               | `ProGet.Admin.API.Key`                                                 | Non-secret name passed to the publishing wrapper.                                             |
+| `TargetProGetFeed`                             | `Directory.Build.props`                             | `nuget-experimental`                                                   | Feed chosen from the normalized `PackageLifeCycleStage`; an unknown stage fails `ATAP5TIER001`. |
+
+The `MajorVersion`/`MinorVersion`/`PatchVersion`, `PackageLabel`, `VersionFile`
+and `UpdatePackageVersionLockFilePath` rows belong to the legacy system. The
+former `ProGetExperimentalFeedUrl` and `ProGetApiKeySecretName` rows were
+removed with `PublishAfterBuild` (Task 15.174.a).
 
 ### 8.1 RepoHealth gate for shared MSBuild properties
 
@@ -1236,6 +1278,14 @@ See also [github.com/clairernovotny/DeterministicBuilds](https://github.com/clai
 
 ## 13. Replicating in a New Repository
 
+> **Historical — do not follow.** This recipe replicates the retired
+> custom-task system, including `PublishAfterBuild`, `AssemblyInfo.cs`
+> versioning and per-project `MajorVersion`/`PackageLabel` properties. A new
+> repository instead copies the live `Directory.Build.props`,
+> `Directory.Build.targets`, `Directory.Packages.props` and `global.json`, and
+> gives each project a `version.json`
+> ([CSharp-Packages-Versioning.md §1](CSharp-Packages-Versioning.md)).
+
 This section gives the exact sequence to replicate the same custom-task build
 system in another repository. Read it top-to-bottom before taking any action.
 
@@ -1352,6 +1402,6 @@ repository so every cloner gets a working build system immediately.
 - [CSharp-Packages-Pack-and-Push.md](CSharp-Packages-Pack-and-Push.md) — `dotnet pack`, nuspec generation, ProGet push, meta-package, cache clearing.
 - [CSharp-Packages-Test-Process.md](CSharp-Packages-Test-Process.md) — xUnit conventions, `dotnet test`, coverlet, test-artifact collection.
 - [CSharp-Central-Package-Management.md](CSharp-Central-Package-Management.md) — migration to `Directory.Packages.props`.
-- [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md) — 5-stage CI pipeline (Experimental → Development → Integration → QA → Production).
+- [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md) — 5-stage CI pipeline (Experimental → Development → Integration → QA → Production). The older [C# pipeline document](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md) is archived.
 - [Rules Compendium.MSBuild.md](Rules%20Compendium.MSBuild.md) — MSBuild rule primitives (Philote-GUID-identified).
-- [\_Planning/Explainers/0107-build-artifacts-trace-etw.md](../../_Planning-wt-12-sprint-0006-work-items/Explainers/0107-build-artifacts-trace-etw.md) — 13-field build metadata, TRACE config, ETW providers.
+- `_Planning/Explainers/0107-build-artifacts-trace-etw.md` — 13-field build metadata, TRACE config, ETW providers (its old sprint-0006 worktree link no longer resolves).

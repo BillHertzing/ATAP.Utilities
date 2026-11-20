@@ -108,5 +108,60 @@ Describe 'Invoke-GitCommit' -Tag 'Unit', 'PromotedModuleHostSensitive' {
         -Confirm:$false
     } | Should -Throw '*multiple change groups*'
   }
+
+  Context 'staged renames (git mv)' {
+    BeforeEach {
+      Add-InvokeGitCommitTestFile -RepoPath $script:repo -RelativePath 'src/App/old.txt' -Content 'rename me'
+      & git -C $script:repo add . | Out-Null
+      & git -C $script:repo commit -m 'add old file' --quiet | Out-Null
+    }
+
+    It 'commits both the deletion and the addition of a git mv within one scope' {
+      & git -C $script:repo mv 'src/App/old.txt' 'src/App/new.txt' | Out-Null
+
+      Invoke-GitCommit `
+        -RepoPath $script:repo `
+        -Message 'refactor(app): rename old to new' `
+        -SkipLockFileGuard `
+        -Confirm:$false
+
+      $nameStatus = @(& git -C $script:repo show --name-status --no-renames --format= HEAD | Where-Object { $_ })
+      $nameStatus | Should -Contain "D`tsrc/App/old.txt"
+      $nameStatus | Should -Contain "A`tsrc/App/new.txt"
+      @(& git -C $script:repo status --porcelain) | Should -BeNullOrEmpty
+    }
+
+    It 'keeps a cross-scope git mv in one commit instead of splitting it' {
+      New-Item -ItemType Directory -Path (Join-Path -Path $script:repo -ChildPath 'docs') -Force | Out-Null
+      & git -C $script:repo mv 'src/App/old.txt' 'docs/moved.txt' | Out-Null
+
+      Invoke-GitCommit `
+        -RepoPath $script:repo `
+        -Message 'docs(app): move old file into docs' `
+        -SkipLockFileGuard `
+        -Confirm:$false
+
+      $nameStatus = @(& git -C $script:repo show --name-status --no-renames --format= HEAD | Where-Object { $_ })
+      $nameStatus | Should -Contain "D`tsrc/App/old.txt"
+      $nameStatus | Should -Contain "A`tdocs/moved.txt"
+      @(& git -C $script:repo status --porcelain) | Should -BeNullOrEmpty
+    }
+
+    It 'adds the rename source to an explicit group that names only the destination' {
+      New-Item -ItemType Directory -Path (Join-Path -Path $script:repo -ChildPath 'src/Lib') -Force | Out-Null
+      & git -C $script:repo mv 'src/App/old.txt' 'src/Lib/new.txt' | Out-Null
+
+      Invoke-GitCommit `
+        -RepoPath $script:repo `
+        -Groups @(@{ Paths = @('src/Lib/new.txt'); Message = 'refactor(lib): move file into lib' }) `
+        -SkipLockFileGuard `
+        -Confirm:$false
+
+      $nameStatus = @(& git -C $script:repo show --name-status --no-renames --format= HEAD | Where-Object { $_ })
+      $nameStatus | Should -Contain "D`tsrc/App/old.txt"
+      $nameStatus | Should -Contain "A`tsrc/Lib/new.txt"
+      @(& git -C $script:repo status --porcelain) | Should -BeNullOrEmpty
+    }
+  }
 }
 

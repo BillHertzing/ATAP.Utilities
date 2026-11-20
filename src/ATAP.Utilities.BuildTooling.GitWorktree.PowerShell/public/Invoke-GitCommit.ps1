@@ -124,7 +124,10 @@ function Invoke-GitCommit {
     }
 
     function Get-GitCommitChangedPath {
-      $trackedChanges = @(& git diff --name-only HEAD -- 2>&1)
+      # --no-renames: with rename detection (git's default) --name-only lists only the
+      # destination of a staged `git mv`, so the reset-and-add below would drop the
+      # source deletion. Listing both sides keeps the deletion in the commit.
+      $trackedChanges = @(& git diff --name-only --no-renames HEAD -- 2>&1)
       if ($LASTEXITCODE -ne 0) {
         throw "git diff failed while gathering changed paths. $($trackedChanges -join [Environment]::NewLine)"
       }
@@ -140,6 +143,49 @@ function Invoke-GitCommit {
         Sort-Object -Unique
 
       return @($all)
+    }
+
+    function Get-GitCommitRenamePair {
+      # Returns Pairs, a case-insensitive map from each side of a detected rename to the
+      # other side, and Destinations, the rename targets. A commit group that selects one
+      # side of a rename then also carries its partner.
+      $pairs = @{}
+      $destinations = [System.Collections.Generic.List[string]]::new()
+      $raw = @(& git -c core.quotePath=false diff --name-status -M -z HEAD -- 2>&1)
+      if ($LASTEXITCODE -ne 0) {
+        throw "git diff failed while gathering renamed paths. $($raw -join [Environment]::NewLine)"
+      }
+
+      $fields = @(($raw -join "`n") -split "`0")
+      $index = 0
+      while ($index -lt $fields.Count) {
+        $statusField = $fields[$index].Trim()
+        if ([string]::IsNullOrWhiteSpace($statusField)) {
+          $index++
+          continue
+        }
+
+        if ($statusField -match '^[RC]\d*$') {
+          if ($index + 2 -ge $fields.Count) {
+            break
+          }
+          if ($statusField.StartsWith('R')) {
+            $source = ConvertTo-GitCommitRelativePath -Path $fields[$index + 1]
+            $destination = ConvertTo-GitCommitRelativePath -Path $fields[$index + 2]
+            $pairs[$source] = $destination
+            $pairs[$destination] = $source
+            [void]$destinations.Add($destination)
+          }
+          $index += 3
+        } else {
+          $index += 2
+        }
+      }
+
+      return [PSCustomObject]@{
+        Pairs = $pairs
+        Destinations = @($destinations)
+      }
     }
 
     function Get-GitCommitScopeName {
@@ -244,7 +290,9 @@ function Invoke-GitCommit {
         [object[]] $InputGroups,
 
         [Parameter(Mandatory)]
-        [string[]] $ChangedPaths
+        [string[]] $ChangedPaths,
+
+        [hashtable] $RenamePairs = @{}
       )
 
       $specs = @(ConvertTo-GitCommitGroupSpec -InputGroups $InputGroups)
@@ -272,6 +320,12 @@ function Invoke-GitCommit {
           throw "Commit group '$($spec.Name)' did not match any changed paths."
         }
 
+        # A rename is one change: when a group selects either side, include the other.
+        $partners = @($matched | Where-Object { $RenamePairs.ContainsKey($_) } |
+          ForEach-Object { $RenamePairs[$_] } |
+          Where-Object { $ChangedPaths -contains $_ -and $matched -notcontains $_ })
+        $matched = @(@($matched) + $partners | Sort-Object -Unique)
+
         foreach ($path in $matched) {
           if ($assigned.Contains($path)) {
             throw "Changed path '$path' matches more than one commit group."
@@ -297,10 +351,24 @@ function Invoke-GitCommit {
     function Resolve-GitCommitAutomaticGroupPlan {
       param(
         [Parameter(Mandatory)]
-        [string[]] $ChangedPaths
+        [string[]] $ChangedPaths,
+
+        [hashtable] $RenamePairs = @{},
+
+        [string[]] $RenameDestinations = @()
       )
 
-      $plans = foreach ($group in ($ChangedPaths | Group-Object -Property { Get-GitCommitScopeName -Path $_ })) {
+      # Group a rename source with its destination's scope so the move lands in one commit.
+      $scopeOf = {
+        $path = [string]$_
+        if ($RenamePairs.ContainsKey($path) -and $RenameDestinations -notcontains $path) {
+          Get-GitCommitScopeName -Path $RenamePairs[$path]
+        } else {
+          Get-GitCommitScopeName -Path $path
+        }
+      }
+
+      $plans = foreach ($group in ($ChangedPaths | Group-Object -Property $scopeOf)) {
         [PSCustomObject]@{
           Name = [string]$group.Name
           Paths = @($group.Group | Sort-Object -Unique)
@@ -461,6 +529,9 @@ function Invoke-GitCommit {
       $log = & git log --oneline -5 2>&1
       $branch = & git branch --show-current 2>&1
       $changedPaths = @(Get-GitCommitChangedPath)
+      # Read renames before any `git reset` below, which would turn a staged rename back
+      # into an untracked destination and an unstaged deletion.
+      $renameInfo = Get-GitCommitRenamePair
 
       Write-Information '' -InformationAction Continue
       Write-Information '=== git status --short ===' -InformationAction Continue
@@ -480,9 +551,9 @@ function Invoke-GitCommit {
 
       $hasExplicitGroups = ($Groups.Count -gt 0)
       if ($hasExplicitGroups) {
-        $plans = @(Resolve-GitCommitExplicitGroupPlan -InputGroups $Groups -ChangedPaths $changedPaths)
+        $plans = @(Resolve-GitCommitExplicitGroupPlan -InputGroups $Groups -ChangedPaths $changedPaths -RenamePairs $renameInfo.Pairs)
       } else {
-        $plans = @(Resolve-GitCommitAutomaticGroupPlan -ChangedPaths $changedPaths)
+        $plans = @(Resolve-GitCommitAutomaticGroupPlan -ChangedPaths $changedPaths -RenamePairs $renameInfo.Pairs -RenameDestinations $renameInfo.Destinations)
         if ($plans.Count -gt 1 -and -not $ForceSingleCommit) {
           if (-not [string]::IsNullOrWhiteSpace($Message)) {
             $scopeList = ($plans | ForEach-Object { $_.Name }) -join ', '

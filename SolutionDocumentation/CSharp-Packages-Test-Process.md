@@ -3,7 +3,9 @@
 > **Task 13.62 security cutover:** ProGet API-key environment guidance below is superseded. Authenticated callers pass only a canonical SecretName to a PowerShell leaf.
 
 **Scope:** Writing, organizing, and running automated tests for `ATAP.Utilities.*`
-and `AceCommander.*` C# projects; producing and preserving test artifacts.
+C# projects, and the shared conventions the Ace repository follows; producing and
+preserving test artifacts. This document is the **C# test policy**. §3.2 states it
+in one place.
 **Audience:** Developers writing new xUnit / bUnit tests; engineers configuring
 tier-appropriate test runs; maintainers of test-project conventions.
 
@@ -27,17 +29,24 @@ tier-appropriate test runs; maintainers of test-project conventions.
 > See §3.1 and §11 for mechanics.
 
 > **Status:** Authoritative. Consolidates the C# test portions of
-> `_Planning/Explainers/0106-testing-process-and-artifacts.md`, the rules in
-> `.claude/rules/xunit.md`, and the sprint-0006 test-project conventions currently
-> in the tree.
+> `_Planning/Explainers/0106-testing-process-and-artifacts.md`, the xUnit rule
+> (rendered from SharedVSCode `.ai/instructions/xunit.instructions.md`), and the
+> test-project conventions in the tree. Revised on 2026-11-19 (Sprint 0017) to
+> record Bill's test-policy rulings:
+>
+> - Q1: test project naming.
+> - Q3 and Q4: assertion and framework packages.
+> - Q5: Moq.
+> - Q7: every tier runs all tests.
+> - Q11: test target framework.
 
 **Not in this doc:**
 
 - PowerShell / Pester tests (→ `PowerShell-Modules-Test-Process.md`).
 - Versioning of the code under test (→ `CSharp-Packages-Versioning.md`).
 - BuildMaster pipeline wiring for test stages
-  (→ `BuildMaster-ProGet-CSharp-Package-Pipeline.md`).
-- E2E / Playwright browser tests (→ `AceCommander-Test-Process.md`, if created).
+  (→ [BuildMaster-Pipeline-Topology.md §1.2](BuildMaster-Pipeline-Topology.md#12-tests-each-tier-runs-c-packages)).
+- E2E / Playwright browser tests (→ the Ace repository's test documentation).
 
 ---
 
@@ -45,35 +54,38 @@ tier-appropriate test runs; maintainers of test-project conventions.
 
 ### 1.1 ATAP.Utilities — `tests/`
 
-~28 test projects, one per shipping library. Naming convention is
-`{Library}.UnitTests` adjacent to `src/{Library}/`:
+The test projects live under `tests/`, one or more per library with behaviour.
 
-| Category       | Example                                                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Unit           | `tests/ATAP.Utilities.Philote.UnitTests/…UnitTests.csproj`                                                                           |
-| Integration    | `tests/ATAP.Utilities.RabbitMQ.IntegrationTests/…`                                                                                   |
-| Data-providers | `tests/ATAP.Utilities.Serializer.DataForTests/…`                                                                                     |
-| Excluded       | `tests/ATAP.Services.TcpWithResilience.UnitTests.Exclude.csproj` (name-suffix `.Exclude` — kept out of solution-level `dotnet test`) |
+**Naming rule for new test projects (Bill, Q1, 2026-11-19):**
+
+| Kind | Name | Example |
+| --- | --- | --- |
+| Unit tests | `{Library}.UnitTests` | `tests/ATAP.Utilities.Philote.UnitTests/ATAP.Utilities.Philote.UnitTests.csproj` |
+| Integration tests | `{Library}.IntegrationTests` | `tests/ATAP.Utilities.RabbitMQ.IntegrationTests/...` |
+| Data providers | `{Library}.DataForTests` | `tests/ATAP.Utilities.Serializer.DataForTests/...` (not a test project; supplies data) |
+| Excluded | `{Name}.Exclude.csproj` | `tests/ATAP.Services.TcpWithResilience.UnitTests.Exclude.csproj` (name suffix `.Exclude` keeps it out of solution-level `dotnet test`) |
+
+On 2026-11-19 about 40 existing projects still use the older `{Library}.Tests`
+form, beside about 22 `.UnitTests` projects (10 of them BoltOn Foundation). Do
+not create new `.Tests` projects. Renaming the existing ones is tracked as a
+scope-creep item.
 
 The `.Exclude.csproj` rename is the current mechanism for quarantining a
 broken test project without deleting it. A better long-term fix is to put it
 in a `TestSlice` that the solution build can opt out of; the rename works
 because `dotnet sln` doesn't auto-add files with that suffix.
 
-### 1.2 AceCommander — `<Project>.Tests/`
+### 1.2 Ace repository
 
-Three test projects, colocated with the projects they test:
+The Ace repository (Ace Commander and Ace Outpost) keeps its test projects next
+to the projects they test, not in a top-level `tests/` folder. Either layout is
+valid. The Ace repository documents its own test inventory. Its central test
+package pins are in Ace's `Directory.Packages.props`. On 2026-11-19 they were
+xunit 2.9.3, FluentAssertions 7.2.0, Moq 4.20.72 and bunit 2.7.2.
 
-| Project                     | Tests                                       |
-| --------------------------- | ------------------------------------------- |
-| `AceCommander.Client.Tests` | Blazor WASM client (includes bUnit).        |
-| `AceCommander.Server.Tests` | ASP.NET Core server, SignalR, services.     |
-| `AceCommander.Shared.Tests` | Plain library shared between client/server. |
-
-AceCommander keeps each test project adjacent to the project under test,
-rather than in a top-level `tests/` folder. Either layout is valid; the ATAP
-convention has history, the AceCommander convention is closer to the standard
-`dotnet new` template.
+The ATAP.Utilities test projects that Ace consumes through
+`ATAP.Utilities.AceOutpost.slnf` and `ATAP.Utilities.AceCommander.slnf` follow
+this document.
 
 ---
 
@@ -88,10 +100,6 @@ from [ATAP.Utilities.Philote.UnitTests.csproj](../tests/ATAP.Utilities.Philote.U
   <PackageReference Include="FluentAssertions" />
   <PackageReference Include="Moq" />
   <PackageReference Include="xunit" />
-  <PackageReference Include="xunit.runner.console">
-    <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    <PrivateAssets>all</PrivateAssets>
-  </PackageReference>
   <PackageReference Include="xunit.runner.visualstudio">
     <PrivateAssets>all</PrivateAssets>
     <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
@@ -103,19 +111,40 @@ from [ATAP.Utilities.Philote.UnitTests.csproj](../tests/ATAP.Utilities.Philote.U
 </ItemGroup>
 ```
 
-| Package                     | Role                                                   |
-| --------------------------- | ------------------------------------------------------ |
-| `Microsoft.NET.Test.SDK`    | MSBuild integration for `dotnet test`.                 |
-| `xunit`                     | Test framework.                                        |
-| `xunit.runner.visualstudio` | IDE Test Explorer integration.                         |
-| `xunit.runner.console`      | Command-line runner (used by some CI configurations).  |
-| `FluentAssertions`          | Assertion library. `.Should().Be(...)` style.          |
-| `Moq`                       | Mocking library for unit tests.                        |
-| `coverlet.collector`        | Code-coverage collector integrated with `dotnet test`. |
+| Package | Role | Pin on 2026-11-19 | Approved Phase 1 pin |
+| --- | --- | --- | --- |
+| `Microsoft.NET.Test.Sdk` | MSBuild integration for `dotnet test` | 17.0.0 | 17.14.2 |
+| `xunit` | Test framework (xUnit v2) | 2.4.1 | 2.9.3 |
+| `xunit.runner.visualstudio` | Runner used by `dotnet test` and the IDE | 2.4.3 | 3.1.5 |
+| `FluentAssertions` | Assertion library, `.Should().Be(...)` style | 6.2.0 | **7.2.2, frozen** (Apache-2.0; see below) |
+| `Moq` | Mocking library for unit tests | 4.16.1 | 4.20.72 (Ace's pin) |
+| `coverlet.collector` | Code-coverage collector for `dotnet test` | 3.1.0 | 6.0.4 |
+| `Xunit.DependencyInjection` | DI for xUnit fixtures (2 projects) | 7.1.0 | 9.9.2 (the last xunit-v2 line) |
+| `xunit.runner.console` | Old console runner | 2.4.1 | **removed**; `dotnet test` does not need it |
+| `dotnet-xunit` | Obsolete CLI tool (since 2017) | 2.3.1 | **removed**; nothing references it |
+
+Bill approved the Phase 1 pins (Q3, Q4, Q5). The change to
+`Directory.Packages.props` follows in its own change set because it also
+changes the lock files and the packable `ATAP.Utilities.Testing.*` libraries.
+Until it lands, the "Pin on 2026-11-19" column is what restores.
+
+**FluentAssertions licensing.** From version 8, FluentAssertions is
+commercially licensed by Xceed. Versions 7.x stay Apache-2.0. ATAP stays on
+7.2.2. RepoHealth `Package.Licensing.Tests.ps1` fails on FluentAssertions 8 or
+later.
+
+**Phase 2 (release 2).** Planned changes:
+
+- Move to xUnit v3 (`xunit.v3` 4.x, Microsoft Testing Platform v2). Test
+  projects become executables and `Xunit.Abstractions` goes away.
+- Move from FluentAssertions 7.2.2 to **AwesomeAssertions**, the Apache-2.0
+  community fork (Bill, Q3).
+- Move Xunit.DependencyInjection to 12.x.
+- Optionally move Microsoft.NET.Test.Sdk to 18.x and coverlet.collector to 10.x.
 
 **Additional, per-need:**
 
-- `bUnit` — Blazor component tests (AceCommander.Client.Tests only).
+- `bUnit` — Blazor component tests (Ace repository only).
 - `Testcontainers.*` — for integration tests that require a real DB / broker.
 - Project reference to `ATAP.Utilities.Testing` — shared fixtures and DI helpers
   available to any test project via `<ProjectReference>`.
@@ -128,26 +157,23 @@ supplies them.
 
 ## 3. Test Project Conventions
 
-Every C# test project sets these properties in its `.csproj`:
+Every C# test project sets these properties in its `.csproj`. The shared values
+(`net10.0` and the `xunit.runner.json` copy) come from `tests/Directory.Build.props`:
 
 ```xml
 <PropertyGroup>
   <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
   <IsPackable>false</IsPackable>
-  <MajorVersion>0</MajorVersion>
-  <MinorVersion>1</MinorVersion>
-  <PatchVersion>0</PatchVersion>
-  <PackageLifeCycleStage>Development</PackageLifeCycleStage>
-  <PackageLabel>Alpha</PackageLabel>
 </PropertyGroup>
 ```
 
 - `IsPackable=false` — test DLLs do not ship as NuGet packages.
 - `GeneratePackageOnBuild=false` — overrides any solution-level default that
   would auto-pack.
-- The `PackageLabel` / `PackageLifeCycleStage` entries are legacy from the
-  pre-NBGV era and are harmless. They will go away in the retirement sweep
-  (see Versioning doc §9).
+- **Do not add** `MajorVersion`, `MinorVersion`, `PatchVersion`, `PackageLabel`
+  or `PackageLifeCycleStage`. They are legacy pre-NBGV properties. Older test
+  projects still carry them, and they will go away in the retirement sweep
+  (Versioning doc §9).
 
 ### 3.1 Conditional SUT Reference (ProjectReference vs PackageReference)
 
@@ -182,6 +208,29 @@ the example):
 
 > **Important:** `SUTVersion` must be supplied by the pipeline at invocation
 > time (see §11). Never hard-code a version in the `.csproj`.
+
+### 3.2 The test policy (summary)
+
+Test projects follow a **different policy from library projects** (BF-D20).
+The rules in one place:
+
+| Rule | Test projects | Library projects (for contrast) |
+| --- | --- | --- |
+| Target framework | `net10.0` only, from `tests/Directory.Build.props` (Bill, Q11) | `net8.0;net9.0;net10.0` |
+| Packaging | `IsPackable=false`, never published | packed once at Experimental and promoted |
+| `version.json` | **open question**: on 2026-11-19, 34 older test projects carried one and the 9 BoltOn Foundation test projects did not | required for every new project (BF-D3) |
+| Naming | `{Library}.UnitTests` or `{Library}.IntegrationTests` (§1.1) | `ATAP.Utilities.{Name}` |
+| Granularity | one test project per child project that has behaviour (BF-D20) | one package per child (BF-D4) |
+| Assertions | FluentAssertions (`.Should()`), not `Assert.*` (§10) | not applicable |
+| Mocking | Moq, or a hand-written fake (§8) | not applicable |
+| Structure | Arrange / Act / Assert | not applicable |
+| Traits | `[Trait("Category", "Unit")]` or `"Integration"` on every test (§4) | not applicable |
+| Package versions | central pins only, never `VersionOverride` (§2) | central pins |
+| Solution filters | added to every `.slnf` that contains its library (for BoltOn Foundation, both Ace filters: BF-D18) | the same |
+
+A scope-creep item tracks a later change: tests targeting the same frameworks as
+the libraries (`net8.0;net9.0;net10.0`). Until it is approved, test projects
+target `net10.0` only.
 
 **`ATAP.Utilities.Testing` reference** follows the same pattern when the
 library itself is part of the promotion chain. When it is promoted as a
@@ -245,15 +294,23 @@ dotnet test --filter "Category=Unit|Category=Integration"
 dotnet test --filter "Category!=Performance"
 ```
 
-The tier-to-filter mapping in BuildMaster:
+**BuildMaster does not filter by tier.** `Get-CSharpPackageTestFilterForTier`
+returns an empty filter, so every promotion tier runs every test (Bill, Q7,
+2026-11-19):
 
-| Tier         | `--filter` argument used                             |
-| ------------ | ---------------------------------------------------- |
-| Experimental | `Category=Unit`                                      |
-| Development  | _(unset — all tests)_                                |
-| Integration  | `Category=Unit\|Category=Integration`                |
-| QA           | _(unset — full suite with coverage)_                 |
-| Production   | `Category=Smoke` _(minimal subset for release gate)_ |
+| Tier | `--filter` | Extra |
+| --- | --- | --- |
+| Experimental | no test step in the pipeline; developers run all tests before pushing | none |
+| Development | none: all tests, against the promoted package | unlocked restore |
+| Integration | none: all tests, against the promoted package | `--locked-mode` restore |
+| QA | none: all tests, against the promoted package | locked restore and coverage |
+| Production | none: all tests, against the promoted package | locked restore |
+
+Traits remain mandatory, because developers filter with them locally and a
+future tier policy may use them. The vocabulary in use is `Unit` and
+`Integration`. On 2026-11-19 no test carried `Smoke`, and the earlier
+per-tier filter table (Experimental `Unit`, Integration `Unit|Integration`,
+Production `Smoke`) was never implemented.
 
 [0106]: ../../_Planning-wt-12-sprint-0006-work-items/Explainers/0106-testing-process-and-artifacts.md
 
@@ -424,9 +481,11 @@ From the [0106 Explainer][0106]:
 | Standard libraries                                        | 80%+                |
 | UI components (Blazor)                                    | Best effort (bUnit) |
 
-These are aspirational today; most ATAP.Utilities libraries have less. The
-targets apply at **Development → Testing promotion** — the coverage gate
-blocks promotion if the threshold isn't met for the component category.
+These are aspirational today; most ATAP.Utilities libraries have less.
+Coverage is **collected at the QA tier** (`Invoke-PromotedPackageTests
+-CollectCoverage`). No coverage gate blocks promotion today. The older text,
+which placed a blocking gate at a "Testing" tier, described a tier that does not
+exist. The tiers are Experimental, Development, Integration, QA and Production.
 
 ---
 
@@ -465,7 +524,7 @@ in promotion tiers it resolves as a `<PackageReference>` to the promoted package
 
 ## 9. Blazor Component Tests (bUnit)
 
-AceCommander.Client.Tests uses **bUnit** to render Blazor components in-memory
+The Ace client test projects use **bUnit** to render Blazor components in-memory
 and assert on the resulting DOM. The package reference is:
 
 ```xml
@@ -488,17 +547,18 @@ public class CounterComponentTests : TestContext
 ```
 
 bUnit tests are Unit-category — they do not start a browser. Browser-based
-end-to-end tests use Playwright and are scoped to AceCommander only
-(`scripts/run-tests-and-coverage.ps1`).
+end-to-end tests use Playwright and are scoped to the Ace repository.
 
 ---
 
-## 10. Test Authoring Rules (from `.claude/rules/xunit.md`)
+## 10. Test Authoring Rules (the xUnit rule)
 
 - **Arrange / Act / Assert** structure. Blank lines between sections.
 - **FluentAssertions for assertions** — `value.Should().Be(expected)`, not
   `Assert.Equal`. Reads closer to natural language; failure messages are
-  clearer.
+  clearer. This is Bill's ruling (BF-D20). New tests use FluentAssertions only.
+  Existing `Assert.*` calls (about 319 in 34 files on 2026-11-19) are converted
+  when a test is touched for another reason.
 - **One logical assertion per test** where practical. Multiple `.Should()`
   calls on related properties of one object are fine; three unrelated
   assertions are a smell.
@@ -512,8 +572,9 @@ end-to-end tests use Playwright and are scoped to AceCommander only
 - **Every public API should have a unit test**. "Public" means
   `public` or `internal` with `[assembly: InternalsVisibleTo]`.
 
-Full guidance lives in `.claude/rules/xunit.md`; this doc does not duplicate
-every item.
+Agent-facing guidance is rendered from the SharedVSCode canonical source
+`.ai/instructions/xunit.instructions.md`. This document does not duplicate every
+item. When the two disagree, this document is the policy.
 
 ---
 
@@ -538,10 +599,13 @@ dotnet test ATAP.Utilities.sln -c Release `
     --results-directory _generated\testresults\experimental
 ```
 
-The Experimental tier builds and pushes the package to the Experimental feed,
-but also runs `Category=Unit` tests in ProjectReference mode as a fast
-pre-push gate. The artifact produced here is the package that travels
-unchanged through all subsequent tiers.
+The Experimental tier builds and packs the package. The pipeline runs no test
+step here, so the developer's full ProjectReference-mode run before pushing is
+the Experimental test gate. It pushes to the Experimental feed only at the
+`Publish` step of the approval boundary
+([BuildMaster-Pipeline-Topology.md §1.1](BuildMaster-Pipeline-Topology.md#11-c-package-release-numbers-and-the-approval-boundary)).
+The artifact produced here is the package that travels unchanged through all
+subsequent tiers.
 
 ### 11.2 Development–Production tiers — PackageReference mode (promoted artifact)
 
@@ -565,21 +629,20 @@ Locked restore policy:
   same promoted-package lock state and fail instead of silently changing package
   resolution.
 
-Example BuildMaster PowerShell step (Development tier / alpha, unit tests
-only as an illustration; adjust `--filter` per the tier table in §4):
+The stage runner calls `Invoke-PromotedPackageTests`. The equivalent manual
+command for a Development-tier run (all tests, no filter):
 
 ```powershell
-# Variables supplied by BuildMaster release plan
-$version   = $ReleaseNumber          # e.g. "1.2.3"
-$tierLabel = "alpha"
+# The promoted package version, not the BuildMaster release number
+# (release numbers carry a -<PackageId> suffix).
+$version = '1.2.3'
 
-dotnet test ATAP.Utilities.sln `
+dotnet test ATAP.Utilities.Production.slnf `
     -c Release `
     /p:UsePackageReferenceForSUT=true `
     /p:SUTVersion=$version `
-    --filter "Category=Unit" `
     --logger trx `
-    --results-directory "_generated\testresults\$tierLabel"
+    --results-directory '_generated\testresults\development'
 ```
 
 > **Note on `--no-build`:** Because the project file's `<ItemGroup>` switches
@@ -594,11 +657,11 @@ dotnet test ATAP.Utilities.sln `
 | ---------------------------------- | --------------------------- | ---------------- | -------------- | --------------------------------------- | ----------------- |
 | Developer pre-commit               | `false` (default)           | N/A              | No             | Affected project's unit tests           | Workstation       |
 | Developer before push              | `false` (default)           | N/A              | No             | Full `dotnet test` for the repo         | Workstation       |
-| BuildMaster Experimental (sprint)  | `false` (default)           | N/A              | No             | `Category=Unit` — **build + push only** | BuildMaster agent |
+| BuildMaster Experimental (sprint)  | N/A                         | N/A              | No             | No tests; build and pack, and push only on `Publish` | BuildMaster agent |
 | BuildMaster Development (alpha)    | `true`                      | promoted version | No             | All tests                               | BuildMaster agent |
-| BuildMaster Integration (beta)     | `true`                      | promoted version | Yes            | Unit + Integration                      | BuildMaster agent |
-| BuildMaster QA (qa)                | `true`                      | promoted version | Yes            | Full suite with coverage                | BuildMaster agent |
-| BuildMaster Production (stable)    | `true`                      | promoted version | Yes            | Smoke subset only                       | BuildMaster/Release agent |
+| BuildMaster Integration (beta)     | `true`                      | promoted version | Yes            | All tests                               | BuildMaster agent |
+| BuildMaster QA (qa)                | `true`                      | promoted version | Yes            | All tests with coverage                 | BuildMaster agent |
+| BuildMaster Production (stable)    | `true`                      | promoted version | Yes            | All tests                               | BuildMaster/Release agent |
 
 Developer pre-commit is an informal norm, not a hard gate — the sprint
 worktree branch has no server-side push policy. CI-side gates begin at the
@@ -743,7 +806,7 @@ the Release Bundle that ships to customers.
 - [CSharp-Packages-Build-Process.md](CSharp-Packages-Build-Process.md) — build graph that feeds into `dotnet test`.
 - [CSharp-Packages-Versioning.md](CSharp-Packages-Versioning.md) — version of the code under test.
 - [CSharp-Packages-Pack-and-Push.md](CSharp-Packages-Pack-and-Push.md) — how tests get embedded into published packages.
-- [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md) — tier-by-tier test orchestration.
+- [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md) — tier-by-tier test orchestration (§1.2) and the approval boundary (§1.1).
 - [Production-and-Tooling-Overview.md](Production-and-Tooling-Overview.md) — the index this doc belongs to.
 - `_Planning/Explainers/0106-testing-process-and-artifacts.md` — source material; this doc consolidates the C# portions.
-- `.claude/rules/xunit.md` — authoring-rule reference.
+- SharedVSCode `.ai/instructions/xunit.instructions.md` — authoring-rule source, rendered into each agent's rules.

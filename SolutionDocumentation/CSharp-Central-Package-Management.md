@@ -33,9 +33,12 @@ version management. The files referenced in §3 are the source of truth.
   [CSharp-Packages-Versioning.md](CSharp-Packages-Versioning.md).
 - How packages are packed and pushed → see
   [CSharp-Packages-Pack-and-Push.md](CSharp-Packages-Pack-and-Push.md).
-- Which ProGet feed is mapped to which prerelease label → see
-  [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md).
-- NuGet feed authentication / API keys → same doc as above.
+- Which ProGet feed is mapped to which tier → see
+  [BuildMaster-Pipeline-Topology.md §1](BuildMaster-Pipeline-Topology.md#1-durable-pipelines-by-family).
+- NuGet feed authentication / API keys → see
+  [SecretName-HostSuffix-Convention.md](SecretName-HostSuffix-Convention.md).
+- Which test package versions are pinned, and why → see
+  [CSharp-Packages-Test-Process.md §2](CSharp-Packages-Test-Process.md#2-frameworks-and-packages).
 
 ---
 
@@ -77,14 +80,22 @@ We adopted CPM in sprint-0004 for the following reasons:
 
 ## 2. Enabling CPM — the two properties
 
-CPM is enabled by `Directory.Build.props` (or `Directory.Packages.props` itself)
-with a single MSBuild property:
+In ATAP.Utilities, `Directory.Packages.props` itself enables CPM and sets two
+companion properties (verified 2026-11-19):
 
 ```xml
 <PropertyGroup>
   <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
 </PropertyGroup>
 ```
+
+- `CentralPackageTransitivePinningEnabled=true`: a central pin also governs
+  the version of a package that arrives transitively. Pinning a security-patched
+  `System.Text.Json` therefore lifts every transitive use.
+- `CentralPackageVersionOverrideEnabled=false`: a project cannot use
+  `VersionOverride`. Every project, test projects included, uses the central pin.
 
 The optional companion property is set **only** in AceCommander:
 
@@ -135,9 +146,10 @@ the file. ATAP.Utilities uses roughly 20 labels; AceCommander uses ~10.
 </ItemGroup>
 
 <ItemGroup Label="xUnit Testing Suite">
-  <PackageVersion Include="xunit" Version="2.4.1" />
-  <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.0.0" />
-  <PackageVersion Include="coverlet.collector" Version="3.1.2" />
+  <!-- See CSharp-Packages-Test-Process.md §2 for the current and approved pins -->
+  <PackageVersion Include="xunit" Version="..." />
+  <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="..." />
+  <PackageVersion Include="coverlet.collector" Version="..." />
 </ItemGroup>
 
 <ItemGroup Label="MSBuild Custom Tasks">
@@ -265,7 +277,7 @@ run the consumer wrapper:
 
 ```powershell
 Set-AceCommanderPackagePins `
-    -ProGetUrl 'http://proget.local:50000' `
+    -ProGetUrl 'https://utat022:50000' `
     -FeedName 'nuget-integration'
 ```
 
@@ -274,7 +286,7 @@ or call the engine directly for any repo / package family:
 ```powershell
 Set-FloatingPackagePins `
     -PackagePropsPath 'C:\src\AceCommander\Directory.Packages.props' `
-    -ProGetUrl 'http://proget.local:50000' `
+    -ProGetUrl 'https://utat022:50000' `
     -FeedName 'nuget-integration' `
     -PackageIdPrefix 'ATAP.'
 ```
@@ -328,8 +340,9 @@ CPM does not interact directly with this — but the pairing matters:
 - The `ATAP.*` pattern claims every `ATAP.Utilities.*` name from the internal
   feed; `*` catches everything else from nuget.org.
 
-See [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md)
-§5 for the full `NuGet.config` reference.
+The full `NuGet.config` reference is in the archived (superseded)
+[ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md)
+§5. Read it with the live endpoints in mind: ProGet is `https://<host>:50000`.
 
 ---
 
@@ -450,14 +463,16 @@ When a new `.csproj` is added to either repo:
 
 ---
 
-## 11. Known drift (sprint-0006)
+## 11. Known drift (sprint-0006, with Sprint 0017 updates)
 
 1. **Test-framework version skew** — ATAP.Utilities pins `xunit` at `2.4.1`
-   and `Microsoft.NET.Test.Sdk` at `17.0.0`. AceCommander uses `xunit` `2.9.3`
-   and `Microsoft.NET.Test.Sdk` `17.12.0`. The older versions in ATAP.Utilities
-   are load-bearing for the legacy `MakeBuild` custom task path and have not
-   been upgraded because the upgrade requires regenerating test fixtures under
-   `ATAP.Utilities.Testing`.
+   and `Microsoft.NET.Test.Sdk` at `17.0.0`. Ace uses `xunit` `2.9.3`
+   and `Microsoft.NET.Test.Sdk` `17.14.1`. **Sprint 0017 update:** Bill approved
+   Phase 1 pins on 2026-11-19 (xunit 2.9.3, Test.Sdk 17.14.2, FluentAssertions
+   7.2.2 and others; see
+   [CSharp-Packages-Test-Process.md §2](CSharp-Packages-Test-Process.md#2-frameworks-and-packages)).
+   The change also touches the packable `ATAP.Utilities.Testing.*` libraries and
+   their lock files, so it lands as its own change set.
 
 2. **AceCommander lacks lock files** — floating `0.*-*` without a lock file
    means no two CI restores are guaranteed identical.
@@ -535,5 +550,5 @@ When a new `.csproj` is added to either repo:
   packages are packed and pushed to ProGet.
 - [CSharp-Packages-Test-Process.md](CSharp-Packages-Test-Process.md) — how C#
   tests are structured and executed.
-- [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md)
+- [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md)
   — CI/CD promotion through 5 ProGet feed tiers.

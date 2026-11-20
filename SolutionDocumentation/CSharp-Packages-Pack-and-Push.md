@@ -34,12 +34,18 @@
 > Never hard-code a literal `.utat01` / `.utat022` suffix in a command, plan, or
 > example — that is prohibited by the convention's §4.
 
-**Scope:** Producing `.nupkg` / `.snupkg` files from `ATAP.Utilities.*` and
-`AceCommander.*` C# projects and pushing them to the correct ProGet feed.
+**Scope:** Producing `.nupkg` / `.snupkg` files from `ATAP.Utilities.*` C#
+projects (and the Ace repository's, formerly AceCommander) and pushing them to
+the correct ProGet feed.
 **Audience:** Developers cutting packages locally; anyone troubleshooting a failed push.
-**Status:** Authoritative. Consolidates pack/push content from
-`BuildMaster-ProGet-CSharp-Package-Pipeline.md` and `Building.md`.
-`Publish-ATAPUtilities.ps1` was deleted in sprint-0007 (V4-G10); see §6 for the migration note.
+**Status:** Authoritative. Reviewed in Sprint 0017 (2026-11-19). Consolidates
+pack/push content from the archived
+[ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md)
+and `Building.md`. `Publish-ATAPUtilities.ps1` was deleted in sprint-0007
+(V4-G10); see §6 for the migration note.
+
+> **Endpoint.** ProGet is `https://<host>:50000` (for example
+> `https://utat022:50000`). The old `http://localhost:50000` endpoint is dead.
 
 > **Strategy update (sprint-0007 — Immutable Build).** A package is packed
 > and pushed **exactly once**, into the Experimental feed (`nuget-experimental`).
@@ -64,8 +70,8 @@
 - How versions are computed / promoted (→ `CSharp-Packages-Versioning.md`).
 - MSBuild target wiring that prepares the project for packing
   (→ `CSharp-Packages-Build-Process.md`).
-- BuildMaster OtterScript orchestration across the 5 tiers
-  (→ `BuildMaster-ProGet-CSharp-Package-Pipeline.md`).
+- BuildMaster orchestration across the 5 tiers
+  (→ [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md)).
 - Central Package Management for consumers (→ `CSharp-Central-Package-Management.md`).
 
 ---
@@ -113,20 +119,25 @@ full `.nupkg` SHA-256. The Git commit epoch supplies
 
 ## 2. Packable vs Non-Packable Projects
 
-Not every project in the solution is shipped. The current inventory in
-[BuildMaster-ProGet-CSharp-Package-Pipeline.md §1.1](BuildMaster-ProGet-CSharp-Package-Pipeline.md#11-project-families) classifies them:
+Not every project in the solution is shipped. The project families were first
+classified in the archived C# pipeline document (§1.1). In summary:
 
 | Category                  | Example                        | `IsPackable` | Goes to ProGet? |
 | ------------------------- | ------------------------------ | ------------ | --------------- |
 | Console apps              | `ATAP.Console.HelloWorld`      | `false`      | No              |
-| Service libraries (§1.1b) | `ATAP.Services.ConsoleMonitor` | `true`       | Yes             |
-| Utility libraries (§1.1c) | `ATAP.Utilities.ETW`           | `true`       | Yes             |
-| Meta-package (§1.1d)      | `ATAP.Utilities`               | `true`       | Yes             |
-| Unit test projects        | `ATAP.Utilities.Testing.Tests` | `false`      | No              |
+| Service libraries         | `ATAP.Services.ConsoleMonitor` | `true`       | Yes             |
+| Utility libraries         | `ATAP.Utilities.ETW`           | `true`       | Yes             |
+| Facade and its children   | `ATAP.Utilities.Secrets` and `ATAP.Utilities.Secrets.Interfaces` | `true` | Yes, one package each |
+| Meta-package              | `ATAP.Utilities`               | `true`       | Yes             |
+| Test projects             | `ATAP.Utilities.Testing.Tests` (new ones are `.UnitTests` or `.IntegrationTests`) | `false` | No |
 
 `IsPackable` defaults to `true` for SDK-style projects. Console and test
 projects set it to `false` explicitly in their `.csproj`. If a library project
 is missing from ProGet after a push step, check this property first.
+
+The BuildMaster C# pipeline creates **one release per package**, including
+each child of a facade (Bill, Q10, 2026-11-19). See
+[BuildMaster-Pipeline-Topology.md §1.1](BuildMaster-Pipeline-Topology.md).
 
 ---
 
@@ -137,15 +148,15 @@ inside the generated `.nuspec`:
 
 | MSBuild property             | Current value (in `Directory.Build.props`)                      |
 | ---------------------------- | --------------------------------------------------------------- |
-| `Company`                    | _(empty)_                                                       |
+| `Company`                    | `ATAP Consulting`                                               |
 | `Copyright`                  | `William Hertzing`                                              |
 | `Authors`                    | `William Hertzing`                                              |
 | `Product` / `ProductName`    | `ATAP.Utilities`                                                |
 | `RepositoryUrl`              | `https://github.com/BillHertzing/ATAP.Utilities`                |
 | `RepositoryType`             | `GitHub`                                                        |
 | `PackageLicenseExpression`   | `MIT`                                                           |
-| `PackageProjectUrl`          | `www.project.url` _(placeholder — see §10)_                     |
-| `PackageIconUrl`             | `www.icon.url` _(placeholder — see §10)_                        |
+| `PackageProjectUrl`          | `https://github.com/BillHertzing/ATAP.Utilities`                |
+| `PackageIconUrl`             | _(not set; removed)_                                            |
 | `PackageTags`                | `Testing, experimental, alpha, ATAP, ATAP.Utilities`            |
 | `PackageReleaseNotes`        | `Initial implementation/test of ATAP.Utilities Nuget packaging` |
 | `Version` / `PackageVersion` | Computed (see `CSharp-Packages-Versioning.md`).                 |
@@ -170,17 +181,17 @@ immutable promote-bytes model.
 | Metadata Field                   | Source                                   | Example                                                |
 | -------------------------------- | ---------------------------------------- | ------------------------------------------------------ |
 | **PackageId**                    | .csproj `<PackageId>` or assembly name   | `ATAP.Utilities.Serialization`                         |
-| **Version**                      | Computed by `UpdateVersion` MSBuild task | `0.1.0-Alpha-007`                                      |
-| **AssemblyVersion**              | `Properties/AssemblyInfo.cs`             | `0.1.0.0`                                              |
-| **AssemblyFileVersion**          | `Properties/AssemblyInfo.cs`             | `0.1.0.20260329`                                       |
-| **AssemblyInformationalVersion** | `Properties/AssemblyInfo.cs` + Git info  | `0.1.0-Alpha-007+abc1234`                              |
+| **Version**                      | NBGV from `version.json` (legacy projects: `UpdateVersion` MSBuild task) | `0.1.4` (legacy: `0.1.0-Alpha-007`)    |
+| **AssemblyVersion**              | NBGV (legacy: `Properties/AssemblyInfo.cs`) | `0.1.0.0`                                           |
+| **AssemblyFileVersion**          | NBGV (legacy: `Properties/AssemblyInfo.cs`) | `0.1.0.20260329`                                    |
+| **AssemblyInformationalVersion** | NBGV + Git commit (legacy: `AssemblyInfo.cs` + Git info) | `0.1.4+abc1234`                        |
 | **Commit Hash**                  | Git `HEAD` at build time                 | `abc1234def5678`                                       |
 | **Branch**                       | `git branch --show-current`              | `91-sprint-0003-work-items`                            |
 | **Build Timestamp**              | MSBuild `$(BuildTimestamp)`              | `2026-03-29T14:30:00Z`                                 |
 | **Build Configuration**          | MSBuild `$(Configuration)`               | `Release`, `Debug`, or `Trace`                         |
 | **Target Frameworks**            | .csproj `<TargetFrameworks>`             | `net8.0;net9.0;net10.0`                                |
-| **PackageLifeCycleStage**        | .csproj property                         | `Experimental`, `Development`, `Testing`, `Production` |
-| **Authors**                      | .csproj `<Authors>`                      | `ATAPUtilities Foundation`                             |
+| **PackageLifeCycleStage**        | `version.json` prerelease label, normalized in `Directory.Build.props` | `Experimental`, `Development`, `Integration`, `QA`, `Production` |
+| **Authors**                      | `Directory.Build.props` `<Authors>`      | `William Hertzing`                                     |
 | **Description**                  | .csproj `<Description>`                  | Component description                                  |
 
 Because the same artifact is promoted byte-for-byte through the five tiers
@@ -259,11 +270,13 @@ compiled.
 
 ### 5.1 "GeneratePackageOnBuild" shortcut
 
-Several projects set `<GeneratePackageOnBuild>true</GeneratePackageOnBuild>` so
-that every `dotnet build` automatically produces a `.nupkg`. This is convenient
-during tight dev loops but adds a small build-time cost. Turn it off when
-profiling builds or when you want to defer packing to a dedicated `pack`
-command.
+Many older projects (81 on 2026-11-19) set
+`<GeneratePackageOnBuild>true</GeneratePackageOnBuild>` so that every
+`dotnet build` automatically produces a `.nupkg`. This is convenient during
+tight dev loops but adds a small build-time cost. **New projects, including
+every facade and facade child, set it to `false`**: the BuildMaster C# stage
+runner packs each package once, and a pack on every build is not an input to
+publication.
 
 ---
 
@@ -296,11 +309,12 @@ git log --all --oneline -- 'src/ATAP.Utilities.BuildTooling.PowerShell/public/Pu
 
 ## 7. Feed Topology and Tier → Feed Mapping
 
-Single ProGet instance at `http://localhost:50000`. Five feeds, one per tier:
+Single ProGet instance at `https://<host>:50000` (for example
+`https://utat022:50000`). Five feeds, one per tier:
 
 | Tier         | Feed name            | Push URL (Experimental only — others reached by promotion)      |
 | ------------ | -------------------- | --------------------------------------------------------------- |
-| Experimental | `nuget-experimental` | `http://localhost:50000/nuget/nuget-experimental/v3/index.json` |
+| Experimental | `nuget-experimental` | `https://<host>:50000/nuget/nuget-experimental/v3/index.json`   |
 | Development  | `nuget-development`  | (target of promotion from `nuget-experimental`)                 |
 | Integration  | `nuget-integration`  | (target of promotion from `nuget-development`)                  |
 | QA           | `nuget-qa`           | (target of promotion from `nuget-integration`)                  |
@@ -319,8 +333,8 @@ see Versioning doc §3 and the BuildMaster doc's feed-connector topology.
 
 ### 7.1 Connectors (read-only chain)
 
-Set in the ProGet admin UI; also documented in
-[BuildMaster-ProGet-CSharp-Package-Pipeline.md §2.2](BuildMaster-ProGet-CSharp-Package-Pipeline.md#22-feed-connector-topology):
+Set in the ProGet admin UI; first documented in the archived
+[BuildMaster-ProGet-CSharp-Package-Pipeline.md §2.2](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md):
 
 ```text
 nuget-experimental  ← connector ← nuget.org            (upstream fetch)
@@ -458,9 +472,9 @@ Get-ChildItem _generated\nuget\local -Filter '*.nupkg' | ForEach-Object {
 }
 ```
 
-`--skip-duplicate` prevents the push from erroring on packages that already
-exist at the exact same version — useful when re-running a partial publish
-where some packages already made it through.
+`Publish-NuGetPackageToProGet` always passes `--skip-duplicate`, so a push of
+a package that already exists at the exact same version is reported as
+"already present" instead of failing. Re-running a partial publish is safe.
 
 ### 9.3 Via feed _name_ (not URL)
 
@@ -498,14 +512,9 @@ Publish-NuGetPackageToProGet `
 
 Remaining open items:
 
-- **`PackageProjectUrl` placeholder.** `Directory.Build.props` line 92 has
-  `www.project.url`. Every `.nupkg` currently ships with this literal string.
-  Real URL should be the GitHub repo page or a GitHub Pages site; fix as a
-  one-line edit during a pack-cleanup task.
-- **`PackageIconUrl` placeholder.** Same issue on line 93. Also note that
-  `PackageIconUrl` has been _deprecated_ in favor of `PackageIcon` (embedded
-  file reference) since NuGet 5.3. Recommended fix: remove `PackageIconUrl`,
-  embed an icon file, and reference it with `<PackageIcon>icon.png</PackageIcon>`.
+- **`PackageProjectUrl` and `PackageIconUrl` placeholders: fixed.** On
+  2026-11-19 `Directory.Build.props` sets `PackageProjectUrl` to the GitHub
+  repository and no longer sets the deprecated `PackageIconUrl`.
 - **Release notes are generic.** `PackageReleaseNotes` is the same placeholder
   string across every package. Consider making this a computed property (e.g.
   a link to `https://github.com/.../releases/tag/{Version}`) so consumers can
@@ -513,8 +522,7 @@ Remaining open items:
 - **Tags are experimental-flavored.** `Testing, experimental, alpha, ATAP,
 ATAP.Utilities` is accurate today but should be tightened to
   `ATAP, ATAP.Utilities, <category>` once packages hit `nuget-stable`.
-- **`PackageIcon` embedding not yet implemented.** See §4 / §10 above — ship
-  an icon as `<None Include="icon.png" Pack="true" PackagePath=""/>` and
+- **`PackageIcon` embedding not yet implemented.** Ship an icon as `<None Include="icon.png" Pack="true" PackagePath=""/>` and
   reference it via `<PackageIcon>icon.png</PackageIcon>`.
 - **`PackageReadmeFile` not yet set.** A package-level README embedded into the
   `.nupkg` (`<PackageReadmeFile>README.md</PackageReadmeFile>`) would render in
@@ -530,8 +538,9 @@ ATAP.Utilities` is accurate today but should be tightened to
   publish permission. Verify metadata and grants without displaying the value.
 - Wrong feed name in the URL — `nuget-experimental` is one hyphenated token,
   not `nuget/experimental`.
-- ProGet has `Require API key for push` enabled but the `--api-key` flag was
-  omitted.
+- A raw `dotnet nuget push` was run without an API key. Push only through
+  `Publish-NuGetPackageToProGet`, which hands the resolved key to the tool
+  internally.
 
 ### 11.1a `No Bitwarden Secrets Manager secret found with key '...'`
 
@@ -564,7 +573,8 @@ shells frequently do not inherit them.
 
 The exact `(PackageId, Version)` already exists in the target feed. Either:
 
-- Add `--skip-duplicate` to the push command (preferred for re-runs), or
+- Push through `Publish-NuGetPackageToProGet`, which always passes
+  `--skip-duplicate` (a raw `dotnet nuget push` does not), or
 - Bump the version. In the NBGV workflow this means producing the next
   `{height}` by committing a new filtered change.
 
@@ -587,7 +597,8 @@ never hand-write `{height}` with padding.
 - Feed's `Drop-older-prerelease` setting may have pruned the upload as an
   older prerelease than something already there.
 - Browser cache on the ProGet UI. Hard-refresh the feed page.
-- Verify via API: `Invoke-RestMethod http://localhost:50000/nuget/nuget-experimental/v3/index.json`.
+- Verify via API: `Invoke-RestMethod https://utat022:50000/nuget/nuget-experimental/v3/index.json`
+  (use the host that runs ProGet).
 
 ### 11.5a Push reports success but lands in a `database-*` feed
 

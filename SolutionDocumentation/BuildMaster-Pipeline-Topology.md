@@ -1,6 +1,17 @@
 # BuildMaster Pipeline Topology
 
-> **Task 13.62 security cutover:** Any raw `ApiKey` parameter or ProGet API-key environment guidance below is superseded. Active callers pass `ProGet.BuildMaster.API.Key` (CI) or `ProGet.Admin.API.Key` (administration) only as a SecretName to a `Get-SecretATAP` leaf, with no fallback.
+> **Secrets (Task 13.62 and SC-0288):** callers pass only a SecretName to a
+> `Get-SecretATAP` leaf, never a raw key, and there is no fallback. Every ProGet
+> and BuildMaster SecretName carries the host suffix of the server it
+> authenticates against: `ProGet.BuildMaster.API.Key.<proget-host>` for CI,
+> `ProGet.Admin.API.Key.<proget-host>` for administration, and
+> `BuildMaster.Admin.API.Key.<buildmaster-host>`. See
+> [SecretName-HostSuffix-Convention.md](SecretName-HostSuffix-Convention.md).
+>
+> **Endpoints:** ProGet is `https://<host>:50000` and BuildMaster is
+> `https://<host>:50017`. On UTAT022 that means `https://utat022:50000` and
+> `https://utat022:50017`. The old `http://localhost:50000` and `:81` addresses
+> are dead.
 
 **Scope:** The catalog of durable BuildMaster pipelines, their relationship to
 ProGet feeds, the PowerShell automation surface that drives them, and the
@@ -8,8 +19,11 @@ ProGet polling integration that triggers them.
 **Audience:** CI engineers maintaining BuildMaster; anyone who needs to
 understand which pipeline runs in which scenario; anyone wiring a new
 component into the ecosystem.
-**Status:** Authoritative for sprint-0007. Replaces the per-area pipeline
-diagrams scattered across the C# and PowerShell pipeline docs.
+**Status:** Authoritative. §1, §3, §5, §6.1, §10 and §11 were rewritten on
+2026-11-19 (Sprint 0017) from the live BuildMaster on UTAT022 and the committed
+`Plans/*.pipeline.json` files. The C# guideline review (Bill's rulings Q6 to Q10)
+covers these sections. Earlier sections that are not rewritten describe the
+Sprint 0007 design, and that history is kept as it was.
 
 **Companion docs:**
 
@@ -22,19 +36,74 @@ diagrams scattered across the C# and PowerShell pipeline docs.
 
 ---
 
-## 1. Four durable pipelines
+## 1. Durable pipelines, by family
 
-| Pipeline name                | Artifact family                      | Tier feeds                                                                                      | Trigger                                                                                  |
-| ---------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `CSharp-Package-Pipeline`    | C# NuGet packages                    | `nuget-experimental` → `nuget-stable`                                                           | ProGet polling on `nuget-experimental`; manual create-build.                             |
-| `PowerShell-Module-Pipeline` | PowerShellGet modules                | `powershellget-experimental` → `powershellget-stable`                                           | Pilot Git repository monitor for `ATAP.Utilities.BuildTooling.PowerShell`; ProGet polling/manual create-build when the trigger supplies module variables. |
-| `Release-Bundle-Pipeline`    | Release Bundles (Universal Packages) | `releasebundle-experimental` → `releasebundle-production` (Distribution stage on hold per D-06) | ProGet polling on `releasebundle-experimental`; manual create-build at release-tag time. |
-| `Database-Package-Pipeline`  | Database change-unit NuGet packages  | `database-experimental` → `database-stable`                                                     | ProGet polling on `database-experimental`; manual create-build.                          |
+The pipelines are the committed `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/*.pipeline.json`
+files. Each is a global, raft-stored definition that a release references as
+`global::<Name>` (see §5). That file set is the inventory, so this document
+groups the pipelines by family instead of giving a count that goes stale.
 
-These are the **only four** pipelines. There is no per-project pipeline, no
-per-sprint pipeline, no per-feature pipeline. New components reuse the
-shared pipeline by being wired up as new BuildMaster Applications that
-route through the same plan.
+| Family | Pipeline (`global::` name) | Stages | Artifact | Tier feeds |
+| --- | --- | --- | --- | --- |
+| C# package | `CSharpPackage-5Stage` | Experimental > Development > Integration > QA > Production | C# NuGet package | `nuget-experimental`, `nuget-development`, `nuget-integration`, `nuget-qa`, `nuget-stable` |
+| PowerShell module | `PowerShellModule-5Stage` | the five tiers | PowerShellGet module | `powershellget-experimental` ... `powershellget-stable` |
+| Database change package | `DatabaseChangePackage-5Stage` | the five tiers | Database change-unit NuGet package | `database-experimental` ... `database-stable` |
+| Database change package (gated) | `DatabaseChangePackage-LF021-Gated` | CaptureArtifact, then the five tiers | Database change-unit package with an LF-021 capture gate | `database-*` |
+| Release bundle | `ReleaseBundle-6Stage` | the five tiers. The name is historical: the Distribution stage is on hold (D-06) | Release Bundle (Universal Package) | `releasebundle-experimental` ... `releasebundle-production` |
+| Application build | `ApplicationBuild-1Stage` | Build | Ace application build output | none |
+| Application release | `AceCommander-ApplicationRelease-5Stage`, `AceOutpost-ApplicationRelease-5Stage` | the five tiers | Ace Commander or Ace Outpost application release | per the application release runner |
+
+There is no per-project pipeline, no per-sprint pipeline and no per-feature
+pipeline. A new component gets a BuildMaster Application, or only new build
+variables, and its releases reference an existing family pipeline. A new
+pipeline is added only for a new artifact family, and only as a committed
+`.pipeline.json` file. Never create one in the BuildMaster UI.
+
+### 1.1 C# package release numbers and the approval boundary
+
+Every `ATAP.Utilities-CSharp` release references `global::CSharpPackage-5Stage`.
+That held for all 50 releases on 2026-11-19.
+
+- **Release number.** It is `<version>-<PackageId>`, the same collision-avoidance
+  scheme as the PowerShell modules (§3.1). An example is `0.1.6-ATAP.Utilities.ETW`.
+- **One release per package.** Each child of a facade (for example each
+  `ATAP.Utilities.BoltOnFoundation.*` package) is its own release on this
+  pipeline. There is no package-set release (Bill, Q10).
+- **The Experimental approval boundary.** The `$ApprovalAction` variable steps
+  the Experimental stage through these actions:
+  1. `Prepare` builds, packs and records a prepared manifest. It writes no feed.
+  2. `Inspect` lets a human review the prepared artifacts.
+  3. `Approve` binds the reviewed manifest by `$ExpectedPreparedManifestSha256`
+     and `$ApprovedBy`.
+  4. `Publish` pushes to `nuget-experimental`. Feeds are written only on Publish.
+
+  Later tiers promote the captured artifact and never rebuild it.
+- **Authenticode.** Packages on the Authenticode allowlist are signed during
+  Prepare. Signing uses `$SignToolPath` and an F03 signing authorization record
+  at `$AuthenticodeApprovalPath`. A package that needs signing fails closed when
+  either path is missing. BoltOn Foundation is to be signed (Bill, Q10), so its
+  packages need an authorization record before its first Prepare.
+
+### 1.2 Tests each tier runs (C# packages)
+
+`Invoke-CSharpPackageBuildMasterStage.ps1` runs tests only in the promotion
+tiers, through `Invoke-PromotedPackageTests`. `Get-CSharpPackageTestFilterForTier`
+returns an empty filter for every tier, so every promotion tier runs **all**
+tests in `$SolutionPath` against the promoted package
+(`UsePackageReferenceForSUT=true`, `SUTVersion=<promoted version>`). Both facts
+were checked by reading the runner on 2026-11-19.
+
+| Tier | Tests | Extra |
+| --- | --- | --- |
+| Experimental | **none in the pipeline.** The stage runner builds, packs and publishes; developers run all tests before pushing | none |
+| Development | all, against the promoted package | unlocked restore, which materializes the per-build lock state |
+| Integration | all, against the promoted package | `dotnet restore --locked-mode` |
+| QA | all, against the promoted package | locked restore and code coverage |
+| Production | all, against the promoted package | locked restore |
+
+This is the ruled policy (Bill, Q7). The documents follow the code, and there
+are no per-tier trait filters. `[Trait("Category", ...)]` values are still
+recorded on tests for local filtering.
 
 ### Pipeline Inventory — Plans, Applications, Final Feeds
 
@@ -45,10 +114,12 @@ pipelines map to canonical `.otter` files and BuildMaster Applications as:
 
 | Pipeline          | OtterScript Plan (canonical)         | BuildMaster Application(s)                      | Final ProGet Feed          | Notes                                                                                                                           |
 | ----------------- | ------------------------------------ | ----------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| C# Package        | `CSharpPackage-5Stage.otter`         | `ATAP.Utilities-CSharp`, `AceCommander`         | `nuget-stable`             | Shared plan; package identity is supplied per build by repository monitors or manual build variables. C# pipelines run `Build\Invoke-RepoHealthGate.ps1` after restore and before pack/publish, then use stable Visual Studio Build Tools 2026 MSBuild 18.8+ with SDK-resolved NuGet Pack 7.8+, a Git-derived deterministic timestamp, and a two-pack hash gate. |
+| C# Package        | `CSharpPackage-5Stage.otter`         | `ATAP.Utilities-CSharp`                         | `nuget-stable`             | Shared plan; package identity is supplied per build by repository monitors or manual build variables. C# pipelines run `Build\Invoke-RepoHealthGate.ps1` after restore and before pack/publish, then use stable Visual Studio Build Tools 2026 MSBuild 18.8+ with SDK-resolved NuGet Pack 7.8+, a Git-derived deterministic timestamp, and a two-pack hash gate. |
 | PowerShell Module | `PowerShellModule-5Stage.otter`      | `ATAP.Utilities-PowerShell`                     | `powershellget-stable`     | Shared application for ATAP.Utilities PowerShell modules; `$ModuleName`/`$PackageName` identify the module per build.           |
 | Release Bundle    | `ReleaseBundle-6Stage.otter`         | `AceCommander-ReleaseBundle`                    | `releasebundle-production` | Per D-06, BuildMaster Pipeline must NOT include the `Distribution` stage; terminates at Production. Chocolatey/WinGet deferred. |
-| Database Package  | `DatabaseChangePackage-5Stage.otter` | `ATAPUtilitiesDatabase`, `AceCommanderDatabase` | `database-stable`          | Shared plan per V4-E. `$DatabaseApplication` and `$DatabaseStream` Application Variables identify the app and stream.           |
+| Database Package  | `DatabaseChangePackage-5Stage.otter`, `DatabaseLF021-*.otter` | `ATAPUtilitiesDatabase`  | `database-stable`          | Shared plan per V4-E. `$DatabaseApplication` and `$DatabaseStream` Application Variables identify the app and stream.           |
+| Application Build | `ApplicationBuild-1Stage.otter`      | `AceCommander-Build`, `AceOutpost-Build`        | none                       | Builds the Ace application from the Ace sprint worktree with BuildTooling from the ATAP.Utilities sprint worktree.              |
+| Application Release | `AceCommander-ApplicationRelease.otter`, `AceOutpost-ApplicationRelease.otter` | `AceOutpost-ApplicationRelease`; `AceCommander` (presumed: it holds only `SourcePath`, and its role was not verified on 2026-11-19) | per runner | Runs `Invoke-ApplicationReleaseStage.ps1`. |
 
 All plan files live in `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/`
 and carry header banners documenting the immutable build strategy.
@@ -56,7 +127,35 @@ and carry header banners documenting the immutable build strategy.
 ### Required Application Variables per BuildMaster Application
 
 Each BuildMaster Application supplies its own values for the variables its
-`.otter` plan reads. Concrete values:
+`.otter` plan reads.
+
+**Live `ATAP.Utilities-CSharp` values on UTAT022, read through the API on
+2026-11-19 after the Q8 cleanup.** The C# runners default to a SecretName
+without the host suffix, so the suffixed `$ProGetApiKeySecretName` Application
+Variable is **mandatory**. A later code fix will make the runners resolve the
+suffix themselves (Bill, Q9).
+
+| Variable | Value | Notes |
+| --- | --- | --- |
+| `$ApplicationName` | `ATAP.Utilities` | |
+| `$ProGetUrl` | `https://utat022:50000` | |
+| `$ProGetApiKeySecretName` | `ProGet.BuildMaster.API.Key.utat022` | Host-suffixed. No raw `ProGetApiKey` variable may exist |
+| `$SolutionPath` | `ATAP.Utilities.Production.slnf` | The promoted-package tests run this filter |
+| `$ProjectPath` | per release; the default is `src\ATAP.Utilities.Philote\ATAP.Utilities.Philote.csproj` | |
+| `$MetaPackageName` | `ATAP.Utilities` | |
+| `$SourcePath`, `$WorkingDirectory` | the ATAP.Utilities sprint worktree | Set at sprint start and reset to stable at sprint end |
+| `$Branch`, `$SprintBranchName`, `$SprintNumber` | the sprint branch and number | |
+| `$ArtifactsPath` | `D:\ATAPArtifacts\dotnet\ATAP.Utilities\wt<NNN>\$ExecutionId` | Must stay under `D:\ATAPArtifacts\` on UTAT022 |
+| `$Configuration` | `Release` | |
+| `$ApprovalAction`, `$ExpectedPreparedManifestSha256`, `$ApprovedBy` | per run | The approval boundary in §1.1 |
+| `$SignToolPath`, `$AuthenticodeApprovalPath` | per signed package | Must point at an existing SignTool and F03 record. On 2026-11-19 both pointed at a deleted worktree; see §10 |
+| `$BwsExecutablePath` | `C:\Program Files\Bitwarden\bws.exe` | |
+
+The table below is the **Sprint 0007 design matrix**, kept as history. Its
+`$ProGetUrl` and `$ProGetApiKeySecretName` columns are superseded by the
+endpoint and secrets banners at the top of this document. The
+`AceCommander` column describes a C# package application that does not exist in
+the live BuildMaster.
 
 | Variable Name                                      | `ATAP.Utilities-CSharp`                            | `AceCommander`                                     | `ATAP.Utilities` (PowerShell)                               | `AceCommander-ReleaseBundle`                          |
 | -------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------- |
@@ -168,19 +267,25 @@ The previous topology included:
 
 ## 3. BuildMaster Application catalog
 
-Each shipping component has a BuildMaster Application that **routes
-through one of the four pipelines**. Variables on the Application
+Each shipping component has a BuildMaster Application whose releases
+reference one of the family pipelines in §1. Variables on the Application
 parameterize the pipeline.
 
-| Application                                       | Routes through               | Notes                                                         |
-| ------------------------------------------------- | ---------------------------- | ------------------------------------------------------------- |
-| `ATAP.Utilities-CSharp`                           | `CSharp-Package-Pipeline`    | All ATAP.Utilities NuGet packages.                            |
-| `AceCommander-CSharp`                             | `CSharp-Package-Pipeline`    | AceCommander's library packages (excluding the bundle).       |
-| `ATAP.Utilities-PowerShell`                       | `PowerShell-Module-Pipeline` | The build-tooling module itself.                              |
-| _(all modules share `ATAP.Utilities-PowerShell`)_ | `PowerShell-Module-Pipeline` | `$ModuleName` build variable identifies the module per build. |
-| `AceCommander-ReleaseBundle`                      | `Release-Bundle-Pipeline`    | The customer-facing AceCommander installer.                   |
-| `ATAPUtilitiesDatabase`                           | `Database-Package-Pipeline`  | ATAP.Utilities database schema change units.                  |
-| `AceCommanderDatabase`                            | `Database-Package-Pipeline`  | AceCommander database schema change units.                    |
+The live catalog on UTAT022, read through the API on 2026-11-19:
+
+| Application | Releases reference | Notes |
+| --- | --- | --- |
+| `ATAP.Utilities-CSharp` | `global::CSharpPackage-5Stage` | Every ATAP.Utilities NuGet package, one release per package (§1.1) |
+| `ATAP.Utilities-PowerShell` | `global::PowerShellModule-5Stage` | Every ATAP.Utilities PowerShell module. `$ModuleName` identifies the module per build |
+| `ATAPUtilitiesDatabase` | `global::DatabaseChangePackage-5Stage` or `global::DatabaseChangePackage-LF021-Gated` | ATAP.Utilities database change units |
+| `AceCommander-ReleaseBundle` | `global::ReleaseBundle-6Stage` | The Ace Commander installer bundle |
+| `AceCommander-Build`, `AceOutpost-Build` | `global::ApplicationBuild-1Stage` | Ace application builds |
+| `AceOutpost-ApplicationRelease`, `AceCommander` | `global::AceOutpost-ApplicationRelease-5Stage`, `global::AceCommander-ApplicationRelease-5Stage` | Ace application releases |
+| `ATAP-ParityConsumerProbe`, `ATAP-UTAT022-SQLInventory-21573`, `ATAP.DPOM-Rehearsal` | none (probes) | Probe and rehearsal applications. Not part of the shipping topology |
+
+Ace's C# libraries do not have a separate C# package application. The
+`AceCommander-CSharp` and `AceCommanderDatabase` applications named in earlier
+versions of this document do not exist in the live BuildMaster.
 
 All PowerShell modules share a single BuildMaster application,
 `ATAP.Utilities-PowerShell`. The module identity is injected at build time
@@ -232,9 +337,9 @@ workstation.
 
 | Cmdlet                                  | Used by                                            | Role                                                                                                                                                                                                                                                                                                                                                                                                | Status      |
 | --------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `Get-BuildContext`                      | All three pipelines                                | Resolve branch type, application, version, `CurrentTier`, and `CeilingTier`. `.Tier` is a deprecated alias for `CeilingTier` until the next removal release.                                                                                                                                                                                                                                        | implemented |
-| `Get-TierOrder`                         | All three pipelines / promotion guards             | Return the canonical tier ordering used for ceiling checks.                                                                                                                                                                                                                                                                                                                                         | implemented |
-| `Test-PromotionWithinCeiling`           | All three pipelines / `Promote-ProGetPackage`      | Stop stage execution or promotion before ProGet is called when the destination/current tier is above `CeilingTier`.                                                                                                                                                                                                                                                                                 | implemented |
+| `Get-BuildContext`                      | All package pipelines                              | Resolve branch type, application, version, `CurrentTier`, and `CeilingTier`. `.Tier` is a deprecated alias for `CeilingTier` until the next removal release.                                                                                                                                                                                                                                        | implemented |
+| `Get-TierOrder`                         | All package pipelines / promotion guards             | Return the canonical tier ordering used for ceiling checks.                                                                                                                                                                                                                                                                                                                                         | implemented |
+| `Test-PromotionWithinCeiling`           | All package pipelines / `Promote-ProGetPackage`      | Stop stage execution or promotion before ProGet is called when the destination/current tier is above `CeilingTier`.                                                                                                                                                                                                                                                                                 | implemented |
 | `New-ReleaseManifest`                   | Release-Bundle pipeline                            | Generate `manifest.json` for a release tag.                                                                                                                                                                                                                                                                                                                                                         | implemented |
 | `New-ReleaseBundle`                     | Release-Bundle pipeline                            | Assemble the bundle directory tree and pack to `.upack`.                                                                                                                                                                                                                                                                                                                                            | implemented |
 | `Get-DeployedReleaseManifest`           | Release-Bundle support                             | Read and validate a deployed bundle's `manifest.json`.                                                                                                                                                                                                                                                                                                                                              | implemented |
@@ -243,10 +348,10 @@ workstation.
 | `New-PSModuleNupkg`                     | PowerShell pipeline                                | Pack a PowerShell module folder into a `.nupkg` without publishing it.                                                                                                                                                                                                                                                                                                                              | implemented |
 | `Publish-PSModuleToProGet`              | PowerShell pipeline                                | Push a PowerShell `.nupkg` to a ProGet PowerShellGet feed.                                                                                                                                                                                                                                                                                                                                          | implemented |
 | `Publish-UniversalPackageToProGet`      | Release-Bundle pipeline                            | Push a `.upack` to a ProGet Universal feed.                                                                                                                                                                                                                                                                                                                                                         | implemented |
-| `Promote-ProGetPackage`                 | All three pipelines                                | Call ProGet's promotion API to copy a package between feeds. Idempotent — no-op if already promoted.                                                                                                                                                                                                                                                                                                | implemented |
-| `New-BuildMasterRelease`                | All three pipelines                                | Create / update a BuildMaster release record for a specific version.                                                                                                                                                                                                                                                                                                                                | implemented |
+| `Promote-ProGetPackage`                 | All package pipelines                              | Call ProGet's promotion API to copy a package between feeds. Idempotent — no-op if already promoted.                                                                                                                                                                                                                                                                                                | implemented |
+| `New-BuildMasterRelease`                | All package pipelines                              | Create / update a BuildMaster release record for a specific version.                                                                                                                                                                                                                                                                                                                                | implemented |
 | `Start-BuildMasterPipeline`             | Polling task                                       | Trigger a release's pipeline run via BuildMaster API.                                                                                                                                                                                                                                                                                                                                               | implemented |
-| `Approve-BuildMasterStage`              | All three pipelines                                | Mark a tier gate passed.                                                                                                                                                                                                                                                                                                                                                                            | implemented |
+| `Approve-BuildMasterStage`              | All package pipelines                              | Mark a tier gate passed.                                                                                                                                                                                                                                                                                                                                                                            | implemented |
 | `Invoke-FlywayRehearsal`                | Release-Bundle pipeline                            | Apply bundled migrations in a per-run ephemeral rehearsal DB and capture the log.                                                                                                                                                                                                                                                                                                                   | implemented |
 | `Publish-ChocolateyRelease`             | Release-Bundle pipeline (Distribution stage)       | Push the Chocolatey wrapper package.                                                                                                                                                                                                                                                                                                                                                                | spec        |
 | `Update-WinGetManifestSource`           | Release-Bundle pipeline (Distribution stage)       | Update the WinGet manifest set.                                                                                                                                                                                                                                                                                                                                                                     | spec        |
@@ -298,25 +403,40 @@ OtterScript plans live under
 `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/` in the ATAP.Utilities
 repo. The plans are short — they delegate to PowerShell cmdlets:
 
+The main files, as of 2026-11-19 (stage runners and helpers abridged):
+
 ```text
 Plans/
-├── BuildMasterRunContext.Common.ps1       # shared run-state helper
+├── BuildMasterRunContext.Common.ps1                 # shared run-state helper
 ├── Initialize-CSharpPackageBuildContext.ps1
 ├── Initialize-PowerShellModuleBuildContext.ps1
 ├── Initialize-ReleaseBundleBuildContext.ps1
+├── Invoke-CSharpPackageBuildMasterStage.ps1          # C# stage runner (approval boundary, tests, promotion)
+├── Invoke-PowerShellModuleBuildMasterStage.ps1
+├── Invoke-DatabasePackageBuildMasterStage.ps1
+├── Invoke-ApplicationBuildMasterStage.ps1
+├── Invoke-ApplicationReleaseStage.ps1
 ├── New-ReleaseBundleBuildMasterPackage.ps1
-├── CSharpPackage-5Stage.otter             # full-solution C# pipeline
-├── CSharpPackage-PerProject.otter         # single-project C# pipeline (manual trigger)
-├── PowerShellModule-5Stage.otter               # PowerShell module pipeline
-├── ReleaseBundle-6Stage.otter                  # Release Bundle pipeline (5 tiers + Distribution)
-├── Invoke-DatabasePackageBuildMasterStage.ps1  # database pipeline stage runner
-├── DatabaseChangePackage-5Stage.otter          # database change-unit pipeline
-├── PowerShellModule-5Stage.pipeline.json       # pipeline definitions (type-8 raft items),
-├── CSharpPackage-5Stage.pipeline.json          #   one per family, named exactly as the
-├── DatabaseChangePackage-5Stage.pipeline.json  #   pipeline; every stage targets
-├── ReleaseBundle-6Stage.pipeline.json          #   global::<plan>.otter
-└── AceCommander-ApplicationRelease-5Stage.pipeline.json
+├── CSharpPackage-5Stage.otter                       # thin runner; calls the C# stage runner
+├── PowerShellModule-5Stage.otter
+├── DatabaseChangePackage-5Stage.otter
+├── DatabaseLF021-*.otter                            # LF-021 gated database plans
+├── ReleaseBundle-6Stage.otter                       # five tiers; Distribution on hold (D-06)
+├── ApplicationBuild-1Stage.otter
+├── AceCommander-ApplicationRelease.otter
+├── AceOutpost-ApplicationRelease.otter
+└── *.pipeline.json                                  # one pipeline definition per family (see §1):
+                                                     #   CSharpPackage-5Stage, PowerShellModule-5Stage,
+                                                     #   DatabaseChangePackage-5Stage,
+                                                     #   DatabaseChangePackage-LF021-Gated,
+                                                     #   ReleaseBundle-6Stage, ApplicationBuild-1Stage,
+                                                     #   AceCommander-ApplicationRelease-5Stage,
+                                                     #   AceOutpost-ApplicationRelease-5Stage
 ```
+
+The single-project `CSharpPackage-PerProject.otter` plan no longer exists. The
+package is chosen per release through `$ProjectPath` on the shared
+`CSharpPackage-5Stage` pipeline.
 
 **Pipelines are global, raft-stored and committed as JSON** (Task 15.196.r / SC-0444,
 2026-09-17). `Sync-BuildMasterPlans -IncludePipelines` publishes each
@@ -327,7 +447,10 @@ application-scoped, invisible to the raft API, and therefore never reaches the p
 (that is how `DatabaseChangePackage-5Stage` was executable on utat022 and absent on
 utat01 until Task 15.196.p). Releases reference pipelines with the `global::` prefix.
 
-A typical OtterScript stage now looks like:
+The Sprint 0007 design below shows the shape of a stage. The live
+`CSharpPackage-5Stage.otter` is a thin runner that passes its variables to
+`Invoke-CSharpPackageBuildMasterStage.ps1`. The test filter in the example is
+historical: every tier now runs all tests (§1.2).
 
 ```otter
 stage Development
@@ -446,6 +569,12 @@ The poller checks the Experimental feed for each durable pipeline:
 - `nuget-experimental` → triggers C# pipeline.
 - `powershellget-experimental` → triggers PowerShell pipeline.
 - `releasebundle-experimental` → triggers Release Bundle pipeline.
+- `database-experimental` → triggers the database change-package pipeline.
+
+The live C# and PowerShell triggers are the BuildMaster repository monitors in
+`src/ATAP.Utilities.BuildTooling.BuildMaster/Monitors/`, plus manual
+create-build. The ProGet poller's status was last recorded in Sprint 0007 (§10)
+and has not been re-verified.
 
 Promotions between later feeds are not new-build triggers. Promotion
 metadata can be reconciled by the poller or by the pipeline stage that
@@ -589,11 +718,45 @@ a new commit), and the new artifact starts from Experimental again.
 
 ---
 
-## 10. Known drift and gaps (sprint-0007)
+## 10. Known drift and gaps
+
+### 10.1 Sprint 0017 (2026-11-19)
+
+1. **Application-variable cleanup.** It was done on 2026-11-19 with Bill's
+   approval (Q8):
+   - deleted the raw `ProGetApiKey` from `ATAP.Utilities-CSharp`;
+   - moved the stale Sprint 0015 and Sprint 0016 branches and worktree paths
+     to the Sprint 0017 worktrees in `ATAP.Utilities-CSharp`,
+     `AceCommander-Build`, `AceOutpost-Build` and
+     `AceOutpost-ApplicationRelease`;
+   - changed `AceCommander-ReleaseBundle` `ProGetUrl` to HTTPS.
+
+   SprintEnd must point the sprint values back to the stable worktrees.
+2. **Authenticode paths are dead.** `ATAP.Utilities-CSharp` `$SignToolPath` and
+   `$AuthenticodeApprovalPath` point into the deleted
+   `ATAP.Utilities-wt-137-Sprint-0015-work-items` folder. No `signtool.exe` was
+   found on UTAT022. Before BoltOn Foundation's first signed Prepare, two things
+   must happen:
+   - provision SignTool from `microsoft.windows.sdk.buildtools`;
+   - record a new F03 signing authorization that names the BoltOn packages.
+3. **The runner SecretName defaults have no host suffix.** The C#, Database,
+   PowerShell and both ReleaseBundle runners default `-ProGetApiKeySecretName`
+   to the suffixless `ProGet.BuildMaster.API.Key`, and they do not call
+   `Resolve-HostSuffixedSecretName`. A run works only because the
+   Application Variable supplies the suffixed name. The code fix is
+   outstanding (Bill, Q9).
+4. **Promoted-package tests for a multi-package facade.** The promoted-test
+   step runs `$SolutionPath` (the Production `.slnf`) with one `SUTVersion`.
+   For one release per BoltOn child package, the test project path per
+   package (or a BoltOn-specific `.slnf`) must be verified before BF-D16.
+5. **`ATAP.Utilities-PowerShell` `Branch` is still `137-Sprint-0015-work-items`.**
+   This was found after the approved cleanup and is not yet corrected.
+
+### 10.2 Sprint 0007 (history)
 
 1. **Old per-project experimental C# pipelines may still exist in
    BuildMaster.** Audit task: list all pipelines, delete any that are not
-   one of the three durable ones.
+   one of the durable family pipelines in §1.
 2. **Historical per-tier `dotnet pack` drift is resolved in the canonical
    plans.** `CSharpPackage-5Stage.otter` and `PowerShellModule-5Stage.otter`
    now build/package only at Experimental and promote the captured version in
@@ -606,29 +769,32 @@ a new commit), and the new artifact starts from Experimental again.
    state-file path, feed/package-to-Application map, credential source
    (Bitwarden), runner service account, and state-file ACL still need to be
    implemented and recorded in the BuildMaster configuration runbook.
-5. **BuildMaster API base URL is host-specific** (`utat022:81` vs.
-   `localhost:81` vs. eventual production hostname). Centralize it in the
+5. **BuildMaster API base URL is host-specific.** It is now
+   `https://<host>:50017`; the `:81` addresses are dead. Centralize it in the
    same configuration consumed by the polling task.
 
 ---
 
 ## 11. Quick reference
 
-List the durable pipelines:
+List the durable pipelines (the committed definitions are the inventory):
 
 ```powershell
-Get-BuildMasterPipeline | Where-Object { $_.Name -in @(
-    'CSharp-Package-Pipeline',
-    'PowerShell-Module-Pipeline',
-    'Release-Bundle-Pipeline'
-) }
+Get-ChildItem src/ATAP.Utilities.BuildTooling.BuildMaster/Plans -Filter *.pipeline.json |
+  ForEach-Object { $_.Name -replace '\.pipeline\.json$', '' }
+```
+
+Check that BuildMaster's raft matches the committed plans and pipelines:
+
+```powershell
+Compare-BuildMasterPlanRaft -IncludePipelines
 ```
 
 Trigger the Release Bundle pipeline manually for a release tag:
 
 ```powershell
 Start-BuildMasterPipeline `
-  -Pipeline      'Release-Bundle-Pipeline' `
+  -Pipeline      'global::ReleaseBundle-6Stage' `
   -Application   'AceCommander-ReleaseBundle' `
   -ReleaseNumber '1.4.0' `
   -Reason        'Manual cut for v1.4.0'
@@ -650,7 +816,8 @@ Promote-ProGetPackage `
 ## 12. Related documents
 
 - [Immutable-Build-Strategy.md](Immutable-Build-Strategy.md) — the policy.
-- [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md) — detailed C# plan.
+- [BuildMaster-Install-Runbook.md](BuildMaster-Install-Runbook.md) — install and verify checklist, including the C# plan details. The older C# pipeline document is archived at [ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md) and is superseded.
+- [CSharp-Packages-Test-Process.md](CSharp-Packages-Test-Process.md) — the C# test policy and the tests each tier runs.
 - [Release-Bundle-Pipeline.md](Release-Bundle-Pipeline.md) — detailed Release Bundle plan.
 - [Release-Branch-and-Manifest.md](Release-Branch-and-Manifest.md) — what the bundle pipeline consumes.
 - [Database-Change-Unit-and-Flyway-Promotion.md](Database-Change-Unit-and-Flyway-Promotion.md) — DB content the bundle wraps.

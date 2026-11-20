@@ -2714,8 +2714,10 @@ If global IPv6 addresses are dead, fix the host networking — do **not** edit
   netsh interface ipv6 set prefixpolicy ::ffff:0:0/96 60 4
   ```
 
-- Interim: use `localhost` / `127.0.0.1` for host-local calls, and pass
-  `-BuildMasterBaseUrl 'http://localhost:50017/'` to the release cmdlets.
+- There is no `localhost` interim. ProGet and BuildMaster serve HTTPS only, and their
+  certificates name the host, so `https://localhost` and `https://127.0.0.1` fail
+  certificate validation and plain `http://` is refused. Until the IPv6 fix lands, use
+  the IPv4-preference step above and keep calling `https://<host>:50017/`.
 
 > **Do not change `ServicePlacementMap['BuildMaster']` to `localhost`.** The BuildMaster
 > base URL is derived from it, and so is the host-suffixed admin SecretName
@@ -3186,9 +3188,12 @@ must carry an explicit prerelease label.
 Example reachability checks:
 
 ```powershell
-Invoke-WebRequest 'http://localhost:50000/' -UseBasicParsing | Select-Object StatusCode
-Invoke-WebRequest 'http://localhost:50017/' -UseBasicParsing | Select-Object StatusCode
+Invoke-WebRequest "https://$($env:COMPUTERNAME.ToLower()):50000/" -UseBasicParsing | Select-Object StatusCode
+Invoke-WebRequest "https://$($env:COMPUTERNAME.ToLower()):50017/" -UseBasicParsing | Select-Object StatusCode
 ```
+
+Both services are HTTPS only. Use the host name, not `localhost`: the certificate names
+the host, so `https://localhost` fails validation.
 
 ### 11.4 GitHub MCP access validation
 

@@ -88,7 +88,7 @@ ProGet base URL key as the NuGet cmdlets; only the feed name family
 differs. The settings keys consulted are:
 
 - `ProGetBaseUrlConfigRootKey` — ProGet host URL (e.g.
-  `http://localhost:50000`).
+  `https://utat022:50000`; ProGet is HTTPS-only).
 - `ProGetFeedCollectionConfigRootKey` — feed collection hash keyed by
   feed name; the `database-*` entries are added here at runtime by
   the BuildMaster runner.

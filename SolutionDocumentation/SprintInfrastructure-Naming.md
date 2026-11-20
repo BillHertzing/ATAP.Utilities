@@ -298,7 +298,7 @@ SprintStartAgent / SprintEndAgent PowerShell glob:
 | `ProductionSqlInstance`                            | `utat022\Production`                                            |
 | `IntegrationDatabaseDBConnectionStringSecretName`           | `dbConnectionString.AceCommander.utat022.Integration`           |
 | `NuGetFeedName_Experimental`                       | `nuget-experimental`                                            |
-| `NuGetFeedUrl_Experimental`                        | `http://localhost:50000/nuget/nuget-experimental/v3/index.json` |
+| `NuGetFeedUrl_Experimental`                        | `https://utat022:50000/nuget/nuget-experimental/v3/index.json`  |
 | `PowerShellGetFeedName_Experimental`               | `powershellget-experimental`                                    |
 | _(and one URL + one name pair per remaining tier)_ |                                                                 |
 

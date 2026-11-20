@@ -973,7 +973,7 @@ $credInfo = [Microsoft.PowerShell.PSResourceGet.UtilClasses.PSCredentialInfo]::n
 # 3. Register the feed — credential is never encoded into PSRepositories.xml
 Register-PSResourceRepository `
     -Name    'ProGet' `
-    -Uri     'http://proget.local:8624/nuget/PowerShell/v3/index.json' `
+    -Uri     'https://utat022:50000/nuget/powershellget-stable/v2' `
     -Trusted `
     -CredentialInfo $credInfo
 ```

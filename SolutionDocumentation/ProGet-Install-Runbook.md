@@ -114,8 +114,8 @@ $HostsType1.Add($global:configRootKeys['ProGetServiceExePathConfigRootKey'],
 $HostsType1.Add($global:configRootKeys['ProGetServiceConfigPathConfigRootKey'],
     '"C:/Program Files/ProGet/ProGet.config"')
 
-$HostsType1.Add($global:configRootKeys['ProGetAdminUriSchemeConfigRootKey'], 'http')
-$HostsType1.Add($global:configRootKeys['ProGetAdminUriHostConfigRootKey'], 'localhost')
+$HostsType1.Add($global:configRootKeys['ProGetAdminUriSchemeConfigRootKey'], 'https')
+$HostsType1.Add($global:configRootKeys['ProGetAdminUriHostConfigRootKey'], 'utat022')
 $HostsType1.Add($global:configRootKeys['ProGetAdminUriPortConfigRootKey'], 50000)
 
 # Derived base URL (used by all scripts):
@@ -126,8 +126,12 @@ $ub = [UriBuilder]::new(
 )
 $HostsType1.Add($global:configRootKeys['ProGetBaseUrlConfigRootKey'], $ub.Uri.AbsoluteUri)
 
-# Result: $global:ProGetBaseUrl = 'http://localhost:50000/'
+# Result: $global:ProGetBaseUrl = 'https://utat022:50000/'
 ```
+
+> **HTTPS only:** ProGet serves only HTTPS. Plain `http://` on port 50000 is refused, and
+> `https://localhost:50000` fails certificate validation because the certificate names the
+> host. Use the host name, as above. See `Feed-Protocol-HTTP-to-HTTPS-Migration.md`.
 
 > **Convention:** All PowerShell scripts that talk to ProGet MUST derive the URL from
 > `$global:ProGetBaseUrl` (or its constituent settings). Never hardcode the host or port.
@@ -229,7 +233,7 @@ grants `db_owner` to `NT SERVICE\INEDOPROGETSVC`.
 
 ## Step 3 — Verify Installation
 
-1. Open a browser to **http://localhost:50000**
+1. Open a browser to **https://utat022:50000** (use the service host's name)
 2. You should see the ProGet login page
 3. Default admin credentials (first run): Username `Admin`, Password `Admin`
 4. **Immediately change the admin password** via Admin → My Profile → Change Password
@@ -248,7 +252,7 @@ Expected output: `ProGet`
 
 Before creating feeds via the API, you need a system-level API key.
 
-1. Navigate to **http://localhost:50000** → Home → Administration → Security → API Keys
+1. Navigate to **https://utat022:50000** → Home → Administration → Security → API Keys
 2. Click **Create API Key**
 3. Configure:
 
@@ -379,7 +383,7 @@ into a tier; connectors only affect visibility and do not replace promotion evid
       points at the `ATAP.IAC` repo copy
 - [ ] `Initialize-ProGetSqlServiceLogin` ran successfully; `NT SERVICE\INEDOPROGETSVC`
       is `db_owner` on the `ProGet` database
-- [ ] Web UI reachable at `http://localhost:50000`; admin password changed from default
+- [ ] Web UI reachable at `https://utat022:50000` (the service host's name); admin password changed from default
 - [ ] The value securely associated with `ProGet.Admin.API.Key.<service-host>` is registered in **Administration → Security → API Keys**
       with **Full Control (Including Native API)**
 - [ ] `ProGet.Admin.API.Key.<service-host>` exists in the approved BWS project and a redacted

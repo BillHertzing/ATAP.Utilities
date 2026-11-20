@@ -15,12 +15,11 @@ are not legal advice.
 > the License column; do not assume the MIT license on ATAP.Utilities' own code
 > extends to any dependency.
 
-Generated: 2026-09-01
-Entries: 101 (14 unresolved on the generating workstation)
+Generated: 2026-11-19
+Entries: 101 (13 unresolved on the generating workstation)
 
 | Package | Version | State | License as declared | Copyright | Notice files in package |
 | --- | --- | --- | --- | --- | --- |
-| `AutoMapper` | `13.0.2` | UNRESOLVED |  |  |  |
 | `coverlet.collector` | `3.1.0` | declared | SPDX MIT |  |  |
 | `docfx` | `2.56.5` | UNRESOLVED |  |  |  |
 | `docfx.console` | `2.48.1` | declared | url: https://github.com/dotnet/docfx/blob/master/LICENSE | © Microsoft Corporation. All rights reserved. |  |
@@ -58,7 +57,7 @@ Entries: 101 (14 unresolved on the generating workstation)
 | `Microsoft.Extensions.Options.DataAnnotations` | `9.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `Microsoft.NET.Test.Sdk` | `17.0.0` | declared | file: LICENSE_NET.txt | © Microsoft Corporation. All rights reserved. | LICENSE_NET.txt |
 | `Microsoft.SemanticKernel` | `1.71.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
-| `Microsoft.SourceLink.GitHub` | `8.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
+| `Microsoft.SourceLink.GitHub` | `10.0.404` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.txt |
 | `Moq` | `4.16.1` | declared | url: https://raw.githubusercontent.com/moq/moq4/master/License.txt |  |  |
 | `Nerdbank.GitVersioning` | `3.9.50` | declared | SPDX MIT |  |  |
 | `Newtonsoft.Json` | `13.0.4` | declared | SPDX MIT | Copyright © James Newton-King 2008 | LICENSE.md |
@@ -107,8 +106,9 @@ Entries: 101 (14 unresolved on the generating workstation)
 | `System.Reactive` | `5.0.0` | declared | SPDX MIT | Copyright (c) .NET Foundation and Contributors. |  |
 | `System.Runtime.Handles` | `4.3.0` | UNRESOLVED |  |  |  |
 | `System.Runtime.InteropServices` | `4.3.0` | UNRESOLVED |  |  |  |
+| `System.Security.Cryptography.Pkcs` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `System.Security.Cryptography.ProtectedData` | `9.0.4` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
-| `System.Security.Cryptography.Xml` | `10.0.10` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
+| `System.Security.Cryptography.Xml` | `10.0.15` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `System.Speech` | `5.0.0` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. | LICENSE.TXT |
 | `System.Text.Json` | `10.0.2` | declared | SPDX MIT | © Microsoft Corporation. All rights reserved. |  |
 | `System.Text.RegularExpressions` | `5.0.0` | UNRESOLVED |  |  |  |
@@ -128,7 +128,6 @@ The following packages were **not restored** on the workstation that generated t
 file, or declare no license at all. Their licenses are **unknown, not absent**, and
 must be resolved before a distribution that includes them.
 
-- `AutoMapper` `13.0.2` — UNRESOLVED
 - `docfx` `2.56.5` — UNRESOLVED
 - `dotnet-xunit` `2.3.1` — UNRESOLVED
 - `Serilog.Sinks.Debug` `2.0` — UNRESOLVED

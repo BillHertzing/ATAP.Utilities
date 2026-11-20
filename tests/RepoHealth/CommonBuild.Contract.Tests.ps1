@@ -137,25 +137,8 @@ Describe 'Task 15.180.j deterministic and publication boundaries' -Tag 'RepoHeal
   }
 }
 
-Describe 'Task 15.186 immutable secrets package dependency closure' -Tag 'RepoHealth', 'CommonBuild', 'Packaging' {
-  BeforeAll {
-    [xml] $script:dependencyTargets = Get-Content -LiteralPath (Join-Path $script:repoRoot 'Directory.Build.targets') -Raw
-  }
-
-  It 'pins the portable provider to the published Interfaces and Model 0.1.3 packages' {
-    $target = $script:dependencyTargets.SelectSingleNode("//*[local-name()='Target' and @Name='PinStableSecretsReleaseDependencyVersions']")
-    $target | Should -Not -BeNullOrEmpty
-    $update = $target.SelectSingleNode(".//*[local-name()='_ProjectReferencesWithVersions']")
-    $update.ProjectVersion | Should -BeExactly '[0.1.3]'
-    $update.Condition | Should -Match 'ATAP.Utilities.Secrets.Interfaces'
-    $update.Condition | Should -Match 'ATAP.Utilities.Secrets.Model'
-  }
-
-  It 'pins the Windows provider to the corrected portable provider 0.1.5 package' {
-    $target = $script:dependencyTargets.SelectSingleNode("//*[local-name()='Target' and @Name='PinStableWindowsSecretsReleaseDependencyVersion']")
-    $target | Should -Not -BeNullOrEmpty
-    $update = $target.SelectSingleNode(".//*[local-name()='_ProjectReferencesWithVersions']")
-    $update.ProjectVersion | Should -BeExactly '[0.1.5]'
-    $update.Condition | Should -Match 'ATAP.Utilities.Secrets.BitwardenSecretsManager'
-  }
-}
+# The Task 15.186 secrets-closure pin gate (PinStableSecretsReleaseDependencyVersions and
+# PinStableWindowsSecretsReleaseDependencyVersion) was retired on 2026-11-19. Commit 7863d4d6c
+# ("prepare complete ace stable release") deliberately removed both targets from
+# Directory.Build.targets; 0db61fac8 later brought this gate in without them, so it failed on every
+# run. The history keeps the original assertions.

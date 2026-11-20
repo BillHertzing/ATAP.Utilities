@@ -109,12 +109,13 @@ Describe 'Task 15.180.n deterministic package-security graph' -Tag 'RepoHealth',
     (Remove-CSharpNonCodeText -Text $allowedNonCode) | Should -Not -Match $script:systemDataNamespacePattern
   }
 
-  It 'pins and resolves XML crypto exactly at 10.0.10' {
+  It 'pins and resolves XML crypto exactly at 10.0.15' {
+    # Raised from 10.0.10 by 821bf9644 (GHSA-7hqp-7c5m-4vq6, GHSA-c399-9853-6jmj, GHSA-r955-8q5j-3h83; fixed in 10.0.13).
     $centralPin = @($script:packageReferences | Where-Object { $_.Element -eq 'PackageVersion' -and $_.Package -eq 'System.Security.Cryptography.Xml' })
     $centralPin.Count | Should -Be 1
-    $centralPin[0].Version | Should -BeExactly '10.0.10'
+    $centralPin[0].Version | Should -BeExactly '10.0.15'
     $resolvedVersions = @($script:lockNodes | Where-Object { $_.Package -eq 'System.Security.Cryptography.Xml' } | Select-Object -ExpandProperty Resolved -Unique)
-    $resolvedVersions | Should -Be @('10.0.10')
+    $resolvedVersions | Should -Be @('10.0.15')
   }
 
   It 'retains exactly the three intentional direct XML crypto references' {

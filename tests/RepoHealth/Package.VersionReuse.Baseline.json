@@ -5,8 +5,8 @@
     {
       "packageId": "ATAP.Utilities.Configuration",
       "projectPath": "src/ATAP.Utilities.Configuration",
-      "version": "0.1.2",
-      "contentFingerprintSha256": "f50d2e1439b3c9c036286e2b8e948c927fceebfd7accbd3b3521a11319d6c9d7",
+      "version": "0.1.3",
+      "contentFingerprintSha256": "5a5a769ad3bc7eb5ed4f53d592870aacca7dafcf647fd93fd6e16f637c010ec6",
       "protectedContent": "All tracked project files except version.json and generated bin/, obj/, and _generated/ content; fingerprint input is sorted repo-relative path plus file SHA-256."
     }
   ]

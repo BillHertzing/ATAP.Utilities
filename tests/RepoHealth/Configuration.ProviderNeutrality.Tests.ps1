@@ -4,11 +4,10 @@ BeforeAll {
   $script:repoRoot = (Resolve-Path (Join-Path (Split-Path -Parent $PSCommandPath) '..\..')).Path
   $script:projectPath = Join-Path $script:repoRoot 'src\ATAP.Utilities.Configuration\ATAP.Utilities.Configuration.csproj'
   $script:lockPath = Join-Path $script:repoRoot 'src\ATAP.Utilities.Configuration\packages.lock.json'
+  # Configuration 0.1.3 no longer aggregates the obsolete ATAP.Utilities.Configuration.Secrets family
+  # (see the comment in ATAP.Utilities.Configuration.csproj), so none of its nodes are in the closure.
   $script:expectedProjectNodes = @(
     'atap.utilities.configuration.extensions'
-    'atap.utilities.configuration.secrets'
-    'atap.utilities.configuration.secrets.shims'
-    'atap.utilities.configuration.secrets.shims.interfaces'
     'atap.utilities.etw'
     'atap.utilities.plugin.interfaces'
     'atap.utilities.secrets'
@@ -20,7 +19,7 @@ BeforeAll {
 }
 
 Describe 'ATAP.Utilities.Configuration provider-neutral package boundary' -Tag RepoHealth, PackageBoundary {
-  It 'aggregates only the three approved provider-neutral projects and no packages' {
+  It 'aggregates only the two approved provider-neutral projects and no packages' {
     [xml] $project = Get-Content -LiteralPath $script:projectPath -Raw
     $references = @($project.Project.ItemGroup.ProjectReference.Include) |
       Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
@@ -30,7 +29,6 @@ Describe 'ATAP.Utilities.Configuration provider-neutral package boundary' -Tag R
     $references | Should -Be @(
       '..\ATAP.Utilities.Secrets\ATAP.Utilities.Secrets.csproj'
       'Extensions\ATAP.Utilities.Configuration.Extensions.csproj'
-      'Secrets\ATAP.Utilities.Configuration.Secrets.csproj'
     )
     @($project.Project.ItemGroup.PackageReference | Where-Object { $null -ne $_ }) | Should -HaveCount 0
   }

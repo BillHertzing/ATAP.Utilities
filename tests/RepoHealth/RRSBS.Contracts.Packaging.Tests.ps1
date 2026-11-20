@@ -72,10 +72,10 @@ Describe 'ATAP.Utilities.RRSBS.Contracts packaging metadata' -Tag 'RepoHealth', 
     $targetFrameworks | Should -Not -Match '(^|;)net9\.0(;|$)'
   }
 
-  It 'uses the project-adjacent stable version 0.1.2' {
+  It 'uses the project-adjacent stable version 0.1.3' {
     $versionSource = Get-Content -LiteralPath $script:versionPath -Raw | ConvertFrom-Json
     $prerelease = if ($versionSource.version -match '-') { $versionSource.version.Substring($versionSource.version.IndexOf('-') + 1) } else { '' }
-    $versionSource.version | Should -BeExactly '0.1.2'
+    $versionSource.version | Should -BeExactly '0.1.3'
     Test-ContractsStableVersionContract -Version $versionSource.version -Prerelease $prerelease | Should -BeTrue
     @($versionSource.publicReleaseRefSpec) | Should -Contain '.*'
   }

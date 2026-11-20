@@ -7,7 +7,11 @@
       "license": "SPDX MIT"
     },
     "System.Security.Cryptography.Xml": {
-      "version": "10.0.10",
+      "version": "10.0.15",
+      "license": "SPDX MIT"
+    },
+    "System.Security.Cryptography.Pkcs": {
+      "version": "10.0.15",
       "license": "SPDX MIT"
     },
     "System.Security.Cryptography.ProtectedData": {
@@ -219,7 +223,7 @@
       "license": "SPDX MIT"
     },
     "Microsoft.SourceLink.GitHub": {
-      "version": "8.0.0",
+      "version": "10.0.404",
       "license": "SPDX MIT"
     },
     "Seq.Extensions.Logging": {

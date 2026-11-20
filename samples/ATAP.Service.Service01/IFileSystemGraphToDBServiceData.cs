@@ -26,7 +26,6 @@ namespace FileSystemGraphToDBService {
   }
   public interface IConvertFileSystemGraphToDBData : IDisposable {
     string DBConnectionString { get; }
-    string OrmLiteDialectProviderStringDefault { get;  }
     int AsyncFileReadBlockSize { get; set; }
     bool EnableProgress { get; set; }
     IConvertFileSystemGraphToDBProgress ConvertFileSystemGraphToDBProgress { get; set; }

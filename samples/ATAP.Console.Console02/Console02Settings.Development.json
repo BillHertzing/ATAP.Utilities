@@ -5,7 +5,6 @@
     ,"PickAndSaveMessageFileRelativePath":null
     ,"PickAndSaveFilePaths":null
     ,"DBConnectionString": "TBD"
-    ,"OrmLiteDialectProviderStringDefault": "TBD"
     ,"Philote": {
         "ID":{}
         ,"AdditionalIDs":{}

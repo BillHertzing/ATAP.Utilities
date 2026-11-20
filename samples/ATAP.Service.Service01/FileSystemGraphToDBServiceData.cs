@@ -122,7 +122,6 @@ namespace FileSystemGraphToDBService {
 
   public class ConvertFileSystemGraphToDBData : IConvertFileSystemGraphToDBData, IDisposable {
     public string DBConnectionString { get; }
-    public string OrmLiteDialectProviderStringDefault { get; }
     public int AsyncFileReadBlockSize { get; set; }
     public bool EnableProgress { get; set; }
     public IConvertFileSystemGraphToDBProgress ConvertFileSystemGraphToDBProgress { get; set; }
@@ -131,9 +130,8 @@ namespace FileSystemGraphToDBService {
     public string EdgeFileRelativePath { get; set; }
     public string[] FilePaths { get; set; }
 
-    public ConvertFileSystemGraphToDBData(string dBConnectionString, string ormLiteDialectProviderStringDefault, int asyncFileReadBlockSize, bool enableProgress, IConvertFileSystemGraphToDBProgress convertFileSystemGraphToDBProgress, string temporaryDirectoryBase, string nodeFileRelativePath, string edgeFileRelativePath, string[] filePaths) {
+    public ConvertFileSystemGraphToDBData(string dBConnectionString, int asyncFileReadBlockSize, bool enableProgress, IConvertFileSystemGraphToDBProgress convertFileSystemGraphToDBProgress, string temporaryDirectoryBase, string nodeFileRelativePath, string edgeFileRelativePath, string[] filePaths) {
       DBConnectionString = dBConnectionString;
-      OrmLiteDialectProviderStringDefault = ormLiteDialectProviderStringDefault;
       AsyncFileReadBlockSize = asyncFileReadBlockSize;
       EnableProgress = enableProgress;
       ConvertFileSystemGraphToDBProgress = convertFileSystemGraphToDBProgress;

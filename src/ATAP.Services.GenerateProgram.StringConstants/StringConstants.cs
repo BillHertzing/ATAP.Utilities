@@ -29,8 +29,6 @@ namespace ATAP.Services.GenerateCode {
     public const string PickAndSaveMessageFileRelativePathDefault = "GenerateProgramHostedServiceSettingsFileDefaultWithPickAndSaveNodeFileRelativePath.txt";
     public const string DBConnectionStringConfigRootKey = "DBConnectionString";
     public const string DBConnectionStringDefault = @"Server=ncat016;Database=ATAPUtilities;Integrated Security=true";
-    public const string OrmLiteDialectProviderConfigRootKey = "ORMLiteDialectProvider";
-    public const string OrmLiteDialectProviderDefault = "SqlServerOrmLiteDialectProvider";
     #endregion
 
 

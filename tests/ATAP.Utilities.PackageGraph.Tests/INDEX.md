@@ -3,10 +3,6 @@
 This isolated xUnit project exercises security-sensitive package behavior without depending
 on the broader persistence test fixture or a live SQL Server.
 
-- `SqlServerDataProvider_CreatesMicrosoftDataConnectionWithoutOpeningIt` verifies that the
-  selected ServiceStack SQL Server Data provider references and creates
-  `Microsoft.Data.SqlClient.SqlConnection`, remains closed, and has no
-  `System.Data.SqlClient` assembly reference.
 - `SignedXml_SignAndVerify_RoundTripsInMemory` signs and verifies an in-memory XML document.
 - `EncryptedXml_EncryptAndDecrypt_RoundTripsInMemory` encrypts and decrypts an in-memory XML
   element with AES-256.

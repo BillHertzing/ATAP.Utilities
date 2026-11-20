@@ -27,10 +27,6 @@ namespace FileSystemGraphToDBService {
     public const string NodeFileRelativePathDefault = "Node.txt";
     public const string EdgeFileRelativePathConfigRootKey = "EdgeFileRelativePath";
     public const string EdgeFileRelativePathDefault = "Edge.txt";
-    public const string OrmLiteDialectProviderConfigRootKey = "ORMLiteDialectProvider";
-    public const string OrmLiteDialectProviderStringDefault = "SqlServerOrmLiteDialectProvider";
-    public const string OrmLiteDialectProviderGlobalConfigRootKey = "ORMLiteDialectProviderGlobal";
-    public const string OrmLiteDialectProviderGlobalStringDefault = "SqlServerOrmLiteDialectProvider";
 
     #endregion
   }

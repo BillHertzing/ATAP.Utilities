@@ -11,9 +11,9 @@ namespace ATAP.Utilities.Testing.Fixture.Database {
     public const string DatabaseNameDefault = "DefaultDatabaseName";
     #endregion
 
-    #region ConfigKeys and default values for strings related to ServiceStack OrmLite Databases (only database technology agnostic/common)
+    #region ConfigKeys and default values for the database provider (database technology agnostic/common)
     /// <summary>
-    /// DatabaseProvider is only used by the ServiceStack OrmLite integration test
+    /// DatabaseProvider names the database provider a database integration test uses
     /// </summary>
     public const string DatabaseProviderConfigRootKey = "DatabaseProvider";
     public const string DatabaseProviderDefault = "EmptyDefaultDatabaseProvider";
@@ -24,9 +24,6 @@ namespace ATAP.Utilities.Testing.Fixture.Database {
     public const string EnvironmentMSSQLIntegrationTest = "MSSQLIntegrationTest";  // ToDo: Implement these tests
     public const string EnvironmentMySQLIntegrationTest = "MySQLIntegrationTest";  // ToDo: Implement these tests
     public const string EnvironmentSQLLiteIntegrationTest = "SQLiteIntegrationTest"; // ToDo: Implement these tests
-    public const string EnvironmentSSOrmLiteMSSQLIntegrationTest = "SSOrmLiteMSSQLIntegrationTest";
-    public const string EnvironmentSSOrmLiteMySQLIntegrationTest = "SSOrmLiteMySQLIntegrationTest";
-    public const string EnvironmentSSOrmLiteSQLLiteIntegrationTest = "SSOrmLiteSQLiteIntegrationTest";
     public const string EnvironmentDapperMSSQLIntegrationTest = "DapperMSSQLIntegrationTest"; // ToDo: Implement these tests
     public const string EnvironmentDapperMySQLIntegrationTest = "DapperMySQLIntegrationTest"; // ToDo: Implement these tests
     public const string EnvironmentDapperSQLiteIntegrationTest = "DapperSQLiteIntegrationTest"; // ToDo: Implement these tests

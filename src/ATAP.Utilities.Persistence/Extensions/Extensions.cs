@@ -4,8 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using ServiceStack.OrmLite;
-using ServiceStack.OrmLite.SqlServer;
 
 namespace ATAP.Utilities.Persistence {
   public static class Extensions {
@@ -115,46 +113,6 @@ namespace ATAP.Utilities.Persistence {
           // ToDo:Need a new exception here InsertViaFileFuncBuilderInvalidSetupSetupresultsExcepetion
           throw new DataException("Report in Results: InsertEnumerableFunc SetupResults data both properties were null");
         }
-      });
-      return ret;
-    }
-
-    // Common constructor method for the SetupViaORMFunc
-    public static Func<SetupViaORMData, SetupViaORMResults> SetupViaORMFuncBuilder() {
-      Func<SetupViaORMData, SetupViaORMResults> ret = new Func<SetupViaORMData, SetupViaORMResults>((setupData) => {
-        //Setup SQL Server Connection Factory
-        var dbFactory = new OrmLiteConnectionFactory(
-          setupData.DBConnectionString,
-            setupData.Provider
-            );
-
-        //Use in-memory Sqlite DB instead
-        //var dbFactory = new OrmLiteConnectionFactory(
-        //    ":memory:", false, SqliteOrmLiteDialectProvider.Instance);
-
-        IDbConnection dbConn = dbFactory.OpenDbConnection();
-        IDbCommand dbCmd = dbConn.CreateCommand();
-        //var InsertableTableOrViewsAsarray = setupData.InsertableTableOrViews.ToArray();
-        //int numberOfInsertableTableOrViews = InsertableTableOrViewsAsarray.Length;
-        //InsertableTableOrView[] InsertableTableOrViewCollection = new InsertableTableOrView[number OfTables];
-
-        return new SetupViaORMResults(dbFactory, dbConn, dbCmd, true);
-      });
-      return ret;
-    }
-
-    // Common constructor method for the InsertViaORMFunc
-    // expects setupResults instance setup by the SetupViaORMFuncBuilder,  and closes over it
-    public static Func<IInsertViaORMData, ISetupViaORMResults, InsertViaORMResults> InsertViaORMFuncBuilder() {
-      Func<IInsertViaORMData, ISetupViaORMResults, InsertViaORMResults> ret = new Func<IInsertViaORMData, ISetupViaORMResults, InsertViaORMResults>((insertData, setupResults) => {
-        //int numberOfORMs = insertData.EnumerableDataToInsert[0].Length;
-        //for (var i = 0; i < numberOfORMs; i++) {
-        //  foreach (string str in insertData.EnumerableDataToInsert[i]) {
-        //    //ToDo: create async version await setupResults.StreamWriters[i].WriteLineAsync(str);
-        //    setupResults.StreamWriters[i].WriteLine(str);
-        //  }
-        //}
-        return new InsertViaORMResults(true);
       });
       return ret;
     }

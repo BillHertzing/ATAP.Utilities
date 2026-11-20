@@ -12,7 +12,6 @@ namespace ATAP.Services.GenerateCode {
     public string PickAndSaveMessageFileRelativePath { get; }
     public string[] PickAndSaveFilePaths { get; }
     public string DBConnectionString { get; }
-    public string OrmLiteDialectProviderStringDefault { get; }
 
     public new IPhilote<IGInvokeGenerateCodeSignil> Philote {get; }
     public GInvokeGenerateCodeSignil(
@@ -34,7 +33,6 @@ namespace ATAP.Services.GenerateCode {
       , IPersistence<IInsertResultsAbstract>? persistence = default
       , IPickAndSave<IInsertResultsAbstract>? pickAndSave = default
       , string dBConnectionString = default
-      , string ormLiteDialectProviderStringDefault = default
       , IEntryPoints entryPoints = default
       ) {
       // ToDo: use the ATAP normal method of parameter->Property settings
@@ -58,7 +56,6 @@ namespace ATAP.Services.GenerateCode {
       PickAndSaveMessageFileRelativePath = pickAndSaveMessageFileRelativePath;
       PickAndSaveFilePaths = pickAndSaveFilePaths;
       DBConnectionString = dBConnectionString;
-      OrmLiteDialectProviderStringDefault = ormLiteDialectProviderStringDefault;
       Philote = new Philote<IGInvokeGenerateCodeSignil>();
     }
   }

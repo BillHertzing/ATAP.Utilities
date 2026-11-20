@@ -53,17 +53,7 @@
   <ItemGroup Label="ServiceStack Suite">
     <PackageVersion Include="ServiceStack" Version="8.10.0" />
     <PackageVersion Include="ServiceStack.HttpClient" Version="8.10.0" />
-    <!-- ServiceStack OrmLite 8.10 retains the Data and Data.Core SQL Server providers required by this target matrix. -->
-    <PackageVersion Include="ServiceStack.OrmLite" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.Core" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.MySQL" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.MySQL.Core" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.Sqlite" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.Sqlite.Core" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.SqlServer.Data" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.SqlServer.Data.Core" Version="8.10.0" />
-
-
+    <!-- ServiceStack.OrmLite retired (SC-0586); the RepoHealth package-security gate bans its return. -->
     <PackageVersion Include="ServiceStack.Text" Version="8.10.0" />
     <!-- ServiceStack serializers and dump utility -->
     <PackageVersion Include="ServiceStack.Text.EnumMemberSerializer" Version="3.0.0.50044" />

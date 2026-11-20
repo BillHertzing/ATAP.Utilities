@@ -51,7 +51,7 @@ namespace AService01 {
 
     // ToDo: figure out how to localize the ConfigurationRoot keys. Use StringConstants for now
 
-    // Extend the CommandLine Configuration OrmLiteDialectProvider with these switch mappings
+    // Extend the CommandLine Configuration with these switch mappings
     // https://docs.microsoft.com/en-us/aspnet/core/fundamentals/configuration/?view=aspnetcore-3.0#switch-mappings
     public static readonly Dictionary<string, string> switchMappings =
         new Dictionary<string, string>

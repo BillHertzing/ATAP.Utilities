@@ -32,8 +32,6 @@ namespace ATAP.Console.Console01 {
     public const string WithPickAndSaveNodeFileRelativePathDefault = "ArchiveFiles.txt";
     public const string DBConnectionStringConfigRootKey = "DBConnectionString";
     public const string DBConnectionStringDefault = @"Server=ncat016;Database=ATAPUtilities;Integrated Security=true";
-    public const string OrmLiteDialectProviderConfigRootKey = "ORMLiteDialectProvider";
-    public const string OrmLiteDialectProvider = "SqlServerOrmLiteDialectProvider";
     #endregion
 
 

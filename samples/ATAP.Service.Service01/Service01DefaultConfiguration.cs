@@ -10,8 +10,6 @@ namespace AService01 {
     // Create the minimal set of Configuration settings that the AService01 app needs to startup and run in production, but don't duplicate genericHost default settings
     public static Dictionary<string, string> Production =
     new Dictionary<string, string> {
-        {AService01StringConstants.OrmLiteDialectProviderConfigRootKey, AService01StringConstants.OrmLiteDialectProviderStringDefault},
-        {AService01StringConstants.OrmLiteDialectProviderGlobalConfigRootKey, AService01StringConstants.OrmLiteDialectProviderGlobalStringDefault},
 
     #endregion
     };

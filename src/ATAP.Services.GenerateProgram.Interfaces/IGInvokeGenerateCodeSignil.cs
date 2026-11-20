@@ -11,7 +11,6 @@ namespace ATAP.Services.GenerateCode
     string PickAndSaveMessageFileRelativePath { get; }
     string[] PickAndSaveFilePaths { get; }
     string DBConnectionString { get; }
-    string OrmLiteDialectProviderStringDefault { get; }
     new IPhilote<IGInvokeGenerateCodeSignil> Philote {get; }
   }
 

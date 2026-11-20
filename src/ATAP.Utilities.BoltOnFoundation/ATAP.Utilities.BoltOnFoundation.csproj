@@ -17,7 +17,7 @@
     <ProjectReference Include="Model\ATAP.Utilities.BoltOnFoundation.Model.csproj" />
     <ProjectReference Include="DefaultConfiguration\ATAP.Utilities.BoltOnFoundation.DefaultConfiguration.csproj" />
     <ProjectReference Include="Registry\ATAP.Utilities.BoltOnFoundation.Registry.csproj" />
-    <ProjectReference Include="Orm\ATAP.Utilities.BoltOnFoundation.Orm.csproj" />
+    <ProjectReference Include="Persistence\ATAP.Utilities.BoltOnFoundation.Persistence.csproj" />
     <ProjectReference Include="Shim\ATAP.Utilities.BoltOnFoundation.Shim.csproj" />
     <ProjectReference Include="Installer\ATAP.Utilities.BoltOnFoundation.Installer.csproj" />
     <ProjectReference Include="Installer\Shim\ATAP.Utilities.BoltOnFoundation.Installer.Shim.csproj" />

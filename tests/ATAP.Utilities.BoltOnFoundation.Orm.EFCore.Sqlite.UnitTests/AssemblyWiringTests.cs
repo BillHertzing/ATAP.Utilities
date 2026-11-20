@@ -4,7 +4,7 @@ using FluentAssertions;
 
 using Xunit;
 
-namespace ATAP.Utilities.BoltOnFoundation.Orm.UnitTests;
+namespace ATAP.Utilities.BoltOnFoundation.Orm.EFCore.Sqlite.UnitTests;
 
 /// <summary>
 /// Placeholder until the contract types exist: proves the project reference to the
@@ -13,7 +13,7 @@ namespace ATAP.Utilities.BoltOnFoundation.Orm.UnitTests;
 public class AssemblyWiringTests
 {
   [Theory]
-  [InlineData("ATAP.Utilities.BoltOnFoundation.Orm")]
+  [InlineData("ATAP.Utilities.BoltOnFoundation.Orm.EFCore.Sqlite")]
   public void SubjectAssembly_WhenLoadedByName_IsPresentInTestOutput(string subjectAssemblyName)
   {
     // Arrange

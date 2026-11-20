@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>EF Core adapter: lets a BoltOn use EF Core above the BoltOn Foundation persistence layer.</PackageDescription>
+  </PropertyGroup>
+  <!-- The Sqlite folder holds its own project; keep its files out of this one. -->
+  <ItemGroup>
+    <Compile Remove="Sqlite\**" />
+    <EmbeddedResource Remove="Sqlite\**" />
+    <None Remove="Sqlite\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj" />
+    <ProjectReference Include="..\..\Persistence\ATAP.Utilities.BoltOnFoundation.Persistence.csproj" />
+  </ItemGroup>
+  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+  </ItemGroup>
+</Project>

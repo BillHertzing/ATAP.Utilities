@@ -17,7 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj" />
     <ProjectReference Include="..\Model\ATAP.Utilities.BoltOnFoundation.Model.csproj" />
-    <ProjectReference Include="..\Orm\ATAP.Utilities.BoltOnFoundation.Orm.csproj" />
+    <ProjectReference Include="..\Persistence\ATAP.Utilities.BoltOnFoundation.Persistence.csproj" />
   </ItemGroup>
   <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
   <ItemGroup>

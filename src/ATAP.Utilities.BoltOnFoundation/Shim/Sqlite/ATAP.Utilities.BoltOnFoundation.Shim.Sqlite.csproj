@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj" />
-    <ProjectReference Include="..\..\Orm\ATAP.Utilities.BoltOnFoundation.Orm.csproj" />
+    <ProjectReference Include="..\..\Persistence\ATAP.Utilities.BoltOnFoundation.Persistence.csproj" />
     <!-- A persistence shim is a plugin: an interchangeable provider chosen by configuration. -->
     <ProjectReference Include="..\..\..\ATAP.Utilities.Plugin\Interfaces\ATAP.Utilities.Plugin.Interfaces.csproj" />
   </ItemGroup>

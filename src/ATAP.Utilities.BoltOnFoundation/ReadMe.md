@@ -10,7 +10,8 @@ designed and reviewed before they are written here.
 ## What a BoltOn is
 
 A BoltOn is a product that adds a capability to an Ace Outpost. It has a publisher
-identifier and a product code (both GUIDs), an owner and a version. It owns its host
+code and a product code, an owner and a version. Each code is a string with a Philote,
+which is a GUID; release 1 manifests and paths carry the string. It owns its host
 file and, optionally, user files. It is installed and updated, and it echoes its data
 to Ace Commander.
 
@@ -26,14 +27,17 @@ Dependencies point downward only:
 
 | Project (prefix `ATAP.Utilities.BoltOnFoundation`) | Folder | Purpose |
 | --- | --- | --- |
-| *(facade)* | `.` | References every child. Holds no code |
+| *(facade)* | `.` | References every child except the two ORM adapters. Holds no code |
 | `.StringConstants` | `StringConstants` | String constants |
 | `.Enumerations` | `Enumerations` | Enumerations |
 | `.Interfaces` | `Interfaces` | Contracts that define a BoltOn and how a host interacts with one |
 | `.Model` | `Model` | Types that implement the contracts |
 | `.DefaultConfiguration` | `DefaultConfiguration` | Default configuration values |
 | `.Registry` | `Registry` | Foundation of the registry of publisher and product-code identifiers |
-| `.Orm` | `Orm` | Object-relational mapping layer; the only persistence surface a BoltOn sees |
+| `.Persistence` | `Persistence` | The layer below the ORM: file location and names, connections, transactions and schema application |
+| `.Orm.EFCore` | `Orm\EFCore` | EF Core adapter, for a BoltOn that chooses EF Core |
+| `.Orm.EFCore.Sqlite` | `Orm\EFCore\Sqlite` | SQLite provider for the EF Core adapter |
+| `.Orm.Dapper` | `Orm\Dapper` | Dapper adapter, for a BoltOn that chooses Dapper |
 | `.Shim` | `Shim` | Facade for the persistence shims |
 | `.Shim.Sqlite` | `Shim\Sqlite` | SQLite persistence shim |
 | `.Installer` | `Installer` | Reads a BoltOn's schema files and creates its host files |
@@ -45,9 +49,17 @@ Dependencies point downward only:
 
 Each project is its own package and carries its own `version.json`, starting at `0.1.0`.
 
+## Choosing an ORM
+
+A BoltOn chooses its object-relational mapper, EF Core or Dapper, when it is built, and
+references only that adapter. The ORM is not a plugin slot; the database is. Both
+adapters sit above `.Persistence`, which holds everything that does not depend on the
+ORM. The facade leaves the adapters out so that a BoltOn using one ORM does not receive
+the other through the facade package.
+
 ## Tests
 
-Nine xUnit projects under `tests\`, named `<Project>.UnitTests`, one for each project
+Twelve xUnit projects under `tests\`, named `<Project>.UnitTests`, one for each project
 that will hold behaviour. Each currently holds one placeholder test that proves the
 reference to its subject is wired. Assertions use FluentAssertions.
 
@@ -55,7 +67,8 @@ reference to its subject is wired. Assertions use FluentAssertions.
 
 - ATAP.Utilities is a leaf library: nothing here may depend on Ace or AceCommander.
 - Hosting and dependency-injection *abstractions* are allowed. ASP.NET Core types are not.
-- The object-relational mapper is not yet chosen; no database package is referenced.
+- No database or ORM package is referenced yet. The adapter projects are empty until
+  the central package pins for EF Core, Dapper and SQLite are in place.
 - Nothing is published. Publication waits on the review of the BuildMaster pipeline
   for C# libraries.
 

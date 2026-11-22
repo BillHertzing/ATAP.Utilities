@@ -38,12 +38,16 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
       @{ Label='trailing whitespace'; Product='AceCommander'; Selector='0.1.20 ' },
       @{ Label='NUL suffix'; Product='AceCommander'; Selector=('0.1.20' + [char]0) },
       @{ Label='soft hyphen suffix'; Product='AceCommander'; Selector=('0.1.20' + [char]0x00AD) },
-      @{ Label='unknown'; Product='AceCommander'; Selector='0.1.21' },
+      @{ Label='unknown'; Product='AceCommander'; Selector='99.99.99' },
       @{ Label='version case'; Product='AceCommander'; Selector='0.1.19-sprint.1' },
       @{ Label='product case'; Product='acecommander'; Selector='0.1.20' },
       @{ Label='cross product'; Product='AceOutpost'; Selector='0.1.20' }
     ) {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId $Product -DatabasePackagePinnedVersion $Selector } | Should -Throw '*no admitted release database pin*'
+    }
+    It 'refuses Commander 0.1.21 while the immutable stable package hash is pending' {
+      $refusal = { Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.21' } | Should-Throw
+      $refusal.Exception.Message | Should -BeExactly 'LF-only database 0.1.21 admission awaits the verified immutable database-stable package hash.'
     }
     It 'returns only the selected AceCommander experimental database tuple' {
       $admission = Get-ApplicationReleaseDatabaseAdmission -ProductId 'AceCommander'

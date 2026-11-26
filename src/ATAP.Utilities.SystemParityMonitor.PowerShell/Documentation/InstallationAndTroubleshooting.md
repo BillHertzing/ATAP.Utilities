@@ -180,6 +180,15 @@ immutable package rather than relying on this historical repair.
    install and verify the identical path on `utat022` during the return procedure, then
    record the change through `Add-ParityChangeEntry`.
 
+For DBeaver Community, use the pinned machine-scope setup in
+[NewComputerSetup.md](../../../SolutionDocumentation/NewComputerSetup.md#235-install-dbeaver-community-windows-development-hosts).
+The WinGet collector records `Machine/WinGet/dbeaver-dbeaver-community` when
+WinGet discovers the package. The row does not establish installation scope.
+Check each host with
+`winget list --id DBeaver.DBeaver.Community --exact --source winget --scope machine`
+and require the pinned version. Both hosts can lack the package and still show
+no DBeaver drift in an inventory comparison.
+
 ## Windows 10 ScheduledTasks compatibility
 
 PowerShell 7 on Windows 10 may not discover `New-ScheduledTaskAction`,

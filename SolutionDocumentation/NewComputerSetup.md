@@ -814,6 +814,50 @@ SHA-256 all match the saved ownership record. A missing field or mismatched dige
 stop. Local Machine removal requires an attended UAC approval until a reviewed broker action
 for this exact operation is deployed.
 
+### 2.3.5 Install DBeaver Community (Windows development hosts)
+
+Use the **DBeaver Community** desktop installer, version `26.2.5`, from the
+`winget` source. Use machine scope in an elevated PowerShell session so the
+same installation is visible across user accounts. For an x64 host, the
+package selects DBeaver Corp's `dbeaver-ce-26.2.5-windows-x86_64.exe`.
+[DBeaver release](https://github.com/dbeaver/dbeaver/releases/tag/26.2.5) ·
+[WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/766b9b55bf3d45401cca55749e3c801c8d5c0434/manifests/d/DBeaver/DBeaver/Community/26.2.5)
+
+```powershell
+$dbeaverId = 'DBeaver.DBeaver.Community'
+$dbeaverVersion = '26.2.5'
+winget show --id $dbeaverId --exact --source winget --version $dbeaverVersion --architecture x64 --scope machine
+winget list --id $dbeaverId --exact --source winget
+winget list --id $dbeaverId --exact --source winget --scope machine
+```
+
+Require a successful catalog lookup. If both inventory checks report no
+installed match, run the pinned install, then repeat the machine-scope check.
+Skip the install when the machine-scope result already shows `26.2.5`.
+Resolve a different installed version, a user-only installation, or a query
+failure before continuing. Record the exact machine-scope ID and version on
+each development host.
+
+```powershell
+winget install --id $dbeaverId --exact --source winget --version $dbeaverVersion --architecture x64 --scope machine --no-upgrade
+```
+
+DBeaver ships its own OpenJDK 25 runtime. Launch it as the intended developer,
+create a **SQLite** connection to a new disposable, unencrypted file in the
+assigned ATAP Artifacts directory, and accept the SQLite JDBC driver download
+if prompted. Run `SELECT sqlite_version();` from the SQL editor to verify the
+connection. Use an approved SQLite-aware snapshot for any separately authorized
+inspection of protected Ace Outpost data.
+[DBeaver system requirements](https://dbeaver.io/download/#system-requirements) ·
+[DBeaver SQLite setup](https://dbeaver.com/docs/dbeaver/Database-driver-SQLite/)
+
+For matching developer profiles, use the same theme, language and Product
+Configuration feature choices. In **Database > Driver Manager**, verify that
+the SQLite driver resolves to the same Xerial JDBC version on both hosts.
+Keep connection definitions and secure storage on the owning host. To set
+DBeaver as the default for `.sqlite`, select it in **Settings > Apps >
+Default apps** from the intended Windows account.
+
 ### 2.4 Install Python (for Manim or Copilot code execution)
 
 Install Python only if the workstation will run Manim (see the optional Manim section near

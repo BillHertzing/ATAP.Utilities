@@ -56,7 +56,7 @@ internal sealed class AceOutpostProxyProductionTrust : IAceOutpostProxyTrustAdmi
 
             phase = "CA_UNAVAILABLE";
             deadline.Token.ThrowIfCancellationRequested();
-            certificate = AcquirePinnedCa(binding);
+            certificate = AcquireBoundCa(binding);
             var adapters = new AceOutpostProxyTrustAdapters(credentials, certificate);
             adapters.ValidateAtActivation();
             VerifySigningChallenge(certificate);
@@ -91,9 +91,10 @@ internal sealed class AceOutpostProxyProductionTrust : IAceOutpostProxyTrustAdmi
         }
     }
 
-    private static X509Certificate2 AcquirePinnedCa(AceOutpostProxyProductionBinding binding)
+    private static X509Certificate2 AcquireBoundCa(AceOutpostProxyProductionBinding binding)
     {
-        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        // The key stays in the machine store; the service account reads it through the key's ACL.
+        using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
         var certificates = store.Certificates;
         try
@@ -102,22 +103,22 @@ internal sealed class AceOutpostProxyProductionTrust : IAceOutpostProxyTrustAdmi
                 string.Equals(certificate.Thumbprint, binding.CaThumbprint, StringComparison.Ordinal)).ToArray();
             if (matches.Length != 1)
             {
-                throw new CryptographicException("The retained AI Proxy CA identity is ambiguous or unavailable.");
+                throw new CryptographicException("The bound AI Proxy CA identity is ambiguous or unavailable.");
             }
 
             var candidate = matches[0];
             if (Convert.ToHexString(candidate.GetCertHash(HashAlgorithmName.SHA256)) != binding.CaDerSha256)
             {
-                throw new CryptographicException("The retained AI Proxy CA digest differs.");
+                throw new CryptographicException("The bound AI Proxy CA digest differs.");
             }
 
             using var chain = new X509Chain();
-            // This is the exact retained self-signed CA. No distribution retrieval at startup.
+            // This is the exact bound self-signed CA. No distribution retrieval at startup.
             chain.ChainPolicy.DisableCertificateDownloads = true;
             chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
             if (!chain.Build(candidate) || chain.ChainElements.Count != 1)
             {
-                throw new CryptographicException("The retained AI Proxy CA is not an admitted Windows trust anchor.");
+                throw new CryptographicException("The bound AI Proxy CA is not an admitted Windows trust anchor.");
             }
 
             return new X509Certificate2(candidate);

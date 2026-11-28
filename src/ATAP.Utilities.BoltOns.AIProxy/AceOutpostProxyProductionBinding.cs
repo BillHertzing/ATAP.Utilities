@@ -23,8 +23,6 @@ internal sealed record AceOutpostProxyProductionBinding(
     internal const string TokenSlot = "aceoutpost-application";
     internal const string BwsPath = @"C:\Program Files\Bitwarden\bws.exe";
     internal const string BwsSha256 = "39FDC70FE07E7D8DB597EB8F7FEEB285A5B320813EC5DF71302F1ABA98B449F4";
-    internal const string RetainedCaThumbprint = "1E9AB6112B86E61262D81FF0B14769130B0098E0";
-    internal const string RetainedCaDerSha256 = "E79600C08637741806154A7D0C52CB91187E8AF91DD0D7C6051ADC1146B591FB";
 
     private const int MaximumBindingBytes = 16 * 1024;
     private const uint ReadWithSecurity = 0x80020000;
@@ -106,12 +104,15 @@ internal sealed record AceOutpostProxyProductionBinding(
 
         var ca = root.GetProperty("ca");
         RequireFields(ca, "storeLocation", "storeName", "thumbprint", "derSha256", "bootstrapEnabled");
-        if (Text(ca, "storeLocation") != "CurrentUser" || Text(ca, "storeName") != "My" ||
-            Text(ca, "thumbprint") != RetainedCaThumbprint || Text(ca, "derSha256") != RetainedCaDerSha256 ||
+        // The authority is chosen by this administrator-protected file, not compiled in.
+        if (Text(ca, "storeLocation") != "LocalMachine" || Text(ca, "storeName") != "My" ||
             ca.GetProperty("bootstrapEnabled").ValueKind != JsonValueKind.False)
         {
             throw InvalidBinding();
         }
+
+        var caThumbprint = UpperHex(ca, "thumbprint", 40);
+        var caDerSha256 = UpperHex(ca, "derSha256", 64);
 
         var clients = root.GetProperty("clients");
         if (clients.ValueKind != JsonValueKind.Array || clients.GetArrayLength() != ClientLabels.Count)
@@ -135,7 +136,15 @@ internal sealed record AceOutpostProxyProductionBinding(
             entries.Add(new ProxyClientSecret(label, name, id));
         }
 
-        return new AceOutpostProxyProductionBinding(ReadGuid(root, "projectId"), entries.ToArray(), RetainedCaThumbprint, RetainedCaDerSha256);
+        return new AceOutpostProxyProductionBinding(ReadGuid(root, "projectId"), entries.ToArray(), caThumbprint, caDerSha256);
+    }
+
+    private static string UpperHex(JsonElement element, string key, int length)
+    {
+        var text = Text(element, key);
+        return text.Length == length && text.All(character => character is >= '0' and <= '9' or >= 'A' and <= 'F')
+            ? text
+            : throw InvalidBinding();
     }
 
     private static void RequireFields(JsonElement element, params string[] fields)

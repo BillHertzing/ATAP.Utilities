@@ -114,8 +114,11 @@ internal sealed class TitaniumAceOutpostProxyRuntime(
         server.ProxyAuthenticationSchemes = ["Basic"];
         server.CertificateManager.RootCertificate = admitted.InterceptionCa;
         server.CertificateManager.CertificateEngine = CertificateEngine.DefaultWindows;
-        server.CertificateManager.SaveFakeCertificates = false;
         server.CertificateManager.DisableWildCardCertificates = true;
+        // Site certificates are issued by the AI Proxy itself, so the CA key can stay in the machine store.
+        // The library consults its certificate storage only when saving is on; the issuer stores nothing.
+        server.CertificateManager.CertificateStorage = new AiProxyLeafCertificateIssuer(admitted.InterceptionCa);
+        server.CertificateManager.SaveFakeCertificates = true;
     }
 
     // All callers hold lifecycleLock. Concurrent stop and disposal share the same cleanup task.

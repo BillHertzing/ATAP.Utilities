@@ -1,5 +1,25 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.28
+
+Status: applied and validated on Experimental (`UTAT022\EXPWHERTZING / ATAPUtilities`, reset by
+Bill on 2026-11-26). Source brought into the repository on 2026-11-27 from the Codex package
+clone (`codex/database-028-package`, commit c9faa68); all seven migration files match the
+Experimental Flyway checksums.
+
+- **V6 clean baseline.** Replaces the legacy 0.1.26 lineage (V00010-V00220 and the `Data/` seed
+  CSVs), which moved byte-for-byte to `Archive/ATAPUtilities-Legacy-0.1.26-Pre-V6/` with a
+  SHA-256 manifest. The design is
+  `_Planning/InformationForTheFuture/Sprint0018/DatabaseEnhancements/Fable-V6/Database-Clean-Baseline-Design-V6.md`.
+- V00010 V6 identity and rule core; V00020 expert-system workflow and materialization; V00030
+  tags and dictionary.
+- V00031-V00033 (from 0.1.27, commit 5ab6ad0): Commander identity, VerifySignIn and procedure
+  access.
+- V00034: creation-only active account enrollment.
+- Not yet built by BuildMaster or promoted beyond Experimental. Documentation and Verify contracts
+  that name legacy migrations (for example `Database/Verify/AceCommander/*V00160*`, `*V00220*`)
+  are stale and need a follow-up.
+
 ## 0.1.26
 
 Status: source prepared for Sprint 0017 Task 17.68.dev (Plan r4, operator

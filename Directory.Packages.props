@@ -224,8 +224,10 @@
        ETW and Plugin pins do not reach projects that build those libraries from source.
        The direct references are BoltOnFoundation.Interfaces, Secrets.BitwardenSecretsManager.Windows
        and ATAP.ThirdParty.Titanium.Web.Proxy; the rest are transitive pins. Every version is
-       published on all five ProGet tiers (verified 2026-11-28). -->
-  <ItemGroup Label="AI Proxy" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy'">
+       published on all five ProGet tiers (verified 2026-11-28). The group also covers the
+       AIProxy unit-test project, which references the product and compiles linked product
+       sources, so it must see the same exact pins. -->
+  <ItemGroup Label="AI Proxy" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy.UnitTests'">
     <PackageVersion Include="ATAP.Utilities.BoltOnFoundation.Interfaces" Version="[0.1.0]" />
     <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows" Version="[0.1.6]" />
     <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager" Version="[0.1.6]" />
@@ -237,5 +239,10 @@
     <PackageVersion Include="ATAP.Utilities.Plugin.Interfaces" Version="[0.1.4]" />
     <!-- ATAP-rebuilt Titanium.Web.Proxy; the upstream Titanium.Web.Proxy package is not used. -->
     <PackageVersion Include="ATAP.ThirdParty.Titanium.Web.Proxy" Version="[8.0.0.1]" />
+    <!-- SQLite engine for the capture store/schema tests: the same Microsoft.Data.Sqlite.Core
+         and SQLite3MC bundle that AceOutpost (Core 0.1.26) ships. Do not add Microsoft.Data.Sqlite
+         here: it brings SQLitePCLRaw.bundle_e_sqlite3, a second native provider. -->
+    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageVersion Include="SQLite3MC.PCLRaw.bundle" Version="2.4.0" />
   </ItemGroup>
 </Project>

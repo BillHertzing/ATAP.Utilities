@@ -13,6 +13,7 @@
       "tests/ATAP.Utilities.BoltOnFoundation.Shim.Sqlite.UnitTests/ATAP.Utilities.BoltOnFoundation.Shim.Sqlite.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Installer.UnitTests/ATAP.Utilities.BoltOnFoundation.Installer.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Installer.Shim.Sqlite.UnitTests/ATAP.Utilities.BoltOnFoundation.Installer.Shim.Sqlite.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOns.AIProxy.UnitTests/ATAP.Utilities.BoltOns.AIProxy.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Updater.UnitTests/ATAP.Utilities.BoltOnFoundation.Updater.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Updater.Shim.Sqlite.UnitTests/ATAP.Utilities.BoltOnFoundation.Updater.Shim.Sqlite.UnitTests.csproj"
     ]

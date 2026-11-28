@@ -1,0 +1,362 @@
+{
+  "Description": "Exact sanitized projection of the deployed options and exact extra code gate. Provider and tunnel rows keep deployed sequence.",
+  "AuthenticatedClients": [
+    "claude-code",
+    "codex",
+    "claude-desktop"
+  ],
+  "Providers": [
+    {
+      "Name": "anthropic",
+      "Host": "api.anthropic.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/v1/messages",
+        "/api/event_logging",
+        "/api/eval",
+        "/api/claude_cli",
+        "/api/oauth",
+        "/api/claude_code_grove",
+        "/api/claude_code_penguin_mode",
+        "/api/claude_code",
+        "/v1/mcp_servers",
+        "/v1/ultrareview",
+        "/mcp-registry",
+        "/api/desktop",
+        "/v1/code/sessions",
+        "/api/directory"
+      ],
+      "Methods": [
+        "Post",
+        "Get"
+      ],
+      "PathFamilyMethods": {
+        "/v1/code/sessions": [
+          "Put"
+        ]
+      },
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/v1/messages": "Conversation",
+        "/api/event_logging": "Telemetry",
+        "/api/eval": "Telemetry",
+        "/api/claude_cli": "Authentication",
+        "/api/oauth": "Authentication",
+        "/api/claude_code_grove": "Telemetry",
+        "/api/claude_code_penguin_mode": "Telemetry",
+        "/api/claude_code": "Telemetry",
+        "/v1/mcp_servers": "Telemetry",
+        "/v1/ultrareview": "Telemetry",
+        "/mcp-registry": "Telemetry",
+        "/api/desktop": "Telemetry",
+        "/v1/code/sessions": "Telemetry",
+        "/api/directory": "Telemetry"
+      },
+      "Transports": [
+        "Http"
+      ]
+    },
+    {
+      "Name": "openai",
+      "Host": "api.openai.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/v1/responses"
+      ],
+      "Methods": [
+        "Post"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/v1/responses": "Conversation"
+      },
+      "Transports": [
+        "Http"
+      ]
+    },
+    {
+      "Name": "anthropic-oauth",
+      "Host": "platform.claude.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/v1/oauth"
+      ],
+      "Methods": [
+        "Post",
+        "Get"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/v1/oauth": "Authentication"
+      },
+      "Transports": [
+        "Http"
+      ]
+    },
+    {
+      "Name": "openai-chatgpt",
+      "Host": "chatgpt.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/backend-api/codex/responses",
+        "/backend-api/codex/analytics-events"
+      ],
+      "Methods": [
+        "Post"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/backend-api/codex/responses": "Conversation",
+        "/backend-api/codex/analytics-events": "Telemetry"
+      },
+      "Transports": [
+        "Http"
+      ]
+    },
+    {
+      "Name": "openai-chatgpt-websocket",
+      "Host": "chatgpt.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/backend-api/codex/responses"
+      ],
+      "Methods": [
+        "Get",
+        "Connect"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "Transports": [
+        "WebSocket"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/backend-api/codex/responses": "Conversation"
+      }
+    },
+    {
+      "Name": "openai-oauth",
+      "Host": "auth.openai.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/oauth/token"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/oauth/token": "Authentication"
+      },
+      "Methods": [
+        "Post"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "Transports": [
+        "Http"
+      ]
+    },
+    {
+      "Name": "openai-chatgpt-discovery",
+      "Host": "chatgpt.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "PathFamilies": [
+        "/backend-api/wham/accounts/check",
+        "/backend-api/wham/settings/user",
+        "/backend-api/codex/models",
+        "/backend-api/wham/usage",
+        "/backend-api/wham/tasks/list"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/backend-api/wham/accounts/check": "Authentication",
+        "/backend-api/wham/settings/user": "Authentication",
+        "/backend-api/codex/models": "Telemetry",
+        "/backend-api/wham/usage": "Telemetry",
+        "/backend-api/wham/tasks/list": "Telemetry"
+      },
+      "Methods": [
+        "Get"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "Transports": [
+        "Http"
+      ]
+    },
+    {
+      "Name": "openai-chatgpt-plugins",
+      "Host": "chatgpt.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "Methods": [
+        "Get"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "Transports": [
+        "Http"
+      ],
+      "PathFamilies": [
+        "/backend-api/plugins/featured",
+        "/backend-api/ps/plugins/installed",
+        "/backend-api/ps/plugins/list",
+        "/backend-api/ps/plugins/suggested/codex"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/backend-api/plugins/featured": "Telemetry",
+        "/backend-api/ps/plugins/installed": "Telemetry",
+        "/backend-api/ps/plugins/list": "Telemetry",
+        "/backend-api/ps/plugins/suggested/codex": "Telemetry"
+      }
+    },
+    {
+      "Name": "openai-chatgpt-mcp",
+      "Host": "chatgpt.com",
+      "Schemes": [
+        "https"
+      ],
+      "Ports": [
+        443
+      ],
+      "Methods": [
+        "Post"
+      ],
+      "Modes": [
+        "AbsoluteFormHttps"
+      ],
+      "Transports": [
+        "Http"
+      ],
+      "PathFamilies": [
+        "/backend-api/ps/mcp"
+      ],
+      "PathFamilyTrafficClasses": {
+        "/backend-api/ps/mcp": "Conversation"
+      }
+    }
+  ],
+  "TunnelHosts": [
+    {
+      "Name": "claude-ai",
+      "Host": "claude.ai",
+      "Ports": [
+        443
+      ],
+      "Clients": [
+        "claude-desktop"
+      ]
+    },
+    {
+      "Name": "anthropic-assets-proxy",
+      "Host": "assets-proxy.anthropic.com",
+      "Ports": [
+        443
+      ],
+      "Clients": [
+        "claude-desktop"
+      ]
+    },
+    {
+      "Name": "claude-remote-control-bridge",
+      "Host": "bridge.claudeusercontent.com",
+      "Ports": [
+        443
+      ],
+      "Clients": [
+        "claude-desktop"
+      ]
+    },
+    {
+      "Name": "github-api",
+      "Host": "api.github.com",
+      "Ports": [
+        443
+      ],
+      "Clients": [
+        "claude-desktop"
+      ]
+    },
+    {
+      "Name": "anthropic-s-cdn",
+      "Host": "s-cdn.anthropic.com",
+      "Ports": [
+        443
+      ],
+      "Clients": [
+        "claude-desktop"
+      ]
+    }
+  ],
+  "StartupException": {
+    "Precedence": "After common authenticated-client, loopback, transport/body and canonical target checks; before ordinary provider SingleOrDefault.",
+    "Client": "claude-code",
+    "Method": "Get",
+    "Scheme": "https",
+    "Host": "api.anthropic.com",
+    "Port": 443,
+    "Path": "/api/hello",
+    "Transport": "Http",
+    "Mode": "AbsoluteFormHttps",
+    "Conditions": [
+      "Exact canonical absolute target https://api.anthropic.com/api/hello with no query or trailing slash and no explicit default port",
+      "No request body",
+      "No redirect or target",
+      "Exact registered anthropic upstream supporting 443, AbsoluteFormHttps and Http"
+    ]
+  },
+  "Precedence": [
+    "Forward only from authenticated configured clients over the loopback listener. Client names are policy data and do not constitute proof of identity.",
+    "Use strict canonical targets. Provider requests are HTTPS by exact nonlocal DNS host and port 443, with no credentials or fragment in the URI. Query does not join the ordinary path matcher. Reject malformed, traversal, encoded separators and ambiguous authorities. Ordinary paths use ordinal equality or slash-delimited descendants, with the legacy trailing slash equivalence. Explicit default port spelling and noncanonical host forms do not pass the legacy lexical comparison.",
+    "The startup gate is exact and client-specific. Outside it, require exactly one provider matching host, port, method (generic OR named path-specific addition), request mode, transport and one path family. No first-match or newest-wins rule. The only path-specific addition in this input is PUT under the Anthropic /v1/code/sessions family.",
+    "Exact tunnel authority host:port must be canonical and disjoint from metered providers. Require an authenticated claude-desktop client and the exact port. Legacy missing credentials may challenge via its interception path; they never admit a raw relay. No tunnel on ordinary provider domains, and no opaque upstream dial for malformed, unauthenticated or unlisted CONNECT.",
+    "Keep bounded WebSocket only on the exact configured chatgpt.com responses family and its GET/extended CONNECT upgrade modes for matching transport. Transport/method cannot substitute for a path check. Verify that no upgrade, fallback, replay or reuse bypasses admission.",
+    "Require TLS trust and public upstream addresses. Independently reject nonpublic resolution before any upstream connect or write. Any validated redirect remains inside the same provider rules and method. Reauthorize resulting requests across each transport. Historical discovery and capture are excluded from the new policy implementation."
+  ]
+}

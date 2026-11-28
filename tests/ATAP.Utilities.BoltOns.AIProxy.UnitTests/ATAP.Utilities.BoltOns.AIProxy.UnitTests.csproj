@@ -1,0 +1,92 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Unit tests for ATAP.Utilities.BoltOns.AIProxy, converted from the loose verification harnesses.
+
+    Every AIProxy type is internal; the product grants InternalsVisibleTo to this assembly (2e86c7c56) and sets
+    <TargetFrameworks>net10.0-windows</TargetFrameworks> so a ProjectReference restores (otherwise NU1202).
+
+    Switches:
+      AIProxyInternalsVisible  default true: ProjectReference to the product; compiles the admission lifecycle and
+                               leaf certificate issuer tests. false: compile the BCL-only product sources from
+                               AIProxySourceDirectory as linked files instead (used to test an older tree, such as
+                               an export of d14ca263a); those two groups are then skipped stand-ins.
+      AIProxySqlitePinned      default true (pins in 94b830ad8): compiles the capture store and capture schema tests
+                               against temporary SQLite files, using Microsoft.Data.Sqlite.Core and SQLite3MC.PCLRaw.bundle.
+    While a switch is false, the tests it would enable are present as skipped tests that state the reason.
+
+    AIProxySourceDirectory lets a verification run compile the linked sources from another tree,
+    for example an exported commit; it defaults to this worktree's product source.
+  -->
+  <PropertyGroup>
+    <!-- TargetFramework(s) net10.0-windows is set in this folder's Directory.Build.props. -->
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <DisableFody>true</DisableFody>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>ATAP.Utilities.BoltOns.AIProxy.UnitTests</RootNamespace>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <AIProxyInternalsVisible Condition="'$(AIProxyInternalsVisible)' == ''">true</AIProxyInternalsVisible>
+    <AIProxySqlitePinned Condition="'$(AIProxySqlitePinned)' == ''">true</AIProxySqlitePinned>
+    <AIProxySourceDirectory Condition="'$(AIProxySourceDirectory)' == ''">$(MSBuildThisFileDirectory)..\..\src\ATAP.Utilities.BoltOns.AIProxy\</AIProxySourceDirectory>
+    <DefineConstants Condition="'$(AIProxyInternalsVisible)' == 'true'">$(DefineConstants);AIPROXY_INTERNALS_VISIBLE</DefineConstants>
+    <DefineConstants Condition="'$(AIProxySqlitePinned)' == 'true'">$(DefineConstants);AIPROXY_SQLITE_PINNED</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Moq" />
+  </ItemGroup>
+
+  <!-- Until the InternalsVisibleTo seam exists: compile the BCL-only product sources into this assembly. -->
+  <ItemGroup Condition="'$(AIProxyInternalsVisible)' != 'true'">
+    <Compile Include="$(AIProxySourceDirectory)AceOutpostProxyOptions.cs" Link="Product\AceOutpostProxyOptions.cs" />
+    <Compile Include="$(AIProxySourceDirectory)AceOutpostProxyRoutePolicy.cs" Link="Product\AceOutpostProxyRoutePolicy.cs" />
+    <Compile Include="$(AIProxySourceDirectory)AceOutpostProxyUsageParser.cs" Link="Product\AceOutpostProxyUsageParser.cs" />
+    <Compile Include="$(AIProxySourceDirectory)AceOutpostProxyProductionBinding.cs" Link="Product\AceOutpostProxyProductionBinding.cs" />
+    <EmbeddedResource Include="$(AIProxySourceDirectory)HistoricalProxyPolicy.json"
+                      LogicalName="ATAP.Utilities.BoltOns.AIProxy.HistoricalProxyPolicy.json"
+                      Link="Product\HistoricalProxyPolicy.json" />
+    <Compile Remove="Seam\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(AIProxyInternalsVisible)' != 'true' And '$(AIProxySqlitePinned)' == 'true'">
+    <Compile Include="$(AIProxySourceDirectory)AiProxyCaptureStore.cs" Link="Product\AiProxyCaptureStore.cs" />
+  </ItemGroup>
+
+  <!-- After the InternalsVisibleTo seam exists: test the built product assembly. -->
+  <ItemGroup Condition="'$(AIProxyInternalsVisible)' == 'true'">
+    <ProjectReference Include="..\..\src\ATAP.Utilities.BoltOns.AIProxy\ATAP.Utilities.BoltOns.AIProxy.csproj" />
+    <Compile Remove="Pending\AdmissionLifecyclePendingTests.cs" />
+    <Compile Remove="Pending\LeafCertificateIssuerPendingTests.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(AIProxySqlitePinned)' == 'true'">
+    <!-- The same managed provider and SQLite3 Multiple Ciphers engine that AceOutpost ships. -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" />
+    <Compile Remove="Pending\CaptureSqlitePendingTests.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(AIProxySqlitePinned)' != 'true'">
+    <Compile Remove="Sqlite\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Product inputs, and the archived legacy Flyway files the schema tests compare against. -->
+    <None Include="$(AIProxySourceDirectory)HistoricalProxyPolicy.json" Link="Fixtures\ProductHistoricalProxyPolicy.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AIProxySourceDirectory)AiProxy.Host.schema.sql" Link="Fixtures\AiProxy.Host.schema.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AIProxySourceDirectory)AiProxy.Host.v2.schema.sql" Link="Fixtures\AiProxy.Host.v2.schema.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Flyway\Archive\ATAPUtilities-Legacy-0.1.26-Pre-V6\SQL\V00070__Create_Ace_AISupervisor_Telemetry.sql"
+          Link="Fixtures\V00070__Create_Ace_AISupervisor_Telemetry.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Flyway\Archive\ATAPUtilities-Legacy-0.1.26-Pre-V6\SQL\V00150__Add_AISupervisor_CacheTokens.sql"
+          Link="Fixtures\V00150__Add_AISupervisor_CacheTokens.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\ArchivedEffectivePolicy.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

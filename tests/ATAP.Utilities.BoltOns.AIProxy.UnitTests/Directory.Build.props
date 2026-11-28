@@ -1,0 +1,10 @@
+<Project>
+  <!-- Chain to tests/Directory.Build.props, then retarget to Windows. The product (and its linked sources)
+       target net10.0-windows. The framework must be set here, before NuGet's generated imports are evaluated:
+       setting it in the csproj body is too late, and the xunit adapter props are then skipped (zero tests found). -->
+  <Import Project="../Directory.Build.props" />
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-windows</TargetFrameworks>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+</Project>

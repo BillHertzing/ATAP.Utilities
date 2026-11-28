@@ -1,6 +1,6 @@
 @{
   RootModule = 'ATAP.Utilities.Security.PKI.PowerShell.psm1'
-  ModuleVersion = '0.1.2'
+  ModuleVersion = '0.1.4'
   GUID = '6529747a-4cf9-4b31-9c0e-8c9d85ab7f41'
   Author = 'Bill Hertzing for ATAP Foundation'
   CompanyName = 'ATAP Foundation'
@@ -40,7 +40,7 @@
     PSData = @{
       Tags = @('ATAP', 'Security', 'PKI', 'Certificates', 'TLS')
       ProjectUri = 'https://github.com/whertzing/ATAP.Utilities'
-      ReleaseNotes = 'Add reusable verified multi-host trust distribution and parameterized non-exportable Windows code-signing issuance.'
+      ReleaseNotes = 'Use the first openssl and certreq on PATH when PATH holds more than one.'
     }
   }
 }

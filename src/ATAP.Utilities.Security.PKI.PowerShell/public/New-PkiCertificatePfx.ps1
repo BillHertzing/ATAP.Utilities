@@ -80,7 +80,8 @@ function New-PkiCertificatePfx {
     if (Test-Path -LiteralPath $PfxPath) {
       throw "Refusing to overwrite existing PKCS#12 file '$PfxPath'."
     }
-    $openSslCommand = Get-Command -Name 'openssl' -CommandType Application -ErrorAction SilentlyContinue
+    $openSslCommand = Get-Command -Name 'openssl' -CommandType Application -ErrorAction SilentlyContinue |
+      Select-Object -First 1
     if ($null -eq $openSslCommand) {
       throw 'OpenSSL is required but was not found on PATH.'
     }

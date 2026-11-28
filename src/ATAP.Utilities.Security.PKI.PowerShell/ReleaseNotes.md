@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.1.4
+
+- Fix OpenSSL operations failing with "term ... is not recognized" when `PATH` holds more than one
+  `openssl.exe`. The first one on `PATH` is used; the `certreq.exe` lookup is selected the same way.
+
+This version is source-prepared only. It has not been packaged, published, promoted, or installed.
+
 ## 0.1.2
 
 - Promote verified Root and TrustedPublisher distribution into `Install-PkiTrustCertificate`.

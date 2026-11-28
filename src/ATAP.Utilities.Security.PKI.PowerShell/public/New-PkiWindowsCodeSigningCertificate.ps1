@@ -116,7 +116,8 @@ function New-PkiWindowsCodeSigningCertificate {
           throw "Required CA file was not found: '$requiredPath'."
         }
       }
-      $certReqCommand = Get-Command -Name 'certreq.exe' -CommandType Application -ErrorAction SilentlyContinue
+      $certReqCommand = Get-Command -Name 'certreq.exe' -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
       if ($null -eq $certReqCommand) {
         throw 'certreq.exe is required but was not found.'
       }

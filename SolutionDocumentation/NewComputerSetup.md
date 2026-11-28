@@ -814,6 +814,46 @@ SHA-256 all match the saved ownership record. A missing field or mismatched dige
 stop. Local Machine removal requires an attended UAC approval until a reviewed broker action
 for this exact operation is deployed.
 
+### 2.3.4 Provision Microsoft-signed Windows SDK x64 SignTool (required on development hosts)
+
+Every Windows host used for ATAP development must have the same approved
+Microsoft-signed x64 `signtool.exe`. Use its verified full path under the existing
+tool-resolution policy. Signing certificates, private keys, and signing permissions
+are governed separately.
+
+The approved source is `Microsoft.Windows.SDK.BuildTools` version `10.0.26100.9457`
+from the official NuGet feed. [Pinned Microsoft package](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools/10.0.26100.9457)
+· [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+
+| Pin | Approved value |
+| --- | --- |
+| Package SHA-256 | `4C2E0D85F3490E7F7C065C35B4C47FE913B1BC9627E9711AE349B2CDC7EDC791` |
+| Archive member | `bin/10.0.26100.0/x64/signtool.exe` (x64 PE32+, machine `0x8664`) |
+| Product version / file version | `10.0.26100.9457` / `4.00 (WinBuild.160101.0800)` |
+| Executable bytes | 543,184 |
+| Executable SHA-256 | `0D0189AF3356554A462C2A60D0D59F6006B68D743F5C0CC93C530B083706F075` |
+| Authenticode | `Valid`, Microsoft Corporation |
+
+1. Verify the package hash if acquiring the package, then use the single pinned
+   x64 archive member. If using an already staged copy, verify its executable
+   hash before placement. Use the approved full destination path for each
+   development host. The UTAT022 staging receipt verifies the reference binary.
+2. At that exact path, use `Get-Item -LiteralPath $signToolPath` to check size and
+   `VersionInfo.ProductVersion` and `VersionInfo.FileVersion`. Require
+   `Get-AuthenticodeSignature -LiteralPath $signToolPath` to report `Valid` with a
+   Microsoft Corporation signer. Require
+   `(Get-FileHash -LiteralPath $signToolPath -Algorithm SHA256).Hash` to match the
+   executable pin, which also verifies the same x64 binary on each host.
+   A missing file or mismatch leaves parity unverified.
+3. Before an approved installation or upgrade, use `Add-ParityChangeEntry` with
+   `-Category Files`, item `Windows SDK x64 SignTool (signtool.exe)`, and
+   `-PeerActionKind Manual`. Record the actual old state, new full path, SDK and
+   file versions, SHA-256, and applicable development peer. After that peer
+   installs the same binary and verifies the path, version, signature, and hash,
+   run `Confirm-ParityChangeApplied -PeerHostName $sourceHost -EntryId $entryId -Status Verified`
+   from the peer. `Invoke-ParityAudit` currently has no direct-download SignTool
+   collector, so the journal and verified peer acknowledgement record this check.
+
 ### 2.3.5 Install DBeaver Community (Windows development hosts)
 
 Use the **DBeaver Community** desktop installer, version `26.2.5`, from the

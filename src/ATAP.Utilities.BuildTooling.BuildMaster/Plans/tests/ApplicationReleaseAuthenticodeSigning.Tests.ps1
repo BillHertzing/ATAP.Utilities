@@ -98,6 +98,19 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     ($c.SignedFileNames -join ';') | Should -Be 'AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll'
   }
 
+  It 'protects the exact versioned ownership set for <Version>' -ForEach @(
+    @{ Version = '0.1.18+old'; Count = 6; HasSqlite = $false }
+    @{ Version = '0.1.19+candidate'; Count = 7; HasSqlite = $true }
+    @{ Version = '0.1.20'; Count = 7; HasSqlite = $true }
+  ) {
+    $contract = Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion $Version
+    $outpost = $contract.Products | Where-Object ProductId -CEQ 'AceOutpost'
+    $outpost.SignedFileNames.Count | Should -Be $Count
+    ($outpost.SignedFileNames -ccontains 'AceOutpost.Database.Sqlite.dll') | Should -Be $HasSqlite
+    $outpost.SignedFileNames | Should -Not -Contain 'sqlite3mc.dll'
+    $contract.SignedFiles.Count | Should -Be (6 + $Count)
+  }
+
   It 'describes AceCommander as a hosted web application bundled by the BuildTooling function' {
     $c = Get-ApplicationReleaseAuthenticodeContract -ProductId 'AceCommander'
     $c.ArtifactKind | Should -Be 'HostedWebApplication'
@@ -180,12 +193,15 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     }
 
     It 'the product record''s declared assemblies are a subset of the signed set' -Skip:(-not $script:AceAvailable) {
-      foreach ($product in (Get-ApplicationReleaseAuthenticodeReleaseContract).Products) {
+      foreach ($product in (Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion '0.1.19').Products) {
         $record = Get-Content -LiteralPath (Join-Path $script:AceRoot[0] $product.ProductRecordPath) -Raw | ConvertFrom-Json -Depth 20
         $record.productId | Should -Be $product.ProductId
         $record.artifactKind | Should -Be $product.ArtifactKind
         $declared = @($record.applicationRoot.assemblyFile) + @($record.components | ForEach-Object assemblyFile)
         foreach ($d in $declared) { $product.SignedFileNames | Should -Contain $d }
+        if ($product.ProductId -ceq 'AceOutpost') {
+          ($record.releaseBundle.signedFilesRequired -join ';') | Should -BeExactly ($product.SignedFileNames -join ';')
+        }
         if ($record.publish.useAppHost) { $product.SignedFileNames | Should -Contain ([IO.Path]::GetFileNameWithoutExtension($record.applicationRoot.assemblyFile) + '.exe') }
       }
     }

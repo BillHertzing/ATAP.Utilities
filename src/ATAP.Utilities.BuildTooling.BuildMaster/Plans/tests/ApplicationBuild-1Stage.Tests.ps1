@@ -27,6 +27,17 @@ BeforeAll {
   . $script:RunnerPath
 }
 
+Describe 'Versioned application signing contract routing' {
+  It 'uses the release version for both the product contract and the exact signing list' {
+    $script:RunnerText | Should -Match ([regex]::Escape('Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId -ReleaseVersion $ReleaseVersion'))
+    $script:RunnerText | Should -Match ([regex]::Escape('Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot -ReleaseVersion $ReleaseVersion'))
+    $receiptGate = $script:RunnerText.IndexOf('The signing receipt does not match the exact owned binary set.', [StringComparison]::Ordinal)
+    $inventoryWrite = $script:RunnerText.IndexOf('signed-publish-inventory.json', [StringComparison]::Ordinal)
+    $receiptGate | Should -BeGreaterThan -1
+    $inventoryWrite | Should -BeGreaterThan $receiptGate
+  }
+}
+
 Describe 'Source-owned per-execution evidence routing' {
   BeforeAll {
     $tokens = $null; $parseErrors = $null

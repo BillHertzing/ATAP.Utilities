@@ -13,8 +13,8 @@ Set-StrictMode -Version Latest
 #   ProductId | ProductRecordPath | PublishEntryPoint | BundleEntryPoint | InstallerRelativePath
 #   | ArtifactKind | SignedFileNames (semicolon-separated exact leaf names under the publish root)
 #
-# The SignedFileNames are the ATAP-owned assemblies that the live releases actually signed
-# (AceOutpost 0.1.2+3ec88850f2 on utat022, Task 15.196; AceCommander COMMANDER02, Task 15.185.f).
+# SignedFileNames describe the current exact ATAP-owned signing contracts. Ace Outpost releases
+# before 0.1.19 retain the historical six files without AceOutpost.Database.Sqlite.dll.
 # Third-party assemblies in the publish root are never signed by us and are deliberately absent.
 # AceCommander's product record declares only AceCommander.dll and AceCommander.Client.dll; the
 # four additional owned assemblies were signed in COMMANDER02 and are kept here so that the
@@ -26,7 +26,7 @@ function Get-ApplicationReleaseAuthenticodeContractRows {
   [OutputType([string[]])]
   param()
   return @(
-    'AceOutpost|AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|AceOutpost.Windows/Deployment/New-AceOutpostReleaseBundle.ps1|AceOutpost.Windows/Deployment/Install-AceOutpostRelease.ps1|WindowsApplicationOrService|AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll'
+    'AceOutpost|AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|AceOutpost.Windows/Deployment/New-AceOutpostReleaseBundle.ps1|AceOutpost.Windows/Deployment/Install-AceOutpostRelease.ps1|WindowsApplicationOrService|AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Database.Sqlite.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll'
     'AceCommander|AceCommander/ApplicationRecords/AceCommander.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|BuildTooling::New-CommanderReleaseBundle|AceCommander/Deployment/Install-AceCommanderRelease.ps1|HostedWebApplication|AceCommander.dll;AceCommander.Client.dll;AceCommander.Server.DefaultConfiguration.dll;AceCommander.Server.StringConstants.dll;AceCommander.Shared.dll;AceCommon.dll'
   )
 }
@@ -36,6 +36,20 @@ function Get-ApplicationReleaseAuthenticodeProductIds {
   [OutputType([string[]])]
   param()
   return @(Get-ApplicationReleaseAuthenticodeContractRows | ForEach-Object { ($_ -split '\|', 2)[0] })
+}
+
+function Test-ApplicationReleaseAceOutpostSqliteCutover {
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z')]
+    [string]$ReleaseVersion
+  )
+
+  $major, $minor, $patch = (($ReleaseVersion -split '\+', 2)[0] -split '\.') |
+    ForEach-Object { [Numerics.BigInteger]::Parse($_) }
+  return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 19))
 }
 
 function Get-ApplicationReleaseAuthenticodeContract {
@@ -49,7 +63,10 @@ function Get-ApplicationReleaseAuthenticodeContract {
   #>
   [CmdletBinding()]
   [OutputType([pscustomobject])]
-  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId)
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId,
+    [ValidateNotNullOrEmpty()][string]$ReleaseVersion = '0.1.18'
+  )
 
   $row = @(Get-ApplicationReleaseAuthenticodeContractRows | Where-Object { ($_ -split '\|', 2)[0] -ceq $ProductId })
   if ($row.Count -ne 1) {
@@ -58,6 +75,9 @@ function Get-ApplicationReleaseAuthenticodeContract {
   $parts = $row[0] -split '\|', 7
   if ($parts.Count -ne 7) { throw "Application-release contract row for '$ProductId' is malformed (expected 7 fields, found $($parts.Count))." }
   $signedFileNames = @($parts[6] -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  if ($ProductId -ceq 'AceOutpost' -and -not (Test-ApplicationReleaseAceOutpostSqliteCutover -ReleaseVersion $ReleaseVersion)) {
+    $signedFileNames = @($signedFileNames | Where-Object { $_ -cne 'AceOutpost.Database.Sqlite.dll' })
+  }
   if ($signedFileNames.Count -eq 0) { throw "Application-release contract row for '$ProductId' declares no signed files." }
   foreach ($name in $signedFileNames) {
     if ($name -match '[\\/]' -or $name -notmatch '\.(dll|exe)$') {
@@ -158,12 +178,20 @@ function Get-ApplicationReleaseSignedFileContract {
   [OutputType([pscustomobject[]])]
   param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId,
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PublishRoot
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PublishRoot,
+    [ValidateNotNullOrEmpty()][string]$ReleaseVersion = '0.1.18'
   )
 
-  $contract = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId
+  $contract = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId -ReleaseVersion $ReleaseVersion
   if (-not (Test-Path -LiteralPath $PublishRoot -PathType Container)) {
     throw "Publish root '$PublishRoot' for '$ProductId' does not exist."
+  }
+  if ($ProductId -ceq 'AceOutpost') {
+    $unexpected = @(Get-ChildItem -LiteralPath $PublishRoot -File -Force | Where-Object {
+      $_.Name -match '\A(?:AceOutpostService|AceOutpost\.[^/]+|AceCommon|AceETW)\.(?:dll|exe)\z' -and
+      $contract.SignedFileNames -cnotcontains $_.Name
+    })
+    if ($unexpected.Count) { throw "Publish root contains unexpected Ace Outpost owned files: $($unexpected.Name -join ', ')." }
   }
   $missing = [System.Collections.Generic.List[string]]::new()
   $files = foreach ($name in $contract.SignedFileNames) {
@@ -203,6 +231,8 @@ function Get-ApplicationReleaseDatabaseAdmission {
   $admissions = @(
     [pscustomobject]@{ ProductId = 'AceOutpost'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.17'; CompatibleVersionRange = '[0.1.17,0.1.18)'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = $null }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.19-Sprint.1'; CompatibleVersionRange = '[0.1.19-Sprint.1]'; LifecycleCeiling = 'database-experimental'; Feed = 'database-experimental'; NupkgSha256 = 'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D' }
+    [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.27'; CompatibleVersionRange = '[0.1.27]'; LifecycleCeiling = 'database-experimental'; Feed = 'database-experimental'; NupkgSha256 = '104BA39E6ACF4546A9E1575BF69EB6614AD86E251EF95DFE710016D9869BE7DB' }
+    [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.28'; CompatibleVersionRange = '[0.1.28]'; LifecycleCeiling = 'database-experimental'; Feed = 'database-experimental'; NupkgSha256 = 'BBD286110090E3AF3F5475C8B60644ABB8F1A438EE12C00BE5480968910B8292' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.20'; CompatibleVersionRange = '[0.1.20]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = '33850F533FA266705EC017778BD45A35E9067CC57860E798139992C3C674CFF7' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.21'; CompatibleVersionRange = '[0.1.21]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = 'PENDING_VERIFIED_0_1_21_DATABASE_STABLE_SHA256' }
   )
@@ -237,11 +267,18 @@ function Get-ApplicationReleaseAuthenticodeReleaseContract {
   #>
   [CmdletBinding()]
   [OutputType([pscustomobject])]
-  param()
-  $products = @(Get-ApplicationReleaseAuthenticodeProductIds | ForEach-Object { Get-ApplicationReleaseAuthenticodeContract -ProductId $_ })
+  param([ValidateNotNullOrEmpty()][string]$AceOutpostReleaseVersion = '0.1.18')
+  $outpostCount = if (Test-ApplicationReleaseAceOutpostSqliteCutover -ReleaseVersion $AceOutpostReleaseVersion) { 7 } else { 6 }
+  $commanderCount = 6
+  $products = @(Get-ApplicationReleaseAuthenticodeProductIds | ForEach-Object {
+    Get-ApplicationReleaseAuthenticodeContract -ProductId $_ -ReleaseVersion $AceOutpostReleaseVersion
+  })
   $signedFiles = @($products | ForEach-Object { $product = $_; $_.SignedFileNames | ForEach-Object { "$($product.ProductId)|$_" } })
-  if ($products.Count -ne 2 -or $signedFiles.Count -ne 12) {
-    throw "The application-release boundary must contain exactly 2 products and 12 signed files; found $($products.Count) products and $($signedFiles.Count) files."
+  if ($products.Count -ne 2 -or
+      @($signedFiles -clike 'AceOutpost|*').Count -ne $outpostCount -or
+      @($signedFiles -clike 'AceCommander|*').Count -ne $commanderCount -or
+      @($signedFiles | Sort-Object -Unique).Count -ne ($outpostCount + $commanderCount)) {
+    throw "The application-release boundary requires exactly $outpostCount distinct Ace Outpost files and $commanderCount distinct AceCommander files."
   }
   return [pscustomobject]@{
     Products    = $products

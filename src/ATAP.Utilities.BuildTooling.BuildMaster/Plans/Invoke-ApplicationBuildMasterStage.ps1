@@ -179,7 +179,29 @@ function Invoke-ApplicationBuildMasterStage {
     $hostName = if ([string]::IsNullOrWhiteSpace($ExpectedHostName)) { $env:COMPUTERNAME } else { $ExpectedHostName }
     if ($hostName -ine $env:COMPUTERNAME) { throw "This stage is bound to host '$hostName' but is running on '$env:COMPUTERNAME'." }
 
-    $contract = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId
+    # Bind the Commander sign-in release to its exact Experimental database route before effects.
+    if ($ProductId -ceq 'AceCommander') {
+      $isCommander015 = $ReleaseVersion -ceq '0.1.15'
+      $isDatabase027 = $DatabasePackagePinnedVersion -ceq '0.1.27'
+      if ($isCommander015 -ne $isDatabase027) {
+        throw 'AceCommander 0.1.15 and database 0.1.27 must be selected together.'
+      }
+      if ($isDatabase027 -and ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.27 permits only the Experimental Build route.'
+      }
+      $isCommander028Release = $ReleaseVersion -cin @('0.1.16', '0.1.17')
+      $isDatabase028 = $DatabasePackagePinnedVersion -ceq '0.1.28'
+      if ($isCommander028Release -ne $isDatabase028) {
+        throw 'AceCommander 0.1.16 or 0.1.17 and database 0.1.28 must be selected together.'
+      }
+      if ($isDatabase028 -and ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.28 permits only the Experimental Build route.'
+      }
+    } elseif ($DatabasePackagePinnedVersion -ceq '0.1.28') {
+      throw 'Database 0.1.28 permits only the AceCommander 0.1.16 and 0.1.17 Experimental Build routes.'
+    }
+
+    $contract = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId -ReleaseVersion $ReleaseVersion
     # Repository-owned bundle entry points may require database release evidence that is not
     # part of the product-neutral BuildToolingFunction contract. Validate it before any
     # publish, compile, or signing work, then forward it only to the repository script.
@@ -284,30 +306,38 @@ function Invoke-ApplicationBuildMasterStage {
     $publishRoot = [string]$publishResult.publishPath
     $provenancePath = [string]$publishResult.provenancePath
 
-    # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
-    $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
-    if (Test-Path -LiteralPath $signedRoot) { Remove-Item -LiteralPath $signedRoot -Recurse -Force }
-    [IO.Directory]::CreateDirectory($signedRoot) | Out-Null
-    Copy-Item -Path (Join-Path $publishRoot '*') -Destination $signedRoot -Recurse -Force
-    $toSign = Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot
-    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($toSign.Count) owned files as '$signer' ($env:USERNAME)."
-    $signing = Set-AuthenticodeFileSignature -FilePath @($toSign.Path) -CertificateThumbprint $signer -TimestampServerUri $tsa -ExpectedSignerThumbprint $signer -Confirm:$false
-    if ($signing.SignedCount -ne $toSign.Count) { throw "Signed $($signing.SignedCount) of $($toSign.Count) allowlisted files." }
-    # Independent re-verification of every file in the signed tree that we own.
-    foreach ($f in $toSign) {
-      $v = Get-AuthenticodeSignature -FilePath $f.Path
-      if ($v.Status -ne 'Valid' -or $v.SignerCertificate.Thumbprint -cne $signer -or $null -eq $v.TimeStamperCertificate) { throw "Post-sign check failed for '$($f.Name)'." }
+    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.28'
+    $signRelease = {
+      # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
+      $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
+      if (Test-Path -LiteralPath $signedRoot) { Remove-Item -LiteralPath $signedRoot -Recurse -Force }
+      [IO.Directory]::CreateDirectory($signedRoot) | Out-Null
+      Copy-Item -Path (Join-Path $publishRoot '*') -Destination $signedRoot -Recurse -Force
+      $toSign = Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot -ReleaseVersion $ReleaseVersion
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($toSign.Count) owned files as '$signer' ($env:USERNAME)."
+      $signing = Set-AuthenticodeFileSignature -FilePath @($toSign.Path) -CertificateThumbprint $signer -TimestampServerUri $tsa -ExpectedSignerThumbprint $signer -Confirm:$false
+      if ($signing.SignedCount -ne $toSign.Count) { throw "Signed $($signing.SignedCount) of $($toSign.Count) allowlisted files." }
+      $signedNames = @($signing.Files | ForEach-Object { $_.Name })
+      if ($signedNames.Count -ne $toSign.Count -or @($toSign.Name | Where-Object { $signedNames -cnotcontains $_ }).Count) {
+        throw 'The signing receipt does not match the exact owned binary set.'
+      }
+      # Independent re-verification of every file in the signed tree that we own.
+      foreach ($f in $toSign) {
+        $v = Get-AuthenticodeSignature -FilePath $f.Path
+        if ($v.Status -ne 'Valid' -or $v.SignerCertificate.Thumbprint -cne $signer -or $null -eq $v.TimeStamperCertificate) { throw "Post-sign check failed for '$($f.Name)'." }
+      }
+      $inventory = @(Get-ChildItem -LiteralPath $signedRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+        [ordered]@{ path = [IO.Path]::GetRelativePath($signedRoot, $_.FullName).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+      })
+      $inventoryPath = Join-Path $buildEvidence 'signed-publish-inventory.json'
+      $inventorySha = Write-StageJson -Path $inventoryPath -Object ([ordered]@{ schemaVersion = '1.0'; releaseVersion = $ReleaseVersion; files = $inventory; taskId = '15.196.q'; buildId = $BuildMasterBuildId })
+      $signaturesPath = Join-Path $buildEvidence 'signatures.json'
+      $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
+        schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
+        files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true } })
+      })
     }
-    $inventory = @(Get-ChildItem -LiteralPath $signedRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
-      [ordered]@{ path = [IO.Path]::GetRelativePath($signedRoot, $_.FullName).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
-    })
-    $inventoryPath = Join-Path $buildEvidence 'signed-publish-inventory.json'
-    $inventorySha = Write-StageJson -Path $inventoryPath -Object ([ordered]@{ schemaVersion = '1.0'; releaseVersion = $ReleaseVersion; files = $inventory; taskId = '15.196.q'; buildId = $BuildMasterBuildId })
-    $signaturesPath = Join-Path $buildEvidence 'signatures.json'
-    $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
-      schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
-      files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true } })
-    })
+    if (-not $verifyDatabaseBeforeSigning) { . $signRelease }
 
     # 4. Bind the admitted database bytes BEFORE any bundler/archive/upload boundary.
     $databaseAdmission = Get-ApplicationReleaseDatabaseAdmission -ProductId $ProductId -DatabasePackagePinnedVersion $DatabasePackagePinnedVersion
@@ -316,7 +346,25 @@ function Invoke-ApplicationBuildMasterStage {
         ($databaseAdmission.LifecycleCeiling -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.LifecycleCeiling) -or
         $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed) { throw 'Database reference is outside the admitted application release pin.' }
     $applicationCeiling = 'Production'
-    if ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {
+    if ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.27') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.27]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine '104BA39E6ACF4546A9E1575BF69EB6614AD86E251EF95DFE710016D9869BE7DB') {
+        throw 'AceCommander 0.1.15 requires the exact source-adopted Experimental 0.1.27 database admission.'
+      }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.28') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.28]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine 'BBD286110090E3AF3F5475C8B60644ABB8F1A438EE12C00BE5480968910B8292') {
+        throw 'AceCommander 0.1.16 and 0.1.17 require the exact source-adopted Experimental 0.1.28 database admission.'
+      }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {
       if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or $databaseAdmission.PinnedVersion -cne '0.1.19-Sprint.1' -or
           $databaseAdmission.CompatibleVersionRange -cne '[0.1.19-Sprint.1]' -or $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
           $databaseAdmission.Feed -cne 'database-experimental' -or
@@ -371,6 +419,8 @@ function Invoke-ApplicationBuildMasterStage {
     } finally { $databaseArchive.Dispose() }
 
     # 4b. Bundle through the product's own entry point using only the closed manifest reference.
+    # Enrollment release requires the immutable database bytes before the signing effect.
+    if ($verifyDatabaseBeforeSigning) { . $signRelease }
     $outputRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "bundles\$ProductId"
     $databaseReference = @{ id = $DatabasePackageId; pinnedVersion = $DatabasePackagePinnedVersion; compatibleVersionRange = $DatabasePackageCompatibleVersionRange; lifecycleCeiling = $DatabasePackageLifecycleCeiling }
     $bundleParameters = @{

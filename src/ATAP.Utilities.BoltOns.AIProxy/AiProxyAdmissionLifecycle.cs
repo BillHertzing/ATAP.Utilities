@@ -1,0 +1,199 @@
+using System;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using ATAP.Utilities.BoltOnFoundation;
+using Microsoft.Extensions.Logging;
+
+namespace ATAP.Utilities.BoltOns.AIProxy;
+
+internal sealed class AiProxyAdmissionLifecycle(
+    IAceOutpostProxyTrustAdmission trustAdmission,
+    IBoltOnHostFileConnectionFactory connectionFactory,
+    AceOutpostProxyOptions options,
+    AceOutpostProxyRoutePolicy policy,
+    ILogger<AiProxyAdmissionLifecycle> logger,
+    string releaseVersion) : IBoltOnLifecycle, IAsyncDisposable
+{
+    internal static readonly EventId GateEvent = new(42110, "AceOutpostProxyAdmission");
+    internal static readonly EventId ReadyEvent = new(42111, "AceOutpostProxyListenerReady");
+
+    private readonly Lock sync = new();
+    private readonly CancellationTokenSource shutdown = new();
+    private readonly Guid activationId = Guid.NewGuid();
+    private Task? start;
+    private Task? stop;
+    private OwnedRuntime? active;
+
+    public ValueTask StartAsync(CancellationToken cancellationToken)
+    {
+        lock (sync)
+        {
+            if (start is not null || stop is not null)
+            {
+                throw new InvalidOperationException("Create a new AI Proxy admission lifecycle for each activation.");
+            }
+
+            start = StartCoreAsync(cancellationToken);
+            return new ValueTask(start);
+        }
+    }
+
+    public ValueTask StopAsync(CancellationToken cancellationToken)
+    {
+        lock (sync)
+        {
+            stop ??= StopCoreAsync();
+            return new ValueTask(stop.WaitAsync(cancellationToken));
+        }
+    }
+
+    public ValueTask DisposeAsync() => StopAsync(CancellationToken.None);
+
+    private async Task StartCoreAsync(CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, shutdown.Token);
+        ProxyTrustResult? admission = null;
+        OwnedRuntime? candidate = null;
+        var reported = false;
+        try
+        {
+            admission = await trustAdmission.AcquireAsync(releaseVersion, linked.Token).ConfigureAwait(false);
+            if (admission.Trust is null || !admission.CaChallengeVerified || admission.ClientStatus is not ["PASS", "PASS", "PASS"])
+            {
+                LogGate(false, admission.ReasonCode, admission.ClientStatus, admission.CaChallengeVerified);
+                reported = true;
+                throw new InvalidOperationException("The AI Proxy protected admission checks failed.");
+            }
+
+            var runtime = new TitaniumAceOutpostProxyRuntime(options, policy, admission.Trust.Adapters);
+            candidate = new OwnedRuntime(runtime, admission.Trust);
+            linked.Token.ThrowIfCancellationRequested();
+            LogGate(true, "OK", admission.ClientStatus, admission.CaChallengeVerified);
+            var lifecycle = new AiProxyLifecycle(connectionFactory, runtime);
+            await lifecycle.StartAsync(linked.Token).ConfigureAwait(false);
+
+            lock (sync)
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                LogReady();
+                active = candidate;
+                candidate = null;
+            }
+        }
+        catch
+        {
+            if (!reported)
+            {
+                LogGate(false, linked.IsCancellationRequested ? "CANCELED" : admission?.Trust is null ? "ADMISSION_UNAVAILABLE" : "START_FAILED",
+                    admission?.ClientStatus ?? ["SKIP", "SKIP", "SKIP"], admission?.CaChallengeVerified ?? false);
+            }
+
+            if (candidate is not null)
+            {
+                await DisposeCandidateAsync(candidate).ConfigureAwait(false);
+            }
+            else if (admission?.Trust is { } unattached)
+            {
+                try { await unattached.DisposeAsync().ConfigureAwait(false); }
+                catch { /* Keep potentially sensitive native diagnostics out of the optional startup exception. */ }
+            }
+
+            throw new InvalidOperationException("The AI Proxy did not reach protected listener readiness.");
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        shutdown.Cancel();
+        if (start is not null)
+        {
+            try { await start.ConfigureAwait(false); }
+            catch (InvalidOperationException) { /* Start already reported a sanitized admission result. */ }
+        }
+
+        try
+        {
+            if (active is { } running)
+            {
+                active = null;
+                try { await running.DisposeAsync().ConfigureAwait(false); }
+                catch { throw new InvalidOperationException("The AI Proxy resources did not close cleanly."); }
+            }
+        }
+        finally
+        {
+            shutdown.Dispose();
+        }
+    }
+
+    private static async ValueTask DisposeCandidateAsync(OwnedRuntime candidate)
+    {
+        try { await candidate.DisposeAsync().ConfigureAwait(false); }
+        catch { /* Resource owners are disposed in order without sending raw native diagnostics to Core. */ }
+    }
+
+    private void LogGate(bool passed, string reason, string[] statuses, bool caVerified)
+    {
+        var safeStatuses = statuses.Length == AceOutpostProxyProductionBinding.ClientLabels.Count
+            ? statuses
+            : ["SKIP", "SKIP", "SKIP"];
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            productCode = AceOutpostProxyProductionBinding.ProductCode,
+            releaseVersion,
+            activationId,
+            processId = Environment.ProcessId,
+            processStartedUtc = CurrentProcessStartUtc(),
+            occurredUtc = DateTimeOffset.UtcNow,
+            result = passed ? "PASS" : "FAIL",
+            reasonCode = reason is "OK" or "BINDING_INVALID" or "CREDENTIAL_UNAVAILABLE" or "CA_UNAVAILABLE" or
+                "CANCELED" or "TIMEOUT" or "ADMISSION_UNAVAILABLE" or "START_FAILED" ? reason : "ADMISSION_UNAVAILABLE",
+            clients = new System.Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["claude-code"] = ClientStatus(safeStatuses[0]),
+                ["codex"] = ClientStatus(safeStatuses[1]),
+                ["claude-desktop"] = ClientStatus(safeStatuses[2]),
+            },
+            caChallengeVerified = caVerified,
+            bootstrapDisabled = true,
+        });
+        logger.Log(passed ? LogLevel.Information : LogLevel.Warning, GateEvent, "AceOutpost.ProxyAdmission {Payload}", json);
+    }
+
+    private void LogReady()
+    {
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            productCode = AceOutpostProxyProductionBinding.ProductCode,
+            releaseVersion,
+            activationId,
+            processId = Environment.ProcessId,
+            processStartedUtc = CurrentProcessStartUtc(),
+            occurredUtc = DateTimeOffset.UtcNow,
+            result = "PASS",
+            listener = FormattableString.Invariant($"{AceOutpostProxyOptions.DefaultListenAddress}:{options.Port}"),
+        });
+        logger.LogInformation(ReadyEvent, "AceOutpost.ProxyListenerReady {Payload}", json);
+    }
+
+    private static string ClientStatus(string status) => status is "PASS" or "FAIL" ? status : "SKIP";
+
+    private static DateTime CurrentProcessStartUtc()
+    {
+        using var process = Process.GetCurrentProcess();
+        return process.StartTime.ToUniversalTime();
+    }
+
+    private sealed class OwnedRuntime(TitaniumAceOutpostProxyRuntime runtime, ProxyOwnedTrust trust) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            try { await runtime.DisposeAsync().ConfigureAwait(false); }
+            finally { await trust.DisposeAsync().ConfigureAwait(false); }
+        }
+    }
+}

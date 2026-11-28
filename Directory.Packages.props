@@ -12,15 +12,18 @@
     <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
   </PropertyGroup>
   <ItemGroup Label="Security Patches (Critical - Addresses Known Vulnerabilities)">
-    <!-- HTTP library (4.3.0 has a vulnerability) -->
-    <PackageVersion Include="System.Net.HTTP" Version="4.8.1" />
-    <!-- URI library (4.3.0 has a vulnerability) -->
-    <PackageVersion Include="System.Private.URI" Version="4.3.4" />
+    <!-- HTTP library (4.3.0 has a vulnerability). 4.3.4 is the last and patched release;
+         the former 4.8.1 was never published, so the pin could not resolve. -->
+    <PackageVersion Include="System.Net.HTTP" Version="4.3.4" />
+    <!-- URI library (4.3.0 has a vulnerability). 4.3.2 is the last and patched release;
+         the former 4.3.4 was never published. -->
+    <PackageVersion Include="System.Private.URI" Version="4.3.2" />
     <PackageVersion Include="System.Runtime.Handles" Version="4.3.0" />
     <!-- Required to prevent error NU1605 -->
     <PackageVersion Include="System.Runtime.InteropServices" Version="4.3.0" />
-    <!-- Regex library (4.3.0 has a vulnerability) -->
-    <PackageVersion Include="System.Text.RegularExpressions" Version="5.0.0" />
+    <!-- Regex library (4.3.0 has a vulnerability). 4.3.1 is the last and patched release;
+         the former 5.0.0 was never published. -->
+    <PackageVersion Include="System.Text.RegularExpressions" Version="4.3.1" />
     <!-- System.Drawing.Common (4.7.0 has critical vulnerability GHSA-rxg9-xrhp-64gj, upgrade to 8.0.2+) -->
     <PackageVersion Include="System.Drawing.Common" Version="8.0.2" />
     <!-- System.Security.Cryptography.Xml (4.7.0 has moderate vulnerability GHSA-vh55-786g-wjwj, 8.0.1 has high severity GHSA-37gx-xxp4-5rgx and GHSA-w3x6-4m5h-cxqf) -->
@@ -61,14 +64,6 @@
   <ItemGroup Label="Time and Date Libraries">
     <!-- Library of rich time and interval manipulation routines -->
     <PackageVersion Include="TimePeriodLibrary.NET" Version="2.1.5" />
-  </ItemGroup>
-  <ItemGroup Label="ATAP.Utilities.Configuration Family">
-    <PackageVersion Include="ATAP.Utilities.Configuration" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Extensions" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets.Shim.Bitwarden" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets.Shims" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets.Shims.Interfaces" Version="0.1.0-Sprint.6" />
   </ItemGroup>
   <ItemGroup Label="ATAP.Utilities.StronglyTypedId Family (promoted-package test SUTs; VersionOverride wins per-restore)">
     <!-- Placeholder versions satisfy CPM (NU1008) so test projects can declare conditional
@@ -223,5 +218,24 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="3.3.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.VisualBasic.Workspaces" Version="3.3.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="3.3.1" />
+  </ItemGroup>
+  <!-- AI Proxy BoltOn: exact pins equal to the frozen Production 0.1.2 build inputs
+       (AIProxyImport-20261128). Scoped to that project so the exact ATAP.Utilities.Secrets.*,
+       ETW and Plugin pins do not reach projects that build those libraries from source.
+       The direct references are BoltOnFoundation.Interfaces, Secrets.BitwardenSecretsManager.Windows
+       and ATAP.ThirdParty.Titanium.Web.Proxy; the rest are transitive pins. Every version is
+       published on all five ProGet tiers (verified 2026-11-28). -->
+  <ItemGroup Label="AI Proxy" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy'">
+    <PackageVersion Include="ATAP.Utilities.BoltOnFoundation.Interfaces" Version="[0.1.0]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows" Version="[0.1.6]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager" Version="[0.1.6]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.Interfaces" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.Model" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.Enumerations" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.StringConstants" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.ETW" Version="[0.1.5]" />
+    <PackageVersion Include="ATAP.Utilities.Plugin.Interfaces" Version="[0.1.4]" />
+    <!-- ATAP-rebuilt Titanium.Web.Proxy; the upstream Titanium.Web.Proxy package is not used. -->
+    <PackageVersion Include="ATAP.ThirdParty.Titanium.Web.Proxy" Version="[8.0.0.1]" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,12 @@
 BeforeAll {
   $script:ModuleRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-  Import-Module (Join-Path $script:ModuleRoot 'ATAP.Utilities.Security.PKI.PowerShell.psd1') -Force -ErrorAction Stop -DisableNameChecking
+  $promotedManifest = [Environment]::GetEnvironmentVariable('ATAP_PROMOTED_MODULE_MANIFEST', 'Process')
+  $manifestPath = if ([string]::IsNullOrWhiteSpace($promotedManifest)) {
+    Join-Path $script:ModuleRoot 'ATAP.Utilities.Security.PKI.PowerShell.psd1'
+  } else { $promotedManifest }
+  # InModuleScope and Mock -ModuleName need exactly one loaded copy; a tier run loads the packaged one first.
+  Get-Module -Name 'ATAP.Utilities.Security.PKI.PowerShell' -All | Remove-Module -Force
+  Import-Module $manifestPath -Force -ErrorAction Stop -DisableNameChecking
   if (-not (Get-Command -Name 'Get-SecretATAP' -ErrorAction SilentlyContinue)) {
     function global:Get-SecretATAP { param($SecretName, $SecretStoreType) }
     $script:CreatedSecretStub = $true

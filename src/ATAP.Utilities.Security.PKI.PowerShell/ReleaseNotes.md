@@ -1,11 +1,11 @@
 # Release notes
 
-## 0.1.4
+## 0.1.5
 
 - Fix OpenSSL operations failing with "term ... is not recognized" when `PATH` holds more than one
   `openssl.exe`. The first one on `PATH` is used; the `certreq.exe` lookup is selected the same way.
-
-This version is source-prepared only. It has not been packaged, published, promoted, or installed.
+- 0.1.4 carried the same fix but stopped at the Development tier on a test isolation error and was
+  never promoted further.
 
 ## 0.1.2
 

@@ -18,7 +18,7 @@ internal sealed record AceOutpostProxyProductionBinding(
     string CaDerSha256)
 {
     // This file is installed separately under the existing protected product data directory.
-    internal const string BindingPath = @"C:\ProgramData\ATAP\AceOutpostService\boltOnData\atap-foundation.ai-proxy\AiProxy.ProductionBinding-0.1.2.json";
+    internal const string BindingPath = @"C:\ProgramData\ATAP\AceOutpostService\boltOnData\atap-foundation.ai-proxy\AiProxy.ProductionBinding-0.1.4.json";
     internal const string ProductCode = "atap-foundation.ai-proxy";
     internal const string TokenSlot = "aceoutpost-application";
     internal const string BwsPath = @"C:\Program Files\Bitwarden\bws.exe";

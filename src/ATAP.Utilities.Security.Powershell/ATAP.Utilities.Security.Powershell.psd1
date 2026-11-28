@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.Security.Powershell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.3'
+ModuleVersion = '0.1.4'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -89,10 +89,12 @@ FunctionsToExport = 'Get-BitWardenCredential',
                'New-EncryptedPrivateKey', 'New-RandomEncryptionKeyToFile', 
                'New-RandomPassPhraseToFile', 'New-SignedCertificate', 
                'New-SSLCertificateRequest', 'Open-UsersSecretVault',
-               'SecTesting', 'Set-BitWardenSecret',
+               'Set-BitWardenSecret',
                'Sync-BitWardenDedicatedSecrets',
                'Unlock-UsersSecretVault', 'Update-KeySecurestringFile',
-               'Update-MasterPasswordSecureStringFile'
+               'Update-MasterPasswordSecureStringFile',
+               'Install-PkiTrustCertificate', 'New-PkiCertificatePfx',
+               'New-PkiWindowsCodeSigningCertificate'
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @()

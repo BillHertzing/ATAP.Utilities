@@ -55,7 +55,7 @@ PowerShellVersion = '7.0'
 # child (Sprint 0012 Task 12.55.b), so the child must be present. 0.1.1 is the first version whose
 # aliases actually survive the module build -- 0.1.0 declared three that nothing defined (SC-0254).
 RequiredModules = @(
-    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.4' }
+    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.5' }
     @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; ModuleVersion = '0.1.1' }
   )
 

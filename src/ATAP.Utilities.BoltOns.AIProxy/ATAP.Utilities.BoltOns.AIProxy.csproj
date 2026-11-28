@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- The root Directory.Build.props sets TargetFrameworks=net10.0, and restore honours the plural form. -->
+    <TargetFrameworks>net10.0-windows</TargetFrameworks>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <PackageId>ATAP.Utilities.BoltOns.AIProxy</PackageId>
     <MajorVersion>0</MajorVersion>

@@ -50,6 +50,7 @@
       "tests\\ATAP.Utilities.Secrets.BitwardenSecretsManager.UnitTests\\BwsProcessTestDouble\\BwsProcessTestDouble.csproj",
       "tests\\ATAP.Utilities.Serializer.Tests\\ATAP.Utilities.Serializer.Tests.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\ATAP.Utilities.BoltOnFoundation.csproj",
+      "src\\ATAP.Utilities.BoltOns.AIProxy\\ATAP.Utilities.BoltOns.AIProxy.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\StringConstants\\ATAP.Utilities.BoltOnFoundation.StringConstants.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\Enumerations\\ATAP.Utilities.BoltOnFoundation.Enumerations.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\Interfaces\\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj",

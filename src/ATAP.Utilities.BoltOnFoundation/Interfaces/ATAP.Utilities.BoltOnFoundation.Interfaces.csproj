@@ -3,17 +3,16 @@
     <OutputType>Library</OutputType>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <IsPackable>true</IsPackable>
+    <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
     <PatchVersion>0</PatchVersion>
     <PackageDescription>Contracts that define a BoltOn and how a host interacts with one.</PackageDescription>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\StringConstants\ATAP.Utilities.BoltOnFoundation.StringConstants.csproj" />
-    <ProjectReference Include="..\Enumerations\ATAP.Utilities.BoltOnFoundation.Enumerations.csproj" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
-  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
   <ItemGroup>
-    <ProjectReference Include="..\..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+    <None Include="..\ReadMe.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>

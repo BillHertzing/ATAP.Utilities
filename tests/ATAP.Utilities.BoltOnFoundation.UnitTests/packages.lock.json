@@ -248,9 +248,7 @@
       "atap.utilities.boltonfoundation.interfaces": {
         "type": "Project",
         "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.Enumerations": "[0.1.0, )",
-          "ATAP.Utilities.BoltOnFoundation.StringConstants": "[0.1.0, )",
-          "ATAP.Utilities.ETW": "[1.0.0, )"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
         }
       },
       "atap.utilities.boltonfoundation.model": {

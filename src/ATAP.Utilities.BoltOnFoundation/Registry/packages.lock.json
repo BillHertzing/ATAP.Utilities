@@ -37,19 +37,10 @@
         "resolved": "10.0.15",
         "contentHash": "8dyz8adVemyDILwoEFTCq2NsB6XgqOgVHbnv0XgnttQac76XUR3S5L2qcIkJJqOw97mjQttCTWccyk4DKtfm3Q=="
       },
-      "atap.utilities.boltonfoundation.enumerations": {
-        "type": "Project",
-        "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.StringConstants": "[0.1.0, )",
-          "ATAP.Utilities.ETW": "[1.0.0, )"
-        }
-      },
       "atap.utilities.boltonfoundation.interfaces": {
         "type": "Project",
         "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.Enumerations": "[0.1.0, )",
-          "ATAP.Utilities.BoltOnFoundation.StringConstants": "[0.1.0, )",
-          "ATAP.Utilities.ETW": "[1.0.0, )"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
         }
       },
       "atap.utilities.boltonfoundation.model": {
@@ -59,14 +50,14 @@
           "ATAP.Utilities.ETW": "[1.0.0, )"
         }
       },
-      "atap.utilities.boltonfoundation.stringconstants": {
-        "type": "Project",
-        "dependencies": {
-          "ATAP.Utilities.ETW": "[1.0.0, )"
-        }
-      },
       "atap.utilities.etw": {
         "type": "Project"
+      },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "KczR2nV7ooeimtZxAawPht/FJUHnX+uoWy7y4pba+iaRQBwUM2NwtiqZg+/FpZDHUf2RkkzveGkhMTWDNzmDUA=="
       }
     }
   }

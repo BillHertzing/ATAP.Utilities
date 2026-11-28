@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.Security.Powershell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.1'
+ModuleVersion = '0.1.3'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -55,7 +55,7 @@ PowerShellVersion = '7.0'
 # child (Sprint 0012 Task 12.55.b), so the child must be present. 0.1.1 is the first version whose
 # aliases actually survive the module build -- 0.1.0 declared three that nothing defined (SC-0254).
 RequiredModules = @(
-    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.1' }
+    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.4' }
     @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; ModuleVersion = '0.1.1' }
   )
 

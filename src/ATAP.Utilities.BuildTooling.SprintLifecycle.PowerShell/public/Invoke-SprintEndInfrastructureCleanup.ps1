@@ -272,11 +272,28 @@ function Invoke-SprintEndInfrastructureCleanup {
       }
       if ($failures.Count -eq 0 -and $PSCmdlet.ShouldProcess('BuildMaster applications', 'Clear sprint variables')) {
         try {
-          $buildMasterResult = Clear-BuildMasterSprintVariables -Confirm:$false
+          foreach ($helperName in 'Get-SprintBuildMasterApplicationMap', 'Set-SprintBuildMasterPathVariables') {
+            if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+              . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+            }
+          }
+          $applicationMap = (Get-SprintBuildMasterApplicationMap).RepositoryApplicationMap
+          $buildMasterResult = Clear-BuildMasterSprintVariables -RepositoryApplicationMap $applicationMap -Confirm:$false
           if ($null -eq $buildMasterResult -or @($buildMasterResult.errors).Count -gt 0) {
             [void]$failures.Add('BuildMasterCleanup')
           } else {
             [void]$actions.Add('Cleared BuildMaster sprint variables.')
+            # Path variables must not keep naming sprint worktrees that are about to be removed.
+            $stableRoots = @{}
+            foreach ($repository in $applicationMap.Keys) {
+              $stableRoots[$repository] = Join-Path ([IO.Path]::GetFullPath($GitRoot)) $repository
+            }
+            $pathResult = Set-SprintBuildMasterPathVariables -RepositoryRoots $stableRoots -Confirm:$false
+            if ($null -eq $pathResult -or @($pathResult.errors).Count -gt 0) {
+              [void]$failures.Add("BuildMasterPathVariables: $(@($pathResult.errors) -join '; ')")
+            } else {
+              [void]$actions.Add('Repointed BuildMaster path variables to the stable worktrees.')
+            }
           }
         } catch {
           [void]$failures.Add("BuildMasterCleanup: $($_.Exception.Message)")

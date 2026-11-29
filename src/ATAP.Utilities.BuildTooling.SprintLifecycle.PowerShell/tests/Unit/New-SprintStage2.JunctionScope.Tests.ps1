@@ -37,6 +37,7 @@ BeforeAll {
     'Get-SprintTaskRepositoryNames',
     'Initialize-ATAPConfigurationGlobals',
     'Set-BuildMasterSprintVariables',
+    'Set-SprintBuildMasterPathVariables',
     'Reset-SprintDatabases',
     'New-OverviewSprintWorkspace',
     'Build-AIInstructionsPerRepository'
@@ -121,6 +122,10 @@ BeforeAll {
 
   function global:Set-BuildMasterSprintVariables {
     [PSCustomObject]@{ variablesSet = @('SprintNumber'); errors = @() }
+  }
+
+  function global:Set-SprintBuildMasterPathVariables {
+    [PSCustomObject]@{ variablesSet = @(); variablesUnchanged = @(); errors = @() }
   }
 
   function global:Reset-SprintDatabases {

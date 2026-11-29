@@ -13,7 +13,8 @@ BeforeAll {
     [CmdletBinding(SupportsShouldProcess)]
     param([string[]]$DeveloperNames, [string[]]$InstanceNames, [string[]]$Databases, [switch]$Force)
   }
-  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param() }
+  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryApplicationMap) }
+  function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
   function Set-SprintBoundaryContext {
     [CmdletBinding(SupportsShouldProcess)]
     param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy)

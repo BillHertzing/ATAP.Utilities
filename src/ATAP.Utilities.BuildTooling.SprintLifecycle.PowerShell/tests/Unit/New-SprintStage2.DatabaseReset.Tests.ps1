@@ -33,6 +33,7 @@ BeforeAll {
     'Get-SprintTaskRepositoryNames',
     'Initialize-ATAPConfigurationGlobals',
     'Set-BuildMasterSprintVariables',
+    'Set-SprintBuildMasterPathVariables',
     'New-SprintBitwardenSecrets',
     'Reset-SprintDatabases',
     'New-DeveloperSqlServerInstances',
@@ -170,6 +171,7 @@ BeforeAll {
   }
 
   function global:Set-BuildMasterSprintVariables {
+    param($SprintNumber, $Username, $SprintBranchNames, $Applications, $RepositoryApplicationMap, $BuildMasterBaseUrl, [switch]$WhatIf)
     $global:stage2DatabaseResetCalls.Add('Set-BuildMasterSprintVariables') | Out-Null
     [PSCustomObject]@{ variablesSet = @('SprintNumber'); errors = @() }
   }
@@ -177,6 +179,11 @@ BeforeAll {
   function global:New-SprintBitwardenSecrets {
     $global:stage2DatabaseResetCalls.Add('New-SprintBitwardenSecrets') | Out-Null
     @([PSCustomObject]@{ Name = 'connection-string-secret'; Created = $true })
+  }
+
+  function global:Set-SprintBuildMasterPathVariables {
+    param($RepositoryRoots, $BuildMasterBaseUrl, [switch]$WhatIf, [switch]$Confirm)
+    [PSCustomObject]@{ variablesSet = @(); variablesUnchanged = @(); errors = @() }
   }
 
   function global:Reset-SprintDatabases {
@@ -304,6 +311,32 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
     $global:configRootKeys = $script:oldConfigRootKeys
     $global:settings = $script:oldSettings
     Remove-Item -LiteralPath $script:tempGitRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  It 'sets BuildMaster variables from the declared map and the sprint worktrees' {
+    Mock Set-BuildMasterSprintVariables { [PSCustomObject]@{ variablesSet = @('App/SprintNumber'); skippedRepositories = @(); errors = @() } }
+    Mock Set-SprintBuildMasterPathVariables { [PSCustomObject]@{ variablesSet = @('App/SourcePath'); variablesUnchanged = @(); errors = @('missing path') } }
+
+    $result = New-SprintStage2 `
+      -Stage1Result $script:stage1 `
+      -TasksFilePath $script:tasksPath `
+      -GitRoot $script:tempGitRoot `
+      -Owner 'owner' `
+      -SkipPowerShellProfileRetarget `
+      -SkipDatabaseReset `
+      -Confirm:$false `
+      -WhatIf:$false
+
+    $worktree = Join-Path $script:tempGitRoot 'ATAP.Utilities-wt-321-Sprint-0008-work-items'
+    Should -Invoke Set-BuildMasterSprintVariables -Times 1 -Exactly -ParameterFilter {
+      $RepositoryApplicationMap['ATAP.Utilities'] -contains 'ATAPUtilitiesDatabase' -and
+      $RepositoryApplicationMap.ContainsKey('Ace') -and $Applications -contains 'ATAP.Utilities'
+    }
+    Should -Invoke Set-SprintBuildMasterPathVariables -Times 1 -Exactly -ParameterFilter {
+      $RepositoryRoots['ATAP.Utilities'] -eq $worktree
+    }
+    $result | ConvertTo-Json -Depth 6 | Should -Match 'App/SourcePath'
+    $result | ConvertTo-Json -Depth 6 | Should -Match 'missing path'
   }
 
   It 'uses Reset-SprintDatabases and returns per-database reset results' -Tag 'PromotedModuleHostSensitive' {

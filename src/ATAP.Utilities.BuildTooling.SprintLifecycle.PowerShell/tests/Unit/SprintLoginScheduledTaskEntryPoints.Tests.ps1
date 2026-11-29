@@ -15,7 +15,8 @@ BeforeAll {
     [CmdletBinding(SupportsShouldProcess)]
     param([string[]]$DeveloperNames, [switch]$Force)
   }
-  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param() }
+  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryApplicationMap) }
+  function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
   function Get-DbaDatabase {
     [CmdletBinding()]
     param([string]$SqlInstance, [string]$Database, [switch]$EnableException)

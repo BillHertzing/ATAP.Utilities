@@ -2,6 +2,17 @@
 
 Sprint lifecycle commands for SprintStart, SprintEnd, worktree teardown, checkpoint archival, and sprint-boundary validation.
 
+## BuildMaster application variables
+
+`private/Get-SprintBuildMasterApplicationMap.ps1` declares the applications and
+path variables that follow a sprint, keyed by repository folder (`ATAP.Utilities`,
+`Ace`). Sprint start sets the sprint variables and points each path variable at
+its repository's sprint worktree; a repository outside the sprint is left alone.
+SprintEnd cleanup clears the sprint variables and returns the path variables to
+the stable worktrees, and fails if a stable path does not exist. Add a new
+application or path variable to that declaration. `Branch`, `ArtifactsPath` and
+the signing inputs are not set by either boundary.
+
 Version 0.1.49 recovers a narrowly identified native cleanup failure: Git255 with
 the exact permission-denied message for a pre-captured, now-empty administrative
 slot. The registration and worktree pointer must be absent, the captured owning

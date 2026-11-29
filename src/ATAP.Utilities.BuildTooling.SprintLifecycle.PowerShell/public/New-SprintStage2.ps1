@@ -818,9 +818,11 @@ function New-SprintStage2 {
 
     # ===================================================================
     # 7. Set BuildMaster sprint application variables (Area 7.2-1)
-    # Sets SprintNumber, UserName, SprintBranchName for each application.
-    # These are consumed by the 5-Stage OtterScript plans and are cleared
-    # at sprint-end by Clear-BuildMasterSprintVariables.
+    # Sets SprintNumber, UserName, SprintBranchName for each application, then
+    # points each path variable at its repository's sprint worktree.
+    # These are consumed by the 5-Stage OtterScript plans. At sprint-end the
+    # sprint variables are cleared and the path variables return to the stable
+    # worktrees. Get-SprintBuildMasterApplicationMap declares both sets.
     # NOTE: ProGet feed creation (formerly Step 7) has been removed.
     # All ProGet feeds are permanent and ecosystem-wide. (Area 5 — reverted scheme)
     # ===================================================================
@@ -843,13 +845,31 @@ function New-SprintStage2 {
       }
 
       if ($PSCmdlet.ShouldProcess($BuildMasterBaseUrl, 'Set BuildMaster sprint variables')) {
+        foreach ($helperName in 'Get-SprintBuildMasterApplicationMap', 'Set-SprintBuildMasterPathVariables') {
+          if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+            . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+          }
+        }
+        # SourcePath is not passed here: it is one of the declared path variables.
         $buildMasterResult = Set-BuildMasterSprintVariables `
           -SprintNumber $sprintNum `
           -Username $env:USERNAME `
           -SprintBranchNames $sprintBranchNameMap `
-          -SourcePaths $sprintSourcePathMap `
+          -Applications @($sprintSourcePathMap.Keys) `
+          -RepositoryApplicationMap (Get-SprintBuildMasterApplicationMap).RepositoryApplicationMap `
           -BuildMasterBaseUrl $BuildMasterBaseUrl `
           -WhatIf:$WhatIfPreference
+
+        $pathResult = Set-SprintBuildMasterPathVariables `
+          -RepositoryRoots $sprintSourcePathMap `
+          -BuildMasterBaseUrl $BuildMasterBaseUrl `
+          -WhatIf:$WhatIfPreference `
+          -Confirm:$false
+        $buildMasterResult = [PSCustomObject]@{
+          variablesSet        = @($buildMasterResult.variablesSet) + @($pathResult.variablesSet) | Where-Object { $_ }
+          skippedRepositories = @($buildMasterResult.skippedRepositories) | Where-Object { $_ }
+          errors              = @($buildMasterResult.errors) + @($pathResult.errors) | Where-Object { $_ }
+        }
       }
     } catch {
       $buildMasterError = "Failed to set BuildMaster sprint variables. Exception: $($_.Exception.Message)"

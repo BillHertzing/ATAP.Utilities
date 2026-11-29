@@ -101,6 +101,8 @@ BeforeAll {
   foreach ($publicFunction in Get-ChildItem -LiteralPath (Join-Path $moduleRoot 'public') -Filter '*.ps1' -File) {
     . $publicFunction.FullName
   }
+  function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
+  . (Join-Path $moduleRoot 'private\Get-SprintBuildMasterApplicationMap.ps1')
 }
 
 Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {

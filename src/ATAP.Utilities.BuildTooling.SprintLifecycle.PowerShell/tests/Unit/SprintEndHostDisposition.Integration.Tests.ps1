@@ -27,7 +27,8 @@ BeforeAll {
   function Get-RepositoryRoot { [CmdletBinding()] param([switch]$Absolute) $script:fixtureRoot }
   function Remove-SprintDatabases { [CmdletBinding(SupportsShouldProcess)] param($InstanceNames, $Databases, [switch]$Force) throw 'Unmocked database removal.' }
   function Get-DbaDatabase { [CmdletBinding()] param($SqlInstance, $Database, [switch]$EnableException) throw 'Unmocked SQL read.' }
-  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param() throw 'Unmocked BuildMaster write.' }
+  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryApplicationMap) throw 'Unmocked BuildMaster write.' }
+  function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
   function Remove-SprintWorktreeSafely { [CmdletBinding(SupportsShouldProcess)] param($RepositoryPath, $WorktreePath, $MaxAttempts, $RetryDelayMilliseconds, [switch]$ThrowOnFailure) throw 'Unmocked worktree removal.' }
   function Test-SprintEndPullOverlap { param($RepoPath, [switch]$Fetch, [switch]$ThrowOnOverlap) throw 'Unmocked pull overlap.' }
   function New-TestDisposition {

@@ -161,7 +161,8 @@ Describe 'Task 16.55.d infrastructure caller forwards exact worktree paths' {
   BeforeAll {
     function Set-SprintLoginScheduledTaskTarget { [CmdletBinding(SupportsShouldProcess)] param($Boundary, $GitRoot, $WorktreePaths, [switch]$CheckOnly) }
     function Test-SprintInfrastructureHealth { param($BuildMasterAdminApiKeySecretName) }
-    function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param() }
+    function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryApplicationMap) }
+    function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
     function Get-DbaDatabase { [CmdletBinding()] param($SqlInstance, $Database, [switch]$EnableException) }
     function Remove-SprintDatabases { [CmdletBinding(SupportsShouldProcess)] param($DeveloperNames, $InstanceNames, $Databases, [switch]$Force) }
     function Set-SprintBoundaryContext { [CmdletBinding(SupportsShouldProcess)] param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy) }

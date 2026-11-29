@@ -747,7 +747,11 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
         $captured | Should -Not -BeNullOrEmpty
         $captured.Env.ACEOUTPOST_METERED_INVOCATION | Should -BeExactly $result.InvocationId
         $captured.Env.ACEOUTPOST_METERED_PARENT_INVOCATION | Should -BeNullOrEmpty -Because 'this call has no metered parent'
-        $captured.Env.HTTPS_PROXY | Should -Be "http://test-user:test-secret@127.0.0.1:$($script:proxyPort)" -Because 'the launch must have gone through the core'
+        # 0.2.19: the adapter launches through the core's credential bridge, so the child sees a
+        # credential-free bridge URL rather than the listener URL with userinfo.
+        $captured.Env.HTTPS_PROXY | Should -Match '^http://127\.0\.0\.1:\d+$' -Because 'the launch must have gone through the core and its credential bridge'
+        $captured.Env.HTTPS_PROXY | Should -Not -Match 'test-secret|test-user|@'
+        $result.CredentialBridgeUsed | Should -BeTrue
         $captured.Pid | Should -Be $result.HarnessProcessId
       }
     }

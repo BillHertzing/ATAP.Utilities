@@ -817,28 +817,58 @@ for this exact operation is deployed.
 ### 2.3.4 Provision Microsoft-signed Windows SDK x64 SignTool (required on development hosts)
 
 Every Windows host used for ATAP development must have the same approved
-Microsoft-signed x64 `signtool.exe`. Use its verified full path under the existing
-tool-resolution policy. Signing certificates, private keys, and signing permissions
-are governed separately.
+Microsoft-signed x64 `signtool.exe` builds at the same paths. Signing
+certificates, private keys, and signing permissions are governed separately.
 
-The approved source is `Microsoft.Windows.SDK.BuildTools` version `10.0.26100.9457`
-from the official NuGet feed. [Pinned Microsoft package](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools/10.0.26100.9457)
+Each approved build lives in its own versioned folder. A `current` directory
+junction selects the build that callers use:
+
+```text
+C:\Program Files\ATAP\Tools\SignTool\
+  10.0.26100.9457\x64\signtool.exe
+  10.0.28000.2957\x64\signtool.exe
+  current  ->  10.0.26100.9457
+```
+
+Callers pass `C:\Program Files\ATAP\Tools\SignTool\current\x64\signtool.exe`
+(for example BuildMaster `$SignToolPath` and `Stage-SignBoltOn.ps1 -SignToolPath`).
+Every signing record must name the resolved file, its product version, and its
+SHA-256, never only the `current` path. The F03 approval record and the
+approved-build table in each signing script bind the hash and version, so
+moving `current` to another build makes those routes fail closed until that
+build is approved there. Use a directory junction, not a file symbolic link.
+`C:\Program Files\ATAP` grants `Users` only read and execute, so placing a build
+or moving `current` needs an elevated session.
+
+The approved source is `Microsoft.Windows.SDK.BuildTools` from the official NuGet
+feed. [Package versions](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools)
 · [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 
-| Pin | Approved value |
-| --- | --- |
-| Package SHA-256 | `4C2E0D85F3490E7F7C065C35B4C47FE913B1BC9627E9711AE349B2CDC7EDC791` |
-| Archive member | `bin/10.0.26100.0/x64/signtool.exe` (x64 PE32+, machine `0x8664`) |
-| Product version / file version | `10.0.26100.9457` / `4.00 (WinBuild.160101.0800)` |
-| Executable bytes | 543,184 |
-| Executable SHA-256 | `0D0189AF3356554A462C2A60D0D59F6006B68D743F5C0CC93C530B083706F075` |
-| Authenticode | `Valid`, Microsoft Corporation |
+| Pin | `10.0.26100.9457` (`current`) | `10.0.28000.2957` |
+| --- | --- | --- |
+| Package SHA-256 | `4C2E0D85F3490E7F7C065C35B4C47FE913B1BC9627E9711AE349B2CDC7EDC791` | `B7163FC6F636172726D0985963E4F7F11C41AFE1C7FDFE78F8051877360ED696` |
+| Package SHA-512 (nuget.org catalog, Base64) | — | `PhfL6f1d9c2CXCD2fyQkwBBFR6/csgVxWDWDj/9uIY3PU5aUR3vtoAJn7HP1d/cMrHGQhuSH1FXHvaZIjOIajw==` |
+| Archive member | `bin/10.0.26100.0/x64/signtool.exe` | `bin/10.0.28000.0/x64/signtool.exe` |
+| Machine | x64 PE32+, `0x8664` | x64 PE32+, `0x8664` |
+| Product version / file version | `10.0.26100.9457` / `4.00 (WinBuild.160101.0800)` | `10.0.28000.2957` / `4.00 (WinBuild.160101.0800)` |
+| Executable bytes | 543,184 | 551,368 |
+| Executable SHA-256 | `0D0189AF3356554A462C2A60D0D59F6006B68D743F5C0CC93C530B083706F075` | `C8AC2561B1E75031EE864CCA3FB2B4CD06630E3EEA42D86AB80A573BCF8B9472` |
+| Authenticode | `Valid`, Microsoft Corporation | `Valid`, Microsoft Corporation |
 
-1. Verify the package hash if acquiring the package, then use the single pinned
-   x64 archive member. If using an already staged copy, verify its executable
-   hash before placement. Use the approved full destination path for each
-   development host. The UTAT022 staging receipt verifies the reference binary.
-2. At that exact path, use `Get-Item -LiteralPath $signToolPath` to check size and
+Bill approved 2957 on 2026-11-29 for placement beside 9457. A signing route uses
+it only after that route approves it.
+
+1. Download the package from
+   `https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/<version>/microsoft.windows.sdk.buildtools.<version>.nupkg`
+   into an empty folder. Verify the package hash, then extract only the pinned x64
+   archive member. If using an already staged copy, verify its executable hash
+   instead. In an elevated session, create
+   `C:\Program Files\ATAP\Tools\SignTool\<version>\x64`, copy the file there, and,
+   on a new host, create the `current` junction:
+   `New-Item -ItemType Junction -Path 'C:\Program Files\ATAP\Tools\SignTool\current' -Target 'C:\Program Files\ATAP\Tools\SignTool\10.0.26100.9457'`.
+   UTAT022 was placed on 2026-11-29 (evidence:
+   `D:\ATAPArtifacts\AgentWork\Sprint0017\SignToolDurableHome-20261129\Placement-Verification.json`).
+2. At each versioned path and through `current`, use `Get-Item -LiteralPath $signToolPath` to check size and
    `VersionInfo.ProductVersion` and `VersionInfo.FileVersion`. Require
    `Get-AuthenticodeSignature -LiteralPath $signToolPath` to report `Valid` with a
    Microsoft Corporation signer. Require

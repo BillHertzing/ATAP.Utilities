@@ -148,7 +148,7 @@ suffix themselves (Bill, Q9).
 | `$ArtifactsPath` | `D:\ATAPArtifacts\dotnet\ATAP.Utilities\wt<NNN>\$ExecutionId` | Must stay under `D:\ATAPArtifacts\` on UTAT022 |
 | `$Configuration` | `Release` | |
 | `$ApprovalAction`, `$ExpectedPreparedManifestSha256`, `$ApprovedBy` | per run | The approval boundary in §1.1 |
-| `$SignToolPath`, `$AuthenticodeApprovalPath` | per signed package | Must point at an existing SignTool and F03 record. On 2026-11-19 both pointed at a deleted worktree; see §10 |
+| `$SignToolPath`, `$AuthenticodeApprovalPath` | per signed package | Must point at an existing SignTool and F03 record. On 2026-11-19 both pointed at a deleted worktree; see §10. The durable SignTool path is `C:\Program Files\ATAP\Tools\SignTool\current\x64\signtool.exe` (`NewComputerSetup.md` §2.3.4) |
 | `$BwsExecutablePath` | `C:\Program Files\Bitwarden\bws.exe` | |
 
 The table below is the **Sprint 0007 design matrix**, kept as history. Its
@@ -737,8 +737,18 @@ a new commit), and the new artifact starts from Experimental again.
    `ATAP.Utilities-wt-137-Sprint-0015-work-items` folder. No `signtool.exe` was
    found on UTAT022. Before BoltOn Foundation's first signed Prepare, two things
    must happen:
-   - provision SignTool from `microsoft.windows.sdk.buildtools`;
+   - ~~provision SignTool from `microsoft.windows.sdk.buildtools`~~ Done on
+     UTAT022 on 2026-11-29. SignTool now lives at
+     `C:\Program Files\ATAP\Tools\SignTool\current\x64\signtool.exe`
+     (`NewComputerSetup.md` §2.3.4), with `current` pointing at
+     10.0.26100.9457. `$SignToolPath` was changed to that path on 2026-11-29
+     (Bill). Before that it held a Sprint 0017 AgentWork copy,
+     `BoltOnFoundationRelease-20261128\SignTool\signtool.exe`. A test signing
+     with Foundation 3B5E16C0 through `current` passed. UTAT01 placement is
+     pending (parity journal entry `1fb90976-f3a1-44a5-93c8-cc1970df77dd`);
    - record a new F03 signing authorization that names the BoltOn packages.
+     Its `tool` block must name the build behind `current` (version and
+     executable SHA-256).
 3. **The runner SecretName defaults have no host suffix.** The C#, Database,
    PowerShell and both ReleaseBundle runners default `-ProGetApiKeySecretName`
    to the suffixless `ProGet.BuildMaster.API.Key`, and they do not call

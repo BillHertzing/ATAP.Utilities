@@ -97,7 +97,8 @@ class Probe {
   # dynamically, and must be: 50060-50159 is an OS-reserved exclusion range on this host and
   # 50055 - the AceOutpost default - may be in use by the real listener.
   $script:freePorts = @()
-  for ($candidate = 50001; $candidate -le 50099 -and $script:freePorts.Count -lt 2; $candidate++) {
+  # 50000-50019 belongs to the AIProxy admission tests (agreed split, 2026-11-28); launch tests use 50020-50099.
+  for ($candidate = 50020; $candidate -le 50099 -and $script:freePorts.Count -lt 2; $candidate++) {
     try {
       $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
       $attempt.Start()
@@ -108,7 +109,7 @@ class Probe {
     }
   }
   if ($script:freePorts.Count -lt 2) {
-    throw 'Fewer than two bindable loopback ports in 50000-50099; this suite needs one listening and one dead.'
+    throw 'Fewer than two bindable loopback ports in 50020-50099; this suite needs one listening and one dead.'
   }
   $script:proxyPort = $script:freePorts[0]
   $script:listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $script:proxyPort)

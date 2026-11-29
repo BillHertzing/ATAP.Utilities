@@ -14,11 +14,11 @@ BeforeAll {
   function Start-FakeUpstream {
     # Windows may exclude parts of the range (Hyper-V dynamic exclusions), and production services
     # hold some ports, so scan the whole window the launcher accepts, as the main suite does.
-    foreach ($candidate in 50001..50099) {
+    foreach ($candidate in 50020..50099) {
       $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
       try { $listener.Start(); return $listener } catch { $listener.Stop() }
     }
-    throw 'No bindable loopback test port in 50001-50099.'
+    throw 'No bindable loopback test port in 50020-50099.'
   }
   # Serves one connection on a .NET task (no PowerShell runspace involved) so it can answer while the
   # launcher blocks waiting for the harness: records the first request header and replies 403.

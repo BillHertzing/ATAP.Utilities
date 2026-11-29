@@ -36,11 +36,11 @@ Describe 'Start-AceOutpostMeteredHarness environment selection' -Tag 'Unit' {
     # Pick a port nothing listens on right now (a hard-coded one collided with a concurrent suite
     # during the 0.2.20 promoted run). The listener preflight must then name this resolved port.
     $script:deadPort = $null
-    foreach ($candidate in 50001..50099) {
+    foreach ($candidate in 50020..50099) {
       $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
       try { $probe.Start(); $probe.Stop(); $script:deadPort = $candidate; break } catch { $probe.Stop() }
     }
-    if (-not $script:deadPort) { Set-ItResult -Skipped -Because 'no free loopback port in 50001-50099'; return }
+    if (-not $script:deadPort) { Set-ItResult -Skipped -Because 'no free loopback port in 50020-50099'; return }
     Mock Resolve-AceOutpostInterceptionEnvironment {
       [pscustomobject]@{ Environment = 'QA'; ProxyPort = $script:deadPort; RootPemPath = $script:pem; RootCertificateSha256 = ('A' * 64); RootThumbprint = ('B' * 40); Source = 'Parameter'; MapPath = 'x' }
     }

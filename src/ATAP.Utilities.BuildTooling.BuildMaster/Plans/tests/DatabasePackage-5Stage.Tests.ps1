@@ -1060,6 +1060,24 @@ Describe 'Selected stage fixture forwarding (631)' -Tag 'Unit' {
         Should -Invoke Invoke-Flyway -Times 0 -Exactly -Scope It
     }
 
+    It 'binds exactly the V6 contract fixture sources from the explicit source root' {
+        $stagePath631 = Join-Path $PSScriptRoot '../Invoke-DatabasePackageBuildMasterStage.ps1'
+        $ast631 = [Management.Automation.Language.Parser]::ParseFile($stagePath631, [ref]$null, [ref]$null)
+        $tierFunction631 = @($ast631.FindAll({ param($n)
+                    $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Invoke-DatabasePackageTierRehearsal' }, $true))
+        $tierFunction631.Count | Should -Be 1
+        $files631 = @($tierFunction631[0].FindAll({ param($n)
+                    $n -is [Management.Automation.Language.HashtableAst] -and
+                    @($n.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -ceq 'File' }).Count -eq 1 }, $true) |
+                ForEach-Object { ($_.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -ceq 'File' }).Item2.Extent.Text.Trim("'") })
+        ($files631 -join '|') | Should -BeExactly 'DatabaseSqlConnection.Helpers.ps1|DatabaseSqlCommand.Helpers.ps1|Get-FlywayMigrationChecksum.ps1|Read-RehearsalBoundaryContract.ps1'
+        foreach ($file631 in $files631) {
+            # Test-Path is mocked in this block; check the file system directly.
+            [IO.File]::Exists([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../ATAP.Utilities.DatabaseManagement.Powershell/private/$file631"))) | Should -BeTrue
+        }
+        $tierFunction631[0].Extent.Text | Should -Not -Match 'Invoke-AceCommanderLoginFixtureSequence'
+    }
+
     It 'keeps all fixture keys omitted for generic rehearsal' {
         Invoke-DatabasePackageTierRehearsal -NupkgPath 'D:/ATAPArtifacts/mock631.nupkg' -Application Other -Tier Experimental -BuildId 631 -ConnectionStringSecretName Test.Secret -Confirm:$false | Out-Null
         foreach ($key631 in @('ExpectedSourceDatabaseName', 'LoginFixturePath', 'DecryptFixturePath', 'FixtureContractPath', 'ExpectedPackageName', 'ExpectedPackageVersion', 'FlywayAdditionalArgs')) {

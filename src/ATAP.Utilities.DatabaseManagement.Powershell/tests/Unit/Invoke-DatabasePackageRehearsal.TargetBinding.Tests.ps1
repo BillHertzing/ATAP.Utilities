@@ -4,6 +4,9 @@
 BeforeAll {
   $public = Join-Path $PSScriptRoot '../../public'
   . (Join-Path $public 'Invoke-DatabasePackageRehearsal.ps1')
+  . (Join-Path $PSScriptRoot '../../private/Get-FlywayMigrationChecksum.ps1')
+  . (Join-Path $PSScriptRoot '../../private/Read-RehearsalBoundaryContract.ps1')
+  . (Join-Path $PSScriptRoot 'RehearsalContractFixture.ps1')
   # Future helper interface only: production fixture support is a separate unit.
   function Invoke-FlywayRehearsal {
     [CmdletBinding()]
@@ -13,7 +16,7 @@ BeforeAll {
       [string]$FlywayDataPath, [string]$FlywayTomlPath, [string]$RehearsalDb,
       [string]$DBConnectionStringSecretName, [string]$SqlInstance, [string]$DatabaseHost,
       [string]$LogPath, [string[]]$FlywayAdditionalArgs, [string]$ExpectedSourceDatabaseName,
-      [string]$LoginFixturePath, [string]$DecryptFixturePath,
+      [string]$FixtureContractPath,
       [string]$PackageName, [string]$PackageVersion
     )
     throw 'Unexpected unmocked future helper call'
@@ -124,29 +127,37 @@ Describe 'Package rehearsal explicit expected source routing' -Tag 'Unit' {
 Describe 'Package fixture identity forwarding (599)' -Tag 'Unit' {
   BeforeEach {
     $script:seen599 = $null
-    $script:manifest599 = [pscustomobject]@{ dbChangeUnit = 'Sample.Database'; appVersion = '1.2.3-test' }
+    # A synthetic V6-shaped contract for package 'Sample.Database' on catalog 'Sample'.
+    $script:contract599 = New-SyntheticRehearsalContract -Root (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -MutateContract {
+      param($c) $c.packageId = 'Sample.Database'; $c.sourceDatabaseName = 'Sample'
+    }
+    $null = New-Item -ItemType Directory -Path (Join-Path $script:contract599.PackagePath 'db/seeds') -Force
+    [IO.File]::WriteAllText((Join-Path $script:contract599.PackagePath 'flyway.toml'), '')
+    $script:manifest599 = [pscustomobject]@{ dbChangeUnit = 'Sample.Database'; appVersion = '1.2.3-test'; flywayTargetVersion = '00040'
+      files = @($script:contract599.Names | ForEach-Object { [pscustomobject]@{ kind = 'migration'; path = 'db/migrations/' + $_ } }) }
     $script:fixture599 = @{
-      LoginFixturePath = 'D:/ATAPArtifacts/mock599/Login.sql'
-      DecryptFixturePath = 'D:/ATAPArtifacts/mock599/Decrypt.sql'
+      FixtureContractPath = $script:contract599.ContractPath
       ExpectedSourceDatabaseName = 'Sample'
       ExpectedPackageName = 'Sample.Database'
       ExpectedPackageVersion = '1.2.3-test'
     }
+    $script:package599 = $script:contract599.PackagePath
     Mock Write-PSFMessage {}
-    Mock Test-Path { $true }
-    Mock Expand-DatabaseChangePackage { 'D:/ATAPArtifacts/mock599/expanded' }
+    Mock Expand-DatabaseChangePackage { $script:package599 }
     Mock Remove-Item {}
     Mock Get-DatabasePackageManifest { $script:manifest599 }
     Mock Invoke-FlywayRehearsal {
       $script:seen599 = @{} + $PesterBoundParameters
+    $script:nupkg599 = Join-Path $TestDrive 'mock599.nupkg'; [IO.File]::WriteAllText($script:nupkg599, '')
       [pscustomobject]@{ Success = $true }
     }
   }
 
-  It 'forwards paired paths and exact raw identity without wrapper guard keys' {
-    Invoke-TargetBinding568Fixture $script:fixture599 | Out-Null
-    foreach ($key599 in @('LoginFixturePath', 'DecryptFixturePath')) {
-      $script:seen599[$key599] | Should -BeExactly $script:fixture599[$key599]
+  It 'forwards the contract path and exact raw identity without wrapper guard keys' {
+    Invoke-TargetBinding568Fixture ($script:fixture599 + @{ PackagePath = $script:package599 }) | Out-Null
+    $script:seen599.FixtureContractPath | Should -BeExactly $script:fixture599.FixtureContractPath
+    foreach ($legacyKey599 in @('LoginFixturePath', 'DecryptFixturePath', 'OrganizationFixturePath')) {
+      $script:seen599.ContainsKey($legacyKey599) | Should -BeFalse
     }
     $script:seen599.PackageName | Should -BeExactly 'Sample.Database'
     $script:seen599.PackageVersion | Should -BeExactly '1.2.3-test'
@@ -157,14 +168,13 @@ Describe 'Package fixture identity forwarding (599)' -Tag 'Unit' {
   }
 
   It 'refuses missing explicit opt-in field <Missing>' -ForEach @(
-    @{ Missing = 'LoginFixturePath' }
-    @{ Missing = 'DecryptFixturePath' }
+    @{ Missing = 'FixtureContractPath' }
     @{ Missing = 'ExpectedSourceDatabaseName' }
     @{ Missing = 'ExpectedPackageName' }
     @{ Missing = 'ExpectedPackageVersion' }
   ) {
     $script:fixture599.Remove($Missing)
-    { Invoke-DatabasePackageRehearsal -NupkgPath 'D:/ATAPArtifacts/mock599.nupkg' -BuildId 599 @script:fixture599 -Confirm:$false } |
+    { Invoke-DatabasePackageRehearsal -NupkgPath $script:nupkg599 -BuildId 599 @script:fixture599 -Confirm:$false } |
       Should -Throw '*Fixture rehearsal requires explicit*'
     Should -Invoke Expand-DatabaseChangePackage -Times 0 -Exactly -Scope It
     Should -Invoke Get-DatabasePackageManifest -Times 0 -Exactly -Scope It
@@ -198,34 +208,41 @@ Describe 'Package fixture identity forwarding (599)' -Tag 'Unit' {
     @{ Label = 'version mismatch'; Manifest = [pscustomobject]@{ dbChangeUnit = 'Sample.Database'; appVersion = '1.2.4-test' } }
   ) {
     $script:manifest599 = $Manifest
-    { Invoke-DatabasePackageRehearsal -NupkgPath 'D:/ATAPArtifacts/mock599.nupkg' -BuildId 599 @script:fixture599 -Confirm:$false } |
+    { Invoke-DatabasePackageRehearsal -NupkgPath $script:nupkg599 -BuildId 599 @script:fixture599 -Confirm:$false } |
       Should -Throw '*Fixture package manifest*'
     Should -Invoke Invoke-FlywayRehearsal -Times 0 -Exactly -Scope It
     Should -Invoke Remove-Item -Times 1 -Exactly -Scope It
   }
 
-  It 'requires paths when only package guards are bound' {
-    $script:fixture599.Remove('LoginFixturePath')
-    $script:fixture599.Remove('DecryptFixturePath')
+  It 'requires a contract when only package guards are bound' {
+    $script:fixture599.Remove('FixtureContractPath')
     { Invoke-TargetBinding568Fixture $script:fixture599 } | Should -Throw '*Fixture rehearsal requires explicit*'
     Should -Invoke Get-DatabasePackageManifest -Times 0 -Exactly -Scope It
   }
 
-  It 'does not call the future helper under valid fixture WhatIf' {
-    Invoke-DatabasePackageRehearsal -PackagePath 'D:/ATAPArtifacts/mock599' -BuildId 599 @script:fixture599 -WhatIf
+  It 'reads the contract but does not call the helper under valid fixture WhatIf' {
+    Invoke-DatabasePackageRehearsal -PackagePath $script:package599 -BuildId 599 @script:fixture599 -WhatIf
+    Should -Invoke Get-DatabasePackageManifest -Times 1 -Exactly -Scope It
     Should -Invoke Invoke-FlywayRehearsal -Times 0 -Exactly -Scope It
     Should -Invoke Remove-Item -Times 0 -Exactly -Scope It
   }
 
   It 'refuses malformed manifest even under WhatIf' {
     $script:manifest599 = [pscustomobject]@{ dbChangeUnit = 'Sample.Database' }
-    { Invoke-DatabasePackageRehearsal -PackagePath 'D:/ATAPArtifacts/mock599' -BuildId 599 @script:fixture599 -WhatIf } |
+    { Invoke-DatabasePackageRehearsal -PackagePath $script:package599 -BuildId 599 @script:fixture599 -WhatIf } |
       Should -Throw '*Fixture package manifest*'
     Should -Invoke Invoke-FlywayRehearsal -Times 0 -Exactly -Scope It
   }
 
+  It 'refuses a package that the contract does not admit even under WhatIf' {
+    $script:manifest599.flywayTargetVersion = '00030'
+    { Invoke-DatabasePackageRehearsal -PackagePath $script:package599 -BuildId 599 @script:fixture599 -WhatIf } |
+      Should -Throw '*does not support this manifest migration boundary*'
+    Should -Invoke Invoke-FlywayRehearsal -Times 0 -Exactly -Scope It
+  }
+
   It 'cleans owned expansion after successful forwarding' {
-    Invoke-DatabasePackageRehearsal -NupkgPath 'D:/ATAPArtifacts/mock599.nupkg' -BuildId 599 @script:fixture599 -Confirm:$false | Out-Null
+    Invoke-DatabasePackageRehearsal -NupkgPath $script:nupkg599 -BuildId 599 @script:fixture599 -Confirm:$false | Out-Null
     Should -Invoke Invoke-FlywayRehearsal -Times 1 -Exactly -Scope It
     Should -Invoke Remove-Item -Times 1 -Exactly -Scope It
   }

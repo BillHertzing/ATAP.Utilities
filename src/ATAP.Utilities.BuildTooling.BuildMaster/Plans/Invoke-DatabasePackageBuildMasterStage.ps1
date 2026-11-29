@@ -840,7 +840,9 @@ function Invoke-DatabasePackageTierRehearsal {
         foreach ($fixtureSource in @(
             @{ File = 'DatabaseSqlConnection.Helpers.ps1'; Commands = @('Assert-DatabaseSqlConnectionIsOpen') }
             @{ File = 'DatabaseSqlCommand.Helpers.ps1'; Commands = @('New-DatabaseSqlCommand', 'Invoke-DatabaseSqlQuery') }
-            @{ File = 'Invoke-AceCommanderLoginFixtureSequence.ps1'; Commands = @('Invoke-AceCommanderLoginFixtureSequence') }
+            # V6 rehearsal contract (schemaVersion 2) sources; the pre-V6 Login/Decrypt sequence was retired.
+            @{ File = 'Get-FlywayMigrationChecksum.ps1'; Commands = @('Get-FlywayMigrationChecksum') }
+            @{ File = 'Read-RehearsalBoundaryContract.ps1'; Commands = @('Read-RehearsalBoundaryContract') }
           )) {
           $fixtureSourcePath = Join-Path $fixturePrivateRoot $fixtureSource.File
           if (-not (Test-Path -LiteralPath $fixtureSourcePath -PathType Leaf)) { throw 'Selected fixture source helper is missing.' }

@@ -1,81 +1,49 @@
 {
-  "$comment": "Rehearsal boundary contract for ATAPUtilities.Database. Read by Read-RehearsalBoundaryContract (DatabaseManagement). Each new migration release adds its boundary (and verifier, with its SHA-256) here in the same change. Verifier paths are relative to this folder and must stay inside it.",
-  "schemaVersion": 1,
+  "$comment": "V6 rehearsal boundary contract (schemaVersion 2) for ATAPUtilities.Database. Read by Read-RehearsalBoundaryContract (DatabaseManagement). Every migration in Database/Flyway/SQL is pinned here with its Flyway description and checksum (Get-FlywayMigrationChecksum); each new migration release appends its migrations, one boundary (and verifier with its SHA-256) and, once a tier is deployed there, its admitted baseline, in the same change. Clones holding a refused lineage fingerprint are refused before any Flyway call; a full database reset is the fix. Verifier paths are relative to this folder and must stay inside it. The pre-V6 schemaVersion 1 contract is archived at Archive/Legacy-0.1.26-Pre-V6/RehearsalBoundaries.v1.json.",
+  "schemaVersion": 2,
   "packageId": "ATAPUtilities.Database",
   "sourceDatabaseName": "ATAPUtilities",
-  "floor": {
-    "version": "00140",
-    "migrationCount": 13
+  "lineage": {
+    "name": "V6",
+    "baselineCommit": "218fd4c2d991e3f78a14734d9792be5c0e2f45dd",
+    "admitEmptyDatabase": true
   },
+  "migrations": [
+    { "version": "00010", "script": "V00010__V6_Identity_And_Rule_Core.sql", "description": "V6 Identity And Rule Core", "checksum": 1773073811 },
+    { "version": "00020", "script": "V00020__V6_ExpertSystem_Workflow_And_Materialization.sql", "description": "V6 ExpertSystem Workflow And Materialization", "checksum": 1668672970 },
+    { "version": "00030", "script": "V00030__V6_Tags_And_Dictionary.sql", "description": "V6 Tags And Dictionary", "checksum": -348804069 },
+    { "version": "00031", "script": "V00031__V6_Commander_Identity.sql", "description": "V6 Commander Identity", "checksum": -1902623865 },
+    { "version": "00032", "script": "V00032__V6_Commander_VerifySignIn.sql", "description": "V6 Commander VerifySignIn", "checksum": -659800506 },
+    { "version": "00033", "script": "V00033__V6_Commander_Procedure_Access.sql", "description": "V6 Commander Procedure Access", "checksum": -707619085 },
+    { "version": "00034", "script": "V00034__V6_Active_Account_Enrollment.sql", "description": "V6 Active Account Enrollment", "checksum": -1520201582 }
+  ],
   "boundaries": [
     {
-      "version": "00150",
-      "kind": "Plain",
-      "newMigrations": [
-        "V00150__Add_AISupervisor_CacheTokens.sql"
-      ]
-    },
-    {
-      "version": "00170",
-      "kind": "LoginDecrypt",
-      "newMigrations": [
-        "V00160__Create_AceCommander_Login_Schema_And_Guest.sql",
-        "V00170__Create_ACE_UserInformation_Decrypt_Procedure.sql"
-      ],
+      "version": "00034",
+      "kind": "Baseline",
+      "phaseTag": "V6B",
+      "sessionContextKey": "ATAP.V6Baseline34.ExpectedCatalog",
       "verifiers": [
         {
-          "role": "Login",
-          "path": "AceCommander/Verify_Login_V00160_ExactCatalog.sql",
-          "sha256": "E4B145ADCBD1140ED9599B371537A08855F7160FE968084B5DF1A2B12DB335A5"
-        },
-        {
-          "role": "Decrypt",
-          "path": "AceCommander/Verify_Decrypt_V00170_ExactCatalog.sql",
-          "sha256": "CD79D47FDD8DF818B7C70A6B2FB8183D99C6CD8AC79CFA70E9255442225E0433"
-        }
-      ]
-    },
-    {
-      "version": "00210",
-      "kind": "BeforeAfter",
-      "phaseTag": "210",
-      "sessionContextKey": "ATAP.Organization210.ExpectedCatalog",
-      "newMigrations": [
-        "V00180__Create_Organization_Eligibility_Schema.sql",
-        "V00190__Create_ReadOrganizationEligibility_Procedure.sql",
-        "V00200__Create_Organization_Bootstrap.sql",
-        "V00210__Create_ReadOrganizationProject_Procedure.sql"
-      ],
-      "verifiers": [
-        {
-          "role": "BeforeAfter",
-          "path": "AceCommander/Verify_Organization_V00210.sql",
-          "sha256": "9384234D55151777A72726610B468932CC56679D7C04CF98B8D25952F5CFB12B"
-        }
-      ]
-    },
-    {
-      "version": "00220",
-      "kind": "BeforeAfter",
-      "phaseTag": "220",
-      "sessionContextKey": "ATAP.AceCommanderRole220.ExpectedCatalog",
-      "newMigrations": [
-        "V00220__Create_AceCommander_Role.sql"
-      ],
-      "verifiers": [
-        {
-          "role": "BeforeAfter",
-          "path": "AceCommander/Verify_AceCommanderRole_V00220.sql",
-          "sha256": "6A470B30189D242D3DC2170B68D4A81CF30307EA2B4535FD6EFF8B3864EC7E69"
+          "role": "After",
+          "path": "V6/Verify_V6_Baseline_V00034.sql",
+          "sha256": "968E1952F1A3EA77EC413620722ED2F41E806CE0429FABFD4F294F21213660AF"
         }
       ]
     }
   ],
   "admittedBaselines": [
-    "00140",
-    "00150",
-    "00170",
-    "00210",
-    "00220"
+    "empty",
+    "00034"
+  ],
+  "refusedLineages": [
+    {
+      "name": "ATAPUtilities-Legacy-0.1.26-Pre-V6",
+      "archive": "../Flyway/Archive/ATAPUtilities-Legacy-0.1.26-Pre-V6/SQL",
+      "fingerprints": [
+        { "version": "00010", "checksum": 1708932941 },
+        { "version": "00030", "checksum": -2126084359 }
+      ]
+    }
   ]
 }

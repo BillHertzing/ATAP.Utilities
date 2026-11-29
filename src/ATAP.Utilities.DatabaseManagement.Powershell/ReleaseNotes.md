@@ -21,6 +21,34 @@
   - The rule covers every reset path, because all of them run through `DatabaseProvisioning`:
     `Reset-SprintDatabases`, `Build-DatabaseWithFlyway -Force`, `Rebuild-All-AllInstances`,
     `Rebuild-All` and `Reset-DatabaseLadderTier`.
+- **0.1.28** (same unpublished release) — The rehearsal boundary contract now describes the V6
+  database baseline. The 2026-11-27 rebaseline (`218fd4c2d`) left
+  `Database/Verify/RehearsalBoundaries.json` describing the pre-V6 lineage, so every contract
+  rehearsal refused the V6 package. The ATAPUtilities.Database 0.1.29 Experimental stage stopped
+  there (execution 23082), and 37 module tests failed.
+  - `Read-RehearsalBoundaryContract` reads only contract schemaVersion 2 and refuses
+    schemaVersion 1. The contract names its lineage (`V6`). It pins every migration's script,
+    Flyway description and Flyway checksum, and derives boundary membership from that list. It
+    admits an `empty` baseline (a freshly reset database) and lists refused lineages by checksum
+    fingerprint, proved against the archived scripts. With `-MigrationsPath`, it checks each
+    package file's Flyway checksum against its pin.
+  - New private `Get-FlywayMigrationChecksum` computes Flyway's line-ending-insensitive CRC32.
+    It reproduces all seven Experimental `flyway_schema_history` checksums.
+  - `Invoke-FlywayRehearsal` reads the full history row (version, description, type, script,
+    checksum, success); a missing history table counts as empty. Before any Flyway call, it
+    refuses a clone holding a refused lineage, with a message naming the full database reset as
+    the fix, and any history that is not the exact contract prefix. The new `Baseline` boundary
+    kind runs validate, migrate, validate and then a pinned After verifier
+    (`Database/Verify/V6/Verify_V6_Baseline_V00034.sql`, which checks the exact Commander security
+    surface). A clone already at the boundary gets validate only, then the verifier.
+  - Fixed a strict-mode failure: a boundary without verifiers threw "The property 'Count' cannot
+    be found" under `Set-StrictMode -Version Latest`, the mode the BuildMaster stage runs in.
+    Fixed a `-WhatIf` failure: member-name `ForEach-Object` honoured WhatIf and returned no
+    migration names.
+  - Retired the pre-V6 explicit `LoginFixturePath`, `DecryptFixturePath` and
+    `OrganizationFixturePath` modes, the `LoginDecrypt` kind and the private
+    `Invoke-AceCommanderLoginFixtureSequence`. The archive manifest is
+    `tests/Archive/Legacy-0.1.26-Pre-V6/MANIFEST.md`.
 
 ## sprint-0014
 

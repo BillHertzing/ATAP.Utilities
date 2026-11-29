@@ -60,26 +60,16 @@ function Invoke-DatabasePackageRehearsal {
 .PARAMETER LogPath
     Optional path where the rehearsal result summary is written as JSON.
 
-.PARAMETER LoginFixturePath
-    Explicit Login verifier path; requires DecryptFixturePath, an explicitly bound
-    ExpectedSourceDatabaseName and both exact package expectations. Forwarded unchanged.
-
-.PARAMETER DecryptFixturePath
-    Explicit Decrypt verifier path paired with LoginFixturePath.
-
-.PARAMETER OrganizationFixturePath
-    Explicit V170-to-V210 verifier. Selected only by the immutable manifest's
-    target00210 and exact four organization migration names; older boundaries
-    retain the paired Login/Decrypt flow. No new package is built here.
-
 .PARAMETER FixtureContractPath
-    Absolute path to the rehearsal boundary contract (Database/Verify/RehearsalBoundaries.json).
-    Replaces LoginFixturePath/DecryptFixturePath/OrganizationFixturePath, which must not also be
-    bound. Requires ExpectedSourceDatabaseName, ExpectedPackageName and ExpectedPackageVersion.
-    The manifest migration list must equal the contract boundaries exactly and the manifest
-    flywayTargetVersion must equal the contract head; otherwise the rehearsal is refused before
-    any clone exists. The package version is never a literal: it is ExpectedPackageVersion,
-    which must equal the manifest appVersion.
+    Absolute path to the rehearsal boundary contract (Database/Verify/RehearsalBoundaries.json,
+    schemaVersion 2). This is the only fixture mode (the pre-V6 Login/Decrypt/Organization
+    verifier modes were retired with the V6 rebaseline). Requires ExpectedSourceDatabaseName,
+    ExpectedPackageName and ExpectedPackageVersion. The manifest migration list must equal the
+    contract migrations through a boundary, the package db\migrations folder must hold exactly
+    those files with their pinned Flyway checksums, and the manifest flywayTargetVersion must
+    equal the contract head; otherwise the rehearsal is refused before any clone exists. The
+    package version is never a literal: it is ExpectedPackageVersion, which must equal the
+    manifest appVersion.
 
 .PARAMETER ExpectedPackageName
     Actual nonempty trim-exact string expected in raw manifest dbChangeUnit.
@@ -155,9 +145,6 @@ function Invoke-DatabasePackageRehearsal {
     [Parameter(Mandatory = $false)]
     [string]$ExpectedSourceDatabaseName,
 
-    [string]$LoginFixturePath,
-    [string]$DecryptFixturePath,
-    [string]$OrganizationFixturePath,
     [string]$FixtureContractPath,
     [object]$ExpectedPackageName,
     [object]$ExpectedPackageVersion
@@ -167,24 +154,13 @@ function Invoke-DatabasePackageRehearsal {
     $fn = 'Invoke-DatabasePackageRehearsal'
     $mn = 'ATAP.Utilities.DatabaseManagement.Powershell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering $fn" -Tag 'Trace'
-    $fixtureRequested = $PSBoundParameters.ContainsKey('LoginFixturePath') -or
-      $PSBoundParameters.ContainsKey('DecryptFixturePath') -or
-      $PSBoundParameters.ContainsKey('OrganizationFixturePath') -or
-      $PSBoundParameters.ContainsKey('FixtureContractPath') -or
+    $fixtureRequested = $PSBoundParameters.ContainsKey('FixtureContractPath') -or
       $PSBoundParameters.ContainsKey('ExpectedPackageName') -or
       $PSBoundParameters.ContainsKey('ExpectedPackageVersion')
-    $contractRequested = $PSBoundParameters.ContainsKey('FixtureContractPath')
-    if ($contractRequested -and ($PSBoundParameters.ContainsKey('LoginFixturePath') -or
-        $PSBoundParameters.ContainsKey('DecryptFixturePath') -or $PSBoundParameters.ContainsKey('OrganizationFixturePath'))) {
-      throw 'Contract rehearsal derives its verifier paths from the contract; do not also pass Login, Decrypt or Organization fixture paths.'
-    }
+    # The contract is the only fixture mode; package expectations without it are refused below.
+    $contractRequested = $fixtureRequested
     if ($fixtureRequested) {
-      $requiredFixtureParameters = if ($contractRequested) {
-        @('FixtureContractPath', 'ExpectedSourceDatabaseName', 'ExpectedPackageName', 'ExpectedPackageVersion')
-      }
-      else {
-        @('LoginFixturePath', 'DecryptFixturePath', 'ExpectedSourceDatabaseName', 'ExpectedPackageName', 'ExpectedPackageVersion')
-      }
+      $requiredFixtureParameters = @('FixtureContractPath', 'ExpectedSourceDatabaseName', 'ExpectedPackageName', 'ExpectedPackageVersion')
       foreach ($fixtureParameter in $requiredFixtureParameters) {
         $fixtureValue = $PSBoundParameters[$fixtureParameter]
         if (-not $PSBoundParameters.ContainsKey($fixtureParameter) -or $fixtureValue -isnot [string] -or
@@ -197,12 +173,14 @@ function Invoke-DatabasePackageRehearsal {
         if (-not [IO.Path]::IsPathFullyQualified($FixtureContractPath)) {
           throw 'Contract rehearsal requires an absolute FixtureContractPath.'
         }
-        # Bind the sibling private loader when absent or module-backed; no installed fallback.
-        $contractCommand = Get-Command Read-RehearsalBoundaryContract -CommandType Function -ErrorAction SilentlyContinue
-        if ($null -eq $contractCommand -or -not [string]::IsNullOrEmpty($contractCommand.ModuleName)) {
-          . (Join-Path (Split-Path -Parent $PSScriptRoot) 'private/Read-RehearsalBoundaryContract.ps1')
+        # Bind the sibling private sources when absent or module-backed; no installed fallback.
+        foreach ($contractSource in @('Get-FlywayMigrationChecksum', 'Read-RehearsalBoundaryContract')) {
+          $contractCommand = Get-Command $contractSource -CommandType Function -ErrorAction SilentlyContinue
+          if ($null -eq $contractCommand -or -not [string]::IsNullOrEmpty($contractCommand.ModuleName)) {
+            . (Join-Path (Split-Path -Parent $PSScriptRoot) "private/$contractSource.ps1")
+          }
+          $null = Get-Command $contractSource -CommandType Function -ErrorAction Stop
         }
-        $null = Get-Command Read-RehearsalBoundaryContract -CommandType Function -ErrorAction Stop
       }
     }
   }
@@ -252,41 +230,20 @@ function Invoke-DatabasePackageRehearsal {
         }
       }
 
-      $organizationRequested = $false
       if ($contractRequested) {
-        # Contract mode: the manifest must be exactly the contract's boundary migrations and its
-        # declared target must be the contract head. No migration boundary is a literal here.
+        # Contract mode: the manifest must be exactly the contract's migrations through a boundary,
+        # the package files must carry the pinned Flyway checksums, and the declared target must
+        # be the contract head. No migration boundary is a literal here.
         $manifestMigrationNames = @($manifest.files | Where-Object kind -CEQ 'migration' | ForEach-Object { [IO.Path]::GetFileName([string]$_.path) })
         if ($manifestMigrationNames.Count -eq 0) { throw 'Contract rehearsal requires manifest migration entries.' }
-        $boundaryContract = Read-RehearsalBoundaryContract -Path $FixtureContractPath -MigrationNames $manifestMigrationNames -ErrorAction Stop
+        $contractMigrationsPath = [IO.Path]::GetFullPath((Join-Path $expandedPath 'db\migrations'))
+        $boundaryContract = Read-RehearsalBoundaryContract -Path $FixtureContractPath -MigrationNames $manifestMigrationNames `
+          -MigrationsPath $contractMigrationsPath -ErrorAction Stop
         if ($boundaryContract.PackageId -cne $ExpectedPackageName -or $boundaryContract.SourceDatabaseName -cne $ExpectedSourceDatabaseName) {
           throw 'Contract rehearsal package or source catalog does not match the rehearsal boundary contract.'
         }
         if ($manifest.PSObject.Properties.Name -notcontains 'flywayTargetVersion' -or
             [string]$manifest.flywayTargetVersion -cne $boundaryContract.TargetVersion) {
-          throw 'Selected fixture rehearsal does not support this manifest migration boundary.'
-        }
-      }
-      elseif ($fixtureRequested -and ($PSBoundParameters.ContainsKey('OrganizationFixturePath') -or
-          $manifest.PSObject.Properties.Name -contains 'flywayTargetVersion')) {
-        $target = [string]$manifest.flywayTargetVersion
-        if ($target -ceq '00210') {
-          if ($ExpectedPackageName -cne 'ATAPUtilities.Database' -or $ExpectedSourceDatabaseName -cne 'ATAPUtilities' -or
-              [string]::IsNullOrWhiteSpace($OrganizationFixturePath) -or
-              -not [IO.Path]::IsPathFullyQualified($OrganizationFixturePath)) {
-            throw 'Organization rehearsal requires its exact package/catalog and absolute verifier path.'
-          }
-          $expectedNew = @('V00180__Create_Organization_Eligibility_Schema.sql',
-            'V00190__Create_ReadOrganizationEligibility_Procedure.sql',
-            'V00200__Create_Organization_Bootstrap.sql', 'V00210__Create_ReadOrganizationProject_Procedure.sql')
-          $migrationNames = @($manifest.files | Where-Object kind -EQ 'migration' | ForEach-Object { [IO.Path]::GetFileName($_.path) })
-          $newNames = @($migrationNames | Where-Object { $_ -cmatch '^V00(180|190|200|210)__' } | Sort-Object)
-          if ($migrationNames.Count -ne 20 -or ($newNames -join '|') -cne ($expectedNew -join '|')) {
-            throw 'Organization rehearsal requires the sixteen predecessors and exact four V180-V210 migrations.'
-          }
-          $organizationRequested = $true
-        }
-        elseif ($target -cnotin @('00160', '00170')) {
           throw 'Selected fixture rehearsal does not support this manifest migration boundary.'
         }
       }
@@ -336,18 +293,7 @@ function Invoke-DatabasePackageRehearsal {
         if ($PSBoundParameters.ContainsKey('FlywayAdditionalArgs')) { $rehearsalParams['FlywayAdditionalArgs'] = $FlywayAdditionalArgs }
         if ($PSBoundParameters.ContainsKey('ExpectedSourceDatabaseName')) { $rehearsalParams['ExpectedSourceDatabaseName'] = $ExpectedSourceDatabaseName }
         if ($fixtureRequested) {
-          if ($contractRequested) {
-            $rehearsalParams['FixtureContractPath'] = $FixtureContractPath
-          }
-          elseif ($organizationRequested) {
-            $rehearsalParams['OrganizationFixturePath'] = $OrganizationFixturePath
-            $rehearsalParams['LoginFixturePath'] = $LoginFixturePath
-            $rehearsalParams['DecryptFixturePath'] = $DecryptFixturePath
-          }
-          else {
-            $rehearsalParams['LoginFixturePath'] = $LoginFixturePath
-            $rehearsalParams['DecryptFixturePath'] = $DecryptFixturePath
-          }
+          $rehearsalParams['FixtureContractPath'] = $FixtureContractPath
           $rehearsalParams['PackageName'] = $manifest.dbChangeUnit
           $rehearsalParams['PackageVersion'] = $manifest.appVersion
         }

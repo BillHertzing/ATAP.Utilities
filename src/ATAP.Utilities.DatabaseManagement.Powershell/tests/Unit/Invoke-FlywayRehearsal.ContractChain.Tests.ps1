@@ -1,7 +1,8 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.2.0' }
-# Contract-mode rehearsal chain (Impl-Rehearsal-Parameterize, Phase A). Offline: every resolver, SQL,
-# copy and Flyway boundary is mocked or replaced by a recording double. The real committed contract
-# (Database/Verify/RehearsalBoundaries.json) and its pinned verifier files are used.
+# Contract-mode rehearsal chain (schemaVersion 2, V6). Offline: every resolver, SQL, copy and Flyway
+# boundary is mocked or replaced by a recording double. A synthetic contract (RehearsalContractFixture.ps1)
+# exercises every boundary kind (Baseline, Plain, BeforeAfter), the empty baseline and the refused
+# lineage independently of the repository's real migrations. One case runs the real committed contract.
 BeforeAll {
   $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
   $public = Join-Path $repositoryRoot 'src/ATAP.Utilities.DatabaseManagement.Powershell/public'
@@ -9,7 +10,9 @@ BeforeAll {
   Import-Module PSFramework -ErrorAction Stop
   . (Join-Path $private 'DatabaseSqlConnection.Helpers.ps1')
   . (Join-Path $private 'DatabaseSqlCommand.Helpers.ps1')
+  . (Join-Path $private 'Get-FlywayMigrationChecksum.ps1')
   . (Join-Path $private 'Read-RehearsalBoundaryContract.ps1')
+  . (Join-Path $PSScriptRoot 'RehearsalContractFixture.ps1')
   foreach ($file in @('Resolve-DatabaseSqlConnection.ps1', 'Invoke-FlywayRehearsal.ps1')) { . (Join-Path $public $file) }
   function Connect-DbaInstance { param($SqlInstance, [switch]$TrustServerCertificate, [switch]$AllowTrustServerCertificate) throw 'Unmocked connection forbidden' }
   function Copy-DbaDatabase { [CmdletBinding(SupportsShouldProcess)] param($Source, $Destination, $Database, $NewName, [switch]$BackupRestore, $SharedPath, [switch]$WithReplace, [switch]$Force, [switch]$EnableException) throw 'Unmocked copy forbidden' }
@@ -26,33 +29,18 @@ BeforeAll {
     $target = @($FlywayAdditionalArgs | Where-Object { $_ -like '-target=*' })
     if ($FlywayCommand -ceq 'migrate' -and $target.Count -eq 1 -and $script:fault -cne 'MigrateLeavesHistory') {
       $version = $target[0].Substring(8)
-      $script:historyCount = @($script:versions | Where-Object { [string]::CompareOrdinal($_, $version) -le 0 }).Count
+      $script:historyCount = @($script:pins | Where-Object { [string]::CompareOrdinal($_.Version, $version) -le 0 }).Count
     }
     if ($script:fault -ceq "SessionChangeOn$FlywayCommand") { $SqlConnection.ClientConnectionId = [guid]::NewGuid() }
     [pscustomobject]@{ Success = ($script:fault -cne "Fail$FlywayCommand") }
   }
-  function Invoke-AceCommanderLoginFixtureSequence {
-    [CmdletBinding(SupportsShouldProcess)]
-    param([object]$SqlConnection, $LoginFixturePath, $DecryptFixturePath, [hashtable]$FlywayParameters,
-      [string]$LoginFixtureSha256, [string]$DecryptFixtureSha256)
-    $script:events.Add('LoginDecrypt')
-    $script:sequenceSeen = @{ Verifier = $SqlConnection; Login = $LoginFixturePath; Decrypt = $DecryptFixturePath
-      LoginSha = $LoginFixtureSha256; DecryptSha = $DecryptFixtureSha256; Parameters = $FlywayParameters.Clone() }
-    $script:historyCount = @($script:versions | Where-Object { [string]::CompareOrdinal($_, '00170') -le 0 }).Count
-    [pscustomobject]@{ Success = $true; CompletedPhases = @('before160', 'migrate00160', 'after160', 'before170', 'migrate00170', 'after170') }
-  }
-  $script:contractPath = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
-  $script:allNames = @(Get-ChildItem -LiteralPath (Join-Path $repositoryRoot 'Database/Flyway/SQL') -Filter 'V*.sql' -File | ForEach-Object Name | Sort-Object)
-  $script:historyQuery = 'SELECT [version], [success] FROM dbo.flyway_schema_history ORDER BY [installed_rank];'
-  function Set-PackageMigrations([string[]]$Names) {
-    $folder = Join-Path $TestDrive ('migrations-' + [guid]::NewGuid().ToString('N'))
-    $null = New-Item -ItemType Directory -Path $folder
-    foreach ($name in $Names) { [IO.File]::WriteAllText((Join-Path $folder $name), '') }
-    $script:versions = @($Names | Sort-Object | ForEach-Object { $_.Substring(1, 5) })
-    $script:parameters.FlywaySqlMigrationsPath = $folder
-  }
   function Set-Baseline([string]$Version) {
-    $script:historyCount = @($script:versions | Where-Object { [string]::CompareOrdinal($_, $Version) -le 0 }).Count
+    $script:historyCount = if ($Version -ceq 'empty') { 0 } else { @($script:pins | Where-Object { [string]::CompareOrdinal($_.Version, $Version) -le 0 }).Count }
+  }
+  function Set-PackageNames([string[]]$Names) {
+    foreach ($file in @(Get-ChildItem -LiteralPath $script:fixture.MigrationsPath -File)) {
+      if ($file.Name -cnotin $Names) { Remove-Item -LiteralPath $file.FullName }
+    }
   }
 }
 
@@ -60,10 +48,12 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
   BeforeEach {
     $script:oldStaging = [Environment]::GetEnvironmentVariable('ATAP_DATABASE_PACKAGE_STAGING_ROOT', 'Process')
     $env:ATAP_DATABASE_PACKAGE_STAGING_ROOT = $TestDrive
+    $script:fixture = New-SyntheticRehearsalContract -Root (Join-Path $TestDrive ([guid]::NewGuid().ToString('N')))
+    $script:pins = @($script:fixture.Pins)
     $script:events = [Collections.Generic.List[string]]::new()
     $script:flywayCalls = [Collections.Generic.List[object]]::new()
     $script:boundKeys = [Collections.Generic.List[string]]::new()
-    $script:fault = ''; $script:present = $false; $script:sequenceSeen = $null; $script:historyFault = ''
+    $script:fault = ''; $script:present = $false; $script:historyFault = ''; $script:historyAbsent = $false
     $script:master = [pscustomobject]@{ State = 'Open'; DataSource = 'synthetic' }
     $script:master | Add-Member ScriptMethod get_ConnectionString { 'Data Source=synthetic;Initial Catalog=master;Integrated Security=True' }
     $script:master | Add-Member ScriptMethod Close { $script:events.Add('MasterClose') }
@@ -73,17 +63,15 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
     $script:verifier | Add-Member ScriptMethod Open { $this.State = 'Open'; $script:events.Add('Open') }
     $script:verifier | Add-Member ScriptMethod Close { $this.State = 'Closed'; $script:events.Add('Close') }
     $script:verifier | Add-Member ScriptMethod Dispose { $script:events.Add('Dispose') }
-    $package = Join-Path $TestDrive 'package'
+    $package = $script:fixture.PackagePath
     $script:parameters = @{ Application = 'ATAPUtilities'; BuildId = '1700'; SourceDatabaseName = 'ATAPUtilities'
-      ExpectedSourceDatabaseName = 'ATAPUtilities'; FixtureContractPath = $script:contractPath
+      ExpectedSourceDatabaseName = 'ATAPUtilities'; FixtureContractPath = $script:fixture.ContractPath
       PackageName = 'ATAPUtilities.Database'; PackageVersion = 'synthetic-param-1700'; FlywayBasePath = $package
-      FlywaySqlMigrationsPath = ''; FlywayDataPath = (Join-Path $package 'db/seeds')
+      FlywaySqlMigrationsPath = $script:fixture.MigrationsPath; FlywayDataPath = (Join-Path $package 'db/seeds')
       FlywayTomlPath = (Join-Path $package 'flyway.toml'); FlywayAdditionalArgs = @('-defaultSchema=dbo', '-table=flyway_schema_history'); Confirm = $false }
-    Set-PackageMigrations $script:allNames
-    Set-Baseline '00210'
+    Set-Baseline '00020'
     Mock Write-PSFMessage {}
     Mock Resolve-DatabaseSqlConnection { [pscustomobject]@{ Connection = $script:master; IsCallerOwned = $true } }
-    Mock Test-Path { $true }
     Mock Connect-DbaInstance { 'synthetic-instance' }
     Mock Copy-DbaDatabase { $script:events.Add('Copy') }
     Mock Invoke-DatabaseSqlNonQuery { $script:events.Add('Drop'); 0 }
@@ -99,18 +87,26 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
     }
     Mock Invoke-DatabaseSqlQuery {
       if ($null -ne $Parameters -and $Parameters.ContainsKey('CloneName')) { return [pscustomobject]@{ Absent = [int](-not $script:present) } }
-      if ($CommandText -ceq $script:historyQuery) {
+      if ($CommandText.Contains("OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL")) {
         $script:events.Add('History')
-        $rows = @($script:versions | Select-Object -First $script:historyCount | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } })
-        if ($script:historyFault -ceq 'WrongVersion' -and $rows.Count -gt 13) { $rows[13].version = '00145' }
-        if ($script:historyFault -ceq 'FailedRow' -and $rows.Count -gt 0) { $rows[-1].success = $false }
+        if ($script:historyAbsent) { return @() }
+        $rows = @(New-SyntheticHistoryRows -Pins $script:pins -Count $script:historyCount)
+        switch ($script:historyFault) {
+          'WrongVersion' { $rows[1].version = '00025' }
+          'FailedRow' { $rows[-1].success = $false }
+          'WrongChecksum' { $rows[0].checksum = $rows[0].checksum + 1 }
+          'WrongDescription' { $rows[0].description = 'Other' }
+          'BaselineType' { $rows[0].type = 'BASELINE' }
+          'NullChecksum' { $rows[0].checksum = [DBNull]::Value }
+          'RefusedLineage' { $rows[0].checksum = $script:fixture.LegacyChecksum; $rows[0].description = 'Syn Legacy One'; $rows[0].script = 'V00010__Syn_Legacy_One.sql' }
+        }
         return $rows
       }
       $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' }
         elseif ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';")) { 'After' }
         else { throw 'Unexpected query' }
-      $tag = if ($CommandText.Contains("SESSION_CONTEXT(N'ATAP.Organization210.ExpectedCatalog')")) { '210' }
-        elseif ($CommandText.Contains("SESSION_CONTEXT(N'ATAP.AceCommanderRole220.ExpectedCatalog')")) { '220' }
+      $tag = if ($CommandText.Contains("SESSION_CONTEXT(N'ATAP.SynBase.ExpectedCatalog')")) { 'SB' }
+        elseif ($CommandText.Contains("SESSION_CONTEXT(N'ATAP.SynBA.ExpectedCatalog')")) { '40' }
         else { throw 'Unexpected verifier text' }
       $script:events.Add("$phase$tag")
       if ($script:fault -ceq "WrongMarker$phase$tag") { return [pscustomobject]@{ FixturePhase = "$phase" + '999' } }
@@ -123,120 +119,120 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
     [Environment]::SetEnvironmentVariable('ATAP_DATABASE_PACKAGE_STAGING_ROOT', $value, 'Process')
   }
 
-  Context 'admitted baselines for the 0.1.26-shaped package (head 00220)' {
-    It 'walks 00210 then 00220 from a twenty-row V210 clone (the 0.1.26 tier state)' {
+  Context 'admitted baselines' {
+    It 'walks Baseline, Plain and BeforeAfter from an empty clone (empty history table)' {
+      Set-Baseline 'empty'
       $result = Invoke-FlywayRehearsal @script:parameters
       $result.Success | Should -BeTrue
-      $result.FlywayResult.BaselineVersion | Should -BeExactly '00210'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00220'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'before210,validate,migrate210,validate,after210,before220,validate,migrate220,validate,after220'
-      ($script:events -join '|') | Should -BeExactly ('Copy|Open|History|Before210|validate|migrate|validate|After210|History|' +
-        'Before220|validate|migrate|validate|After220|History|Close|Dispose|Drop')
-      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.Organization210.ExpectedCatalog|ATAP.AceCommanderRole220.ExpectedCatalog'
-      $script:flywayCalls.Count | Should -Be 6
-      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00210|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00210'
-      ($script:flywayCalls[2].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00210|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[3].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00220|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[4].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00220'
-      ($script:flywayCalls[5].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00220|-ignoreMigrationPatterns='
-      foreach ($call in $script:flywayCalls) {
-        $call.ExpectedDatabaseName | Should -BeExactly 'ATAPUtilities-rehearsal-1700'
-        $call.PackageVersion | Should -BeExactly 'synthetic-param-1700'
-        [object]::ReferenceEquals($call.SqlConnection, $script:verifier) | Should -BeTrue
+      $result.FlywayResult.BaselineVersion | Should -BeExactly 'empty'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00040'
+      $result.FlywayResult.Lineage | Should -BeExactly 'SynV6'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly ('validate,migrateSB,validate,afterSB,' +
+        'validate,migrate30,validate,before40,validate,migrate40,validate,after40')
+      ($script:events -join '|') | Should -BeExactly ('Copy|Open|History|validate|migrate|validate|AfterSB|History|' +
+        'validate|migrate|validate|History|Before40|validate|migrate|validate|After40|History|Close|Dispose|Drop')
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.SynBase.ExpectedCatalog|ATAP.SynBA.ExpectedCatalog'
+      $script:flywayCalls.Count | Should -Be 9
+      $expected = @(
+        '-target=00020|-ignoreMigrationPatterns=*:pending', '-target=00020', '-target=00020|-ignoreMigrationPatterns=*:pending',
+        '-target=00030|-ignoreMigrationPatterns=*:pending', '-target=00030', '-target=00030|-ignoreMigrationPatterns=*:pending',
+        '-target=00040|-ignoreMigrationPatterns=*:pending', '-target=00040', '-target=00040|-ignoreMigrationPatterns=')
+      for ($i = 0; $i -lt 9; $i++) {
+        ($script:flywayCalls[$i].Arguments -join '|') | Should -BeExactly ('-defaultSchema=dbo|-table=flyway_schema_history|' + $expected[$i])
+        $script:flywayCalls[$i].ExpectedDatabaseName | Should -BeExactly 'ATAPUtilities-rehearsal-1700'
+        $script:flywayCalls[$i].PackageVersion | Should -BeExactly 'synthetic-param-1700'
+        [object]::ReferenceEquals($script:flywayCalls[$i].SqlConnection, $script:verifier) | Should -BeTrue
       }
       Should -Invoke Copy-DbaDatabase -Times 1 -Exactly -ParameterFilter { -not $WithReplace -and -not $Force }
       Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly
     }
-    It 're-verifies only 00220 from an already-V220 (twenty-one-row) clone' {
-      Set-Baseline '00220'
-      $result = Invoke-FlywayRehearsal @script:parameters
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'before220,validate,migrate220,validate,after220'
-      $script:flywayCalls.Count | Should -Be 3
-      @($script:flywayCalls | Where-Object { $_.Arguments -contains '-target=00210' }).Count | Should -Be 0
-    }
-    It 'walks 00210 and 00220 from a sixteen-row V170 clone without the Login/Decrypt sequence' {
-      Set-Baseline '00170'
-      $result = Invoke-FlywayRehearsal @script:parameters
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'before210,validate,migrate210,validate,after210,before220,validate,migrate220,validate,after220'
-      $script:sequenceSeen | Should -BeNullOrEmpty
-    }
-    It 'runs the pinned Login/Decrypt sequence with contract paths and pins from a fourteen-row V150 clone' {
-      Set-Baseline '00150'
-      $result = Invoke-FlywayRehearsal @script:parameters
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly ('before160,migrate00160,after160,before170,migrate00170,after170,' +
-        'before210,validate,migrate210,validate,after210,before220,validate,migrate220,validate,after220')
-      $script:sequenceSeen.Login | Should -BeExactly ([IO.Path]::GetFullPath((Join-Path $repositoryRoot 'Database/Verify/AceCommander/Verify_Login_V00160_ExactCatalog.sql')))
-      $script:sequenceSeen.Decrypt | Should -BeExactly ([IO.Path]::GetFullPath((Join-Path $repositoryRoot 'Database/Verify/AceCommander/Verify_Decrypt_V00170_ExactCatalog.sql')))
-      $script:sequenceSeen.LoginSha | Should -BeExactly 'E4B145ADCBD1140ED9599B371537A08855F7160FE968084B5DF1A2B12DB335A5'
-      $script:sequenceSeen.DecryptSha | Should -BeExactly 'CD79D47FDD8DF818B7C70A6B2FB8183D99C6CD8AC79CFA70E9255442225E0433'
-      [object]::ReferenceEquals($script:sequenceSeen.Verifier, $script:verifier) | Should -BeTrue
-      ($script:sequenceSeen.Parameters.FlywayAdditionalArgs -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history'
-      $script:sequenceSeen.Parameters.PackageVersion | Should -BeExactly 'synthetic-param-1700'
-    }
-    It 'migrates a thirteen-row V140 clone to V150 first (Plain boundary, pending ignored on all three calls)' {
-      Set-Baseline '00140'
-      $result = Invoke-FlywayRehearsal @script:parameters
-      (@($result.FlywayResult.CompletedPhases)[0..2] -join ',') | Should -BeExactly 'validate150,migrate150,validate150'
-      foreach ($call in $script:flywayCalls[0..2]) {
-        ($call.Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00150|-ignoreMigrationPatterns=*:pending'
+    It 'admits an absent history table as the empty baseline' {
+      $script:historyAbsent = $true
+      Set-PackageNames @('V00010__Syn_One.sql', 'V00020__Syn_Two.sql')
+      # After the first (absent) read, the double reports the migrated history.
+      $script:readCount = 0
+      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.Contains("OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL") } {
+        $script:readCount++
+        $script:events.Add('History')
+        if ($script:readCount -eq 1) { return @() }
+        @(New-SyntheticHistoryRows -Pins $script:pins -Count $script:historyCount)
       }
-      $script:events | Should -Contain 'LoginDecrypt'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00220'
-    }
-  }
-
-  Context 'a 0.1.25-shaped package (head 00210) keeps the legacy argument shape' {
-    It 'runs only the final 00210 boundary with the exact legacy Flyway arguments' {
-      Set-PackageMigrations @($script:allNames | Where-Object { $_ -notlike 'V00220__*' })
-      Set-Baseline '00210'
+      Set-Baseline 'empty'
       $result = Invoke-FlywayRehearsal @script:parameters
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'before210,validate,migrate210,validate,after210'
-      ($script:flywayCalls.Arguments | ForEach-Object { $_ }) | Should -Not -Contain '-target=00220'
-      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00210|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00210'
-      ($script:flywayCalls[2].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00210|-ignoreMigrationPatterns='
+      $result.FlywayResult.BaselineVersion | Should -BeExactly 'empty'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,migrateSB,validate,afterSB'
+      ($script:flywayCalls[2].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00020|-ignoreMigrationPatterns='
+    }
+    It 're-verifies a clone already at the Baseline target with validate only (nothing pending)' {
+      Set-PackageNames @('V00010__Syn_One.sql', 'V00020__Syn_Two.sql')
+      Set-Baseline '00020'
+      $result = Invoke-FlywayRehearsal @script:parameters
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterSB'
+      $script:flywayCalls.Count | Should -Be 1
+      $script:flywayCalls[0].Command | Should -BeExactly 'validate'
+      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00020|-ignoreMigrationPatterns='
+      ($script:events -join '|') | Should -BeExactly 'Copy|Open|History|validate|AfterSB|History|Close|Dispose|Drop'
+    }
+    It 're-verifies the Baseline with pending ignored when later boundaries follow, then walks them' {
+      Set-Baseline '00020'
+      $result = Invoke-FlywayRehearsal @script:parameters
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterSB,validate,migrate30,validate,before40,validate,migrate40,validate,after40'
+      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00020|-ignoreMigrationPatterns=*:pending'
+    }
+    It 'walks only 00040 from a 00030 clone' {
+      Set-Baseline '00030'
+      $result = Invoke-FlywayRehearsal @script:parameters
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'before40,validate,migrate40,validate,after40'
+      $script:boundKeys -join '|' | Should -BeExactly 'ATAP.SynBA.ExpectedCatalog'
+    }
+    It 're-verifies only the BeforeAfter boundary from an already-00040 clone' {
+      Set-Baseline '00040'
+      $result = Invoke-FlywayRehearsal @script:parameters
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'before40,validate,migrate40,validate,after40'
+      $script:flywayCalls.Count | Should -Be 3
     }
   }
 
   Context 'fail-closed history and verifier faults (clone always cleaned)' {
+    It 'refuses a clone holding the refused lineage before any Flyway call, naming the full reset' {
+      $script:historyFault = 'RefusedLineage'
+      { Invoke-FlywayRehearsal @script:parameters } | Should -Throw "*refused lineage 'SynLegacy'*full database reset is required*"
+      $script:flywayCalls.Count | Should -Be 0
+      ($script:events | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|Drop'
+    }
     It 'refuses an unadmitted <Label> before any Flyway call' -ForEach @(
-      @{ Label = 'nineteen-row (V200) clone'; Version = '00200' }
-      @{ Label = 'fifteen-row (V160) clone'; Version = '00160' }
-      @{ Label = 'twelve-row (V130) clone'; Version = '00130' }
+      @{ Label = 'one-row (00010) clone'; Count = 1 }
+      @{ Label = 'beyond-head clone'; Count = 5 }
     ) {
-      Set-Baseline $Version
+      $script:historyCount = $Count
+      if ($Count -gt 4) { $script:pins = @($script:pins) + [pscustomobject]@{ Version = '00050'; Script = 'V00050__Syn_Five.sql'; Description = 'Syn Five'; Checksum = 5 } }
       { Invoke-FlywayRehearsal @script:parameters } | Should -Throw '*admitted clone baseline*'
       $script:flywayCalls.Count | Should -Be 0
       ($script:events | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|Drop'
     }
-    It 'refuses a clone history beyond the package head' {
-      Set-PackageMigrations @($script:allNames | Where-Object { $_ -notlike 'V00220__*' })
-      $script:historyCount = 21
-      $script:versions = @($script:versions) + '00220'
-      { Invoke-FlywayRehearsal @script:parameters } | Should -Throw '*admitted clone baseline*'
-      $script:flywayCalls.Count | Should -Be 0
-    }
-    It 'refuses a <Fault> predecessor history before any Flyway call' -ForEach @(@{ Fault = 'WrongVersion' }, @{ Fault = 'FailedRow' }) {
+    It 'refuses a <Fault> predecessor history before any Flyway call' -ForEach @(
+      @{ Fault = 'WrongVersion' }, @{ Fault = 'FailedRow' }, @{ Fault = 'WrongChecksum' }
+      @{ Fault = 'WrongDescription' }, @{ Fault = 'BaselineType' }, @{ Fault = 'NullChecksum' }
+    ) {
       $script:historyFault = $Fault
-      { Invoke-FlywayRehearsal @script:parameters } | Should -Throw '*exact successful predecessor versions*'
+      { Invoke-FlywayRehearsal @script:parameters } | Should -Throw '*exact successful predecessor history*'
       $script:flywayCalls.Count | Should -Be 0
       ($script:events | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|Drop'
     }
     It 'stops at <Fault> without running later boundaries' -ForEach @(
-      @{ Fault = 'WrongMarkerBefore210'; Expect = '*00210 predecessor verification failed*' }
-      @{ Fault = 'WrongMarkerAfter220'; Expect = '*00220 post-state verification failed*' }
-      @{ Fault = 'Failvalidate'; Expect = '*00210 validate failed*' }
-      @{ Fault = 'Failmigrate'; Expect = '*00210 migrate failed*' }
-      @{ Fault = 'MigrateLeavesHistory'; Expect = '*00210 must leave exact successful history through 00210*' }
-      @{ Fault = 'SessionChangeOnmigrate'; Expect = '*verifier session changed*' }
+      @{ Fault = 'WrongMarkerAfterSB'; Expect = '*00020 post-state verification failed*'; Baseline = 'empty'; NotSeen = 'Before40' }
+      @{ Fault = 'WrongMarkerBefore40'; Expect = '*00040 predecessor verification failed*'; Baseline = '00030'; NotSeen = 'After40' }
+      @{ Fault = 'WrongMarkerAfter40'; Expect = '*00040 post-state verification failed*'; Baseline = '00030'; NotSeen = '' }
+      @{ Fault = 'Failvalidate'; Expect = '*00020 validate failed*'; Baseline = 'empty'; NotSeen = 'AfterSB' }
+      @{ Fault = 'Failmigrate'; Expect = '*00020 migrate failed*'; Baseline = 'empty'; NotSeen = 'AfterSB' }
+      @{ Fault = 'MigrateLeavesHistory'; Expect = '*00020 must leave exact successful history through 00020*'; Baseline = 'empty'; NotSeen = 'Before40' }
+      @{ Fault = 'SessionChangeOnmigrate'; Expect = '*verifier session changed*'; Baseline = 'empty'; NotSeen = 'AfterSB' }
     ) {
-      # From a V170 clone the 00210 migrate must advance history (at a V210 baseline it is a no-op).
-      if ($Fault -ceq 'MigrateLeavesHistory') { Set-Baseline '00170' }
+      Set-Baseline $Baseline
       $script:fault = $Fault
       { Invoke-FlywayRehearsal @script:parameters } | Should -Throw $Expect
       ($script:events | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|Drop'
-      if ($Fault -cne 'WrongMarkerAfter220') { $script:events | Should -Not -Contain 'Before220' }
+      if ($NotSeen) { $script:events | Should -Not -Contain $NotSeen }
     }
     It 'refuses an existing clone name before copy or drop' {
       $script:present = $true
@@ -244,23 +240,73 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       Should -Invoke Copy-DbaDatabase -Times 0 -Exactly
       Should -Invoke Invoke-DatabaseSqlNonQuery -Times 0 -Exactly
     }
+    It 'retires an owned source connection exactly once when an existing clone is refused' {
+      $script:present = $true
+      Mock Resolve-DatabaseSqlConnection { [pscustomobject]@{ Connection = $script:master; IsCallerOwned = $false } }
+      { Invoke-FlywayRehearsal @script:parameters } | Should -Throw '*previously absent*'
+      ($script:events -join '|') | Should -BeExactly 'MasterClose|MasterDispose'
+      Should -Invoke Invoke-DatabaseSqlNonQuery -Times 0 -Exactly
+      Should -Invoke Copy-DbaDatabase -Times 0 -Exactly
+    }
+    It 'retires an owned source connection exactly once after a successful chain' {
+      Mock Resolve-DatabaseSqlConnection { [pscustomobject]@{ Connection = $script:master; IsCallerOwned = $false } }
+      (Invoke-FlywayRehearsal @script:parameters).Success | Should -BeTrue
+      @($script:events | Where-Object { $_ -ceq 'MasterClose' }).Count | Should -Be 1
+      @($script:events | Where-Object { $_ -ceq 'MasterDispose' }).Count | Should -Be 1
+      ($script:events | Select-Object -Last 3) -join '|' | Should -BeExactly 'Drop|MasterClose|MasterDispose'
+    }
   }
 
   Context 'begin-block refusals (before resolver, copy or clone)' {
     It 'refuses <Label>' -ForEach @(
-      @{ Label = 'mixing the contract with an Organization path'; Expect = '*derives its verifier paths*'; Mutate = { param($p) $p.OrganizationFixturePath = 'D:/x/Verify_Organization_V00210.sql' } }
-      @{ Label = 'mixing the contract with Login/Decrypt paths'; Expect = '*derives its verifier paths*'; Mutate = { param($p) $p.LoginFixturePath = 'D:/x/L.sql'; $p.DecryptFixturePath = 'D:/x/D.sql' } }
       @{ Label = 'a relative contract path'; Expect = '*absolute package and verifier paths*'; Mutate = { param($p) $p.FixtureContractPath = 'Database/Verify/RehearsalBoundaries.json' } }
       @{ Label = 'a package identity that differs from the contract'; Expect = '*does not match the rehearsal boundary contract*'; Mutate = { param($p) $p.PackageName = 'Other.Database' } }
       @{ Label = 'a source catalog that differs from the contract'; Expect = '*does not match the rehearsal boundary contract*'; Mutate = { param($p) $p.ExpectedSourceDatabaseName = 'Other'; $p.SourceDatabaseName = 'Other' } }
-      @{ Label = 'a package head that is not a contract boundary'; Expect = '*does not support this manifest migration boundary*'; Mutate = { param($p) [IO.File]::WriteAllText((Join-Path $p.FlywaySqlMigrationsPath 'V00230__Next.sql'), '') } }
+      @{ Label = 'a package head that is not a contract boundary'; Expect = '*does not support this manifest migration boundary*'; Mutate = { param($p) [IO.File]::WriteAllText((Join-Path $p.FlywaySqlMigrationsPath 'V00050__Next.sql'), '') } }
       @{ Label = 'a non-versioned file in the migrations folder'; Expect = '*only versioned migrations*'; Mutate = { param($p) [IO.File]::WriteAllText((Join-Path $p.FlywaySqlMigrationsPath 'R__Repeatable.sql'), '') } }
-      @{ Label = 'a missing middle migration'; Expect = '*not exactly the contract boundary migrations*'; Mutate = { param($p) Remove-Item -LiteralPath (Join-Path $p.FlywaySqlMigrationsPath 'V00190__Create_ReadOrganizationEligibility_Procedure.sql') } }
+      @{ Label = 'a missing middle migration'; Expect = '*not exactly the contract boundary migrations*'; Mutate = { param($p) Remove-Item -LiteralPath (Join-Path $p.FlywaySqlMigrationsPath 'V00030__Syn_Three.sql') } }
+      @{ Label = 'a migration whose content no longer matches its checksum pin'; Expect = '*Flyway checksum*does not match the contract pin*'; Mutate = { param($p) Add-Content -LiteralPath (Join-Path $p.FlywaySqlMigrationsPath 'V00030__Syn_Three.sql') -Value '-- edited' } }
+      @{ Label = 'the pre-V6 schemaVersion 1 contract'; Expect = '*schemaVersion 1 describes the pre-V6 lineage*'; Mutate = { param($p) $p.FixtureContractPath = Join-Path $repositoryRoot 'Database/Verify/Archive/Legacy-0.1.26-Pre-V6/RehearsalBoundaries.v1.json' } }
+      @{ Label = 'the retired Login/Decrypt/Organization parameters'; Expect = '*LoginFixturePath*'; Mutate = { param($p) $p.LoginFixturePath = 'D:/x/L.sql' } }
     ) {
       & $Mutate $script:parameters
       { Invoke-FlywayRehearsal @script:parameters } | Should -Throw $Expect
       Should -Invoke Resolve-DatabaseSqlConnection -Times 0 -Exactly
       Should -Invoke Copy-DbaDatabase -Times 0 -Exactly
+      $script:flywayCalls.Count | Should -Be 0
+    }
+  }
+
+  Context 'the real committed V6 contract' {
+    It 're-verifies the seven-row V6 Experimental state against the repository migrations (validate only)' {
+      $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
+      $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
+      $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
+      $script:pins = @($contract.PackageMigrations)
+      $script:historyCount = 7
+      $script:parameters.FixtureContractPath = $real
+      $script:parameters.FlywaySqlMigrationsPath = $realSql
+      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';") } {
+        $CommandText | Should -Match "SESSION_CONTEXT\(N'ATAP\.V6Baseline34\.ExpectedCatalog'\)"
+        $script:events.Add('AfterV6B')
+        [pscustomobject]@{ FixturePhase = 'AfterV6B' }
+      }
+      $result = Invoke-FlywayRehearsal @script:parameters
+      $result.FlywayResult.Lineage | Should -BeExactly 'V6'
+      $result.FlywayResult.BaselineVersion | Should -BeExactly '00034'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterV6B'
+      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00034|-ignoreMigrationPatterns='
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Baseline34.ExpectedCatalog'
+    }
+    It 'refuses a pre-V6 tier clone (legacy V00010 checksum) before any Flyway call' {
+      $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
+      $script:parameters.FixtureContractPath = $real
+      $script:parameters.FlywaySqlMigrationsPath = Join-Path $repositoryRoot 'Database/Flyway/SQL'
+      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.Contains("OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL") } {
+        @([pscustomobject]@{ version = '00010'; description = 'Create ATAPUtilities Initial Schema And Seed'; type = 'SQL'
+            script = 'V00010__Create_ATAPUtilities_Initial_Schema_And_Seed.sql'; checksum = 1708932941; success = $true })
+      }
+      { Invoke-FlywayRehearsal @script:parameters } | Should -Throw "*refused lineage 'ATAPUtilities-Legacy-0.1.26-Pre-V6'*full database reset is required*"
       $script:flywayCalls.Count | Should -Be 0
     }
   }

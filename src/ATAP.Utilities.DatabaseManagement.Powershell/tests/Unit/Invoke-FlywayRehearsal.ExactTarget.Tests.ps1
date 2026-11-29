@@ -6,7 +6,9 @@ BeforeAll {
   $private = Join-Path $PSScriptRoot '../../private'
   . (Join-Path $private 'DatabaseSqlConnection.Helpers.ps1')
   . (Join-Path $private 'DatabaseSqlCommand.Helpers.ps1')
-  . (Join-Path $private 'Invoke-AceCommanderLoginFixtureSequence.ps1')
+  . (Join-Path $private 'Get-FlywayMigrationChecksum.ps1')
+  . (Join-Path $private 'Read-RehearsalBoundaryContract.ps1')
+  . (Join-Path $PSScriptRoot 'RehearsalContractFixture.ps1')
   . (Join-Path $public 'Resolve-DatabaseSqlConnection.ps1')
   . (Join-Path $public 'Invoke-Flyway.ps1')
   . (Join-Path $public 'Invoke-FlywayRehearsal.ps1')
@@ -30,18 +32,6 @@ BeforeAll {
       })
     [pscustomobject]@{ Success = $true }
   }
-  function Invoke-CapturedFlyway1745 {
-    [CmdletBinding(SupportsShouldProcess)]
-    param($DatabaseName, $ExpectedDatabaseName, $SqlConnection, $Environment,
-      $FlywayBasePath, $FlywaySqlMigrationsPath, $FlywayDataPath, $FlywayTomlPath,
-      $PackageName, $PackageVersion, $FlywayAdditionalArgs, $FlywayCommand)
-    $script:events605.Add($FlywayCommand)
-    $script:routeCalls1745.Add(@{
-        DatabaseName = $DatabaseName; ExpectedDatabaseName = $ExpectedDatabaseName
-        SqlConnection = $SqlConnection; FlywayAdditionalArgs = $FlywayAdditionalArgs
-      })
-    [pscustomobject]@{ Success = $true }
-  }
 }
 
 Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
@@ -56,7 +46,6 @@ Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
     Mock Invoke-DatabaseSqlNonQuery { 0 }
     Mock Connect-DbaInstance { 'synthetic-instance' }
     Mock Copy-DbaDatabase {}
-    Mock Invoke-AceCommanderLoginFixtureSequence { throw 'Unexpected fixture sequence in generic rehearsal' }
     Mock New-Object { throw 'Unexpected verifier allocation in generic rehearsal' }
     Mock Test-Path { $true }
     Mock Invoke-Flyway {
@@ -73,7 +62,6 @@ Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
     $result.Success | Should -BeTrue
     $script:capturedFlyway.DatabaseName | Should -BeExactly 'OtherApp-rehearsal-553'
     $script:capturedFlyway.ContainsKey('ExpectedDatabaseName') | Should -BeFalse
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
     Should -Invoke New-Object -Times 0 -Exactly -Scope It
     Should -Invoke Copy-DbaDatabase -Times 1 -Exactly -Scope It -ParameterFilter {
       $Database -eq 'OtherSource' -and $NewName -eq 'OtherApp-rehearsal-553'
@@ -150,7 +138,6 @@ Describe 'Generic package metadata binding (623)' -Tag 'Unit' {
       [pscustomobject]@{ Connection = [pscustomobject]@{ State = 'Open'; DataSource = 'fixture' }; IsCallerOwned = $true }
     }
     Mock Invoke-DatabaseSqlNonQuery { 0 }
-    Mock Invoke-AceCommanderLoginFixtureSequence { throw 'Unexpected selected sequence' }
     Mock New-Object { throw 'Unexpected selected verifier' }
     Mock Invoke-Flyway {
       $script:metadata623 = @{} + $PesterBoundParameters
@@ -176,21 +163,42 @@ Describe 'Generic package metadata binding (623)' -Tag 'Unit' {
       }
     }
     Should -Invoke Invoke-Flyway -Times 1 -Exactly -Scope It
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
     Should -Invoke New-Object -Times 0 -Exactly -Scope It
   }
 }
 
-Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
+Describe 'Contract fixture inside captured clone lifetime (605)' -Tag 'Unit' {
+  BeforeAll {
+    # Recording double for the captured fixture Flyway command (a Pester mock is not a plain function
+    # with the ExpectedDatabaseName/SqlConnection contract the rehearsal requires).
+    function Invoke-Flyway {
+      [CmdletBinding(SupportsShouldProcess)]
+      param([object]$SqlConnection, $DatabaseName, $ExpectedDatabaseName, $Environment, $FlywayCommand,
+        $FlywayBasePath, $FlywaySqlMigrationsPath, $FlywayDataPath, $FlywayTomlPath, $PackageName, $PackageVersion,
+        [string[]]$FlywayAdditionalArgs, $FlywayExecutablePath)
+      $script:events605.Add($FlywayCommand)
+      $script:flywayCalls605.Add(@{ DatabaseName = $DatabaseName; ExpectedDatabaseName = $ExpectedDatabaseName
+          SqlConnection = $SqlConnection; PackageName = $PackageName; PackageVersion = $PackageVersion
+          FlywayBasePath = $FlywayBasePath; FlywaySqlMigrationsPath = $FlywaySqlMigrationsPath
+          FlywayDataPath = $FlywayDataPath; FlywayTomlPath = $FlywayTomlPath; FlywayAdditionalArgs = @($FlywayAdditionalArgs) })
+      if ($script:chainFailure605) { throw 'SyntheticChainFailure' }
+      if ($FlywayCommand -ceq 'migrate') { $script:history605Count = 2 }
+      [pscustomobject]@{ Success = $true }
+    }
+  }
   BeforeEach {
     $script:oldStaging605 = $env:ATAP_DATABASE_PACKAGE_STAGING_ROOT
-    $env:ATAP_DATABASE_PACKAGE_STAGING_ROOT = 'D:/ATAPArtifacts/mock605-staging'
+    $env:ATAP_DATABASE_PACKAGE_STAGING_ROOT = $TestDrive
     $script:events605 = [Collections.Generic.List[string]]::new()
+    $script:flywayCalls605 = [Collections.Generic.List[hashtable]]::new()
     $script:openFailure605 = $false; $script:closeFailure605 = $false
-    $script:disposeFailure605 = $false; $script:sequenceFailure605 = $false
-    $script:sequenceRefusal605 = $false; $script:allocationFailure605 = $false
-    $script:sequenceSeen605 = $null; $script:settings605 = $null
+    $script:disposeFailure605 = $false; $script:chainFailure605 = $false
+    $script:markerRefusal605 = $false; $script:allocationFailure605 = $false
+    $script:settings605 = $null; $script:history605Count = 0
     $script:authAvailable605 = $true
+    $script:fixture605 = New-SyntheticRehearsalContract -Root (Join-Path $TestDrive ([guid]::NewGuid().ToString('N')))
+    # A Baseline-only package (target 00020): validate, migrate, validate, After verifier.
+    foreach ($name605 in $script:fixture605.Names[2..3]) { Remove-Item -LiteralPath (Join-Path $script:fixture605.MigrationsPath $name605) }
     $script:master605 = [pscustomobject]@{ State = 'Open'; DataSource = 'fixture'; Retired = 0 }
     $script:master605 | Add-Member ScriptMethod get_ConnectionString {
       if (-not $script:authAvailable605) { return 'Data Source=fixture;Initial Catalog=master;User ID=redacted' }
@@ -198,7 +206,7 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
     }
     $script:master605 | Add-Member ScriptMethod Close { $this.Retired++ }
     $script:master605 | Add-Member ScriptMethod Dispose { $this.Retired++ }
-    $script:verifier605 = [pscustomobject]@{ State = 'Closed'; Disposed = $false }
+    $script:verifier605 = [pscustomobject]@{ State = 'Closed'; Disposed = $false; ClientConnectionId = [guid]::NewGuid() }
     $script:verifier605 | Add-Member ScriptMethod set_ConnectionString {
       param($value)
       $script:settings605 = [Data.Common.DbConnectionStringBuilder]::new()
@@ -219,20 +227,19 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
       $script:events605.Add('Dispose'); $this.Disposed = $true
       if ($script:disposeFailure605) { throw 'SyntheticDisposeFailure' }
     }
+    $package605 = $script:fixture605.PackagePath
     $script:inputs605 = @{
       ExpectedSourceDatabaseName = 'ATAPUtilities'
-      LoginFixturePath = 'D:/ATAPArtifacts/mock605/Login.sql'
-      DecryptFixturePath = 'D:/ATAPArtifacts/mock605/Decrypt.sql'
+      FixtureContractPath = $script:fixture605.ContractPath
       PackageName = 'ATAPUtilities.Database'; PackageVersion = 'fixture-605'
-      FlywayBasePath = 'D:/ATAPArtifacts/mock605/package'
-      FlywaySqlMigrationsPath = 'D:/ATAPArtifacts/mock605/package/db/migrations'
-      FlywayDataPath = 'D:/ATAPArtifacts/mock605/package/db/seeds'
-      FlywayTomlPath = 'D:/ATAPArtifacts/mock605/package/flyway.toml'
+      FlywayBasePath = $package605
+      FlywaySqlMigrationsPath = $script:fixture605.MigrationsPath
+      FlywayDataPath = (Join-Path $package605 'db/seeds')
+      FlywayTomlPath = (Join-Path $package605 'flyway.toml')
       FlywayAdditionalArgs = @('-defaultSchema=dbo', '-table=flyway_schema_history')
     }
     Mock Write-PSFMessage {}
     Mock Resolve-DatabaseSqlConnection { [pscustomobject]@{ Connection = $script:master605; IsCallerOwned = $true } }
-    Mock Test-Path { $true }
     Mock Connect-DbaInstance { 'synthetic-instance' }
     Mock Copy-DbaDatabase { $script:events605.Add('Copy') }
     Mock Invoke-DatabaseSqlNonQuery { $script:events605.Add('DROP'); 0 }
@@ -241,18 +248,29 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
       if ($script:allocationFailure605) { throw 'SyntheticAllocationFailure' }
       $script:verifier605
     }
-    Mock Invoke-Flyway { throw 'Unexpected ordinary migrate' }
-    Mock Invoke-AceCommanderLoginFixtureSequence {
-      $script:events605.Add('Sequence')
-      $script:sequenceSeen605 = @{
-        Verifier = $SqlConnection; Login = $LoginFixturePath; Decrypt = $DecryptFixturePath
-        Parameters = $FlywayParameters.Clone(); WasOpen = $SqlConnection.State
+    Mock New-DatabaseSqlCommand {
+      $command605 = [pscustomobject]@{ Parameters = @{
+          '@ContextKey' = [pscustomobject]@{ SqlDbType = $null; Size = 0 }
+          '@ExpectedCatalog' = [pscustomobject]@{ SqlDbType = $null; Size = 0 } } }
+      $command605 | Add-Member ScriptMethod ExecuteNonQuery { 0 }
+      $command605 | Add-Member ScriptMethod Dispose {}
+      $command605
+    }
+    Mock Invoke-DatabaseSqlQuery {
+      if ($CommandText -like '*DB_ID(@CloneName)*') { return [pscustomobject]@{ Absent = 1 } }
+      if ($CommandText.Contains("OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL")) {
+        $script:events605.Add('History')
+        return @(New-SyntheticHistoryRows -Pins $script:fixture605.Pins -Count $script:history605Count)
       }
-      if ($script:sequenceFailure605) { throw 'SyntheticSequenceFailure' }
-      [pscustomobject]@{ Success = (-not $script:sequenceRefusal605); Status = 'SequenceCompleted' }
+      if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';")) {
+        $script:events605.Add('After')
+        if ($script:markerRefusal605) { return [pscustomobject]@{ FixturePhase = 'After999' } }
+        return [pscustomobject]@{ FixturePhase = 'AfterSB' }
+      }
+      throw 'Unexpected contract query'
     }
     $script:dependencyCommands1738 = @{}
-    foreach ($name1738 in @('Invoke-AceCommanderLoginFixtureSequence', 'New-DatabaseConnectionParameterMap',
+    foreach ($name1738 in @('Get-FlywayMigrationChecksum', 'Read-RehearsalBoundaryContract', 'New-DatabaseConnectionParameterMap',
         'Invoke-DatabaseSqlNonQuery', 'New-DatabaseSqlCommand', 'Resolve-DatabaseSqlConnection',
         'Assert-DatabaseSqlConnectionIsOpen', 'Invoke-DatabaseSqlQuery', 'Copy-DbaDatabase', 'Connect-DbaInstance')) {
       $script:dependencyCommands1738[$name1738] = Get-Command $name1738 -CommandType Function -ErrorAction Stop
@@ -263,29 +281,25 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
     if ($null -ne $script:settings605) { $script:settings605.Clear() }
   }
 
-  It 'runs only sequence on same dedicated verifier for clone <Clone>' -ForEach @(
+  It 'runs the contract chain on the same dedicated verifier for clone <Clone>' -ForEach @(
     @{ Clone = 'ATAPUtilities-rehearsal-553' }
     @{ Clone = 'approved-copy-605' }
   ) {
     $script:inputs605.RehearsalDb = $Clone
     $result = Invoke-ExactRehearsal553Fixture $script:inputs605
     $result.Success | Should -BeTrue
-    [object]::ReferenceEquals($script:sequenceSeen605.Verifier, $script:verifier605) | Should -BeTrue
-    [object]::ReferenceEquals($script:sequenceSeen605.Verifier, $script:master605) | Should -BeFalse
-    $script:sequenceSeen605.WasOpen | Should -BeExactly 'Open'
-    $script:sequenceSeen605.Login | Should -BeExactly $script:inputs605.LoginFixturePath
-    $script:sequenceSeen605.Decrypt | Should -BeExactly $script:inputs605.DecryptFixturePath
-    $map605 = $script:sequenceSeen605.Parameters
-    $map605.DatabaseName | Should -BeExactly $Clone
-    $map605.ExpectedDatabaseName | Should -BeExactly $Clone
-    $map605.PackageName | Should -BeExactly 'ATAPUtilities.Database'
-    $map605.PackageVersion | Should -BeExactly 'fixture-605'
-    foreach ($pathKey605 in @('FlywayBasePath', 'FlywaySqlMigrationsPath', 'FlywayDataPath', 'FlywayTomlPath')) {
-      $map605[$pathKey605] | Should -BeExactly $script:inputs605[$pathKey605]
-    }
-    ($map605.FlywayAdditionalArgs -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history'
-    foreach ($forbidden605 in @('SqlConnection', 'FlywayCommand', 'Files', 'FlywaySharedSqlMigrationsPath', 'DBConnectionStringSecretName', 'Settings')) {
-      $map605.ContainsKey($forbidden605) | Should -BeFalse
+    ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,migrateSB,validate,afterSB'
+    $script:flywayCalls605.Count | Should -Be 3
+    foreach ($call605 in $script:flywayCalls605) {
+      [object]::ReferenceEquals($call605.SqlConnection, $script:verifier605) | Should -BeTrue
+      [object]::ReferenceEquals($call605.SqlConnection, $script:master605) | Should -BeFalse
+      $call605.DatabaseName | Should -BeExactly $Clone
+      $call605.ExpectedDatabaseName | Should -BeExactly $Clone
+      $call605.PackageName | Should -BeExactly 'ATAPUtilities.Database'
+      $call605.PackageVersion | Should -BeExactly 'fixture-605'
+      foreach ($pathKey605 in @('FlywayBasePath', 'FlywaySqlMigrationsPath', 'FlywayDataPath', 'FlywayTomlPath')) {
+        $call605[$pathKey605] | Should -BeExactly $script:inputs605[$pathKey605]
+      }
     }
     [string]$script:settings605['Initial Catalog'] | Should -BeExactly $Clone
     [string]$script:settings605['Pooling'] | Should -BeExactly 'False'
@@ -295,14 +309,12 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
     [string]$script:settings605['Encrypt'] | Should -BeExactly 'True'
     [string]$script:settings605['TrustServerCertificate'] | Should -BeExactly 'False'
     [string]$script:settings605['Integrated Security'] | Should -BeExactly 'True'
-    ($script:events605 -join '|') | Should -BeExactly 'DROP|Copy|Allocate|Configure|Open|Sequence|Close|Dispose|DROP'
+    ($script:events605 -join '|') | Should -BeExactly 'Copy|Allocate|Configure|Open|History|validate|migrate|validate|After|History|Close|Dispose|DROP'
     $script:verifier605.Disposed | Should -BeTrue
     $script:master605.Retired | Should -Be 0
     Should -Invoke New-Object -Times 1 -Exactly -Scope It -ParameterFilter {
       $TypeName -ceq $script:master605.GetType().AssemblyQualifiedName
     }
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 1 -Exactly -Scope It
-    Should -Invoke Invoke-Flyway -Times 0 -Exactly -Scope It
   }
 
   It 'binds and retains the fixture Flyway command before clone effects for <Binding>' -ForEach @(
@@ -344,23 +356,15 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
       $script:bindingAfterClone1738 = $true
       $script:events605.Add('Copy')
     }
-    $script:verifier605 | Add-Member NoteProperty ClientConnectionId ([guid]::NewGuid())
-    $script:inputs605.Remove('LoginFixturePath'); $script:inputs605.Remove('DecryptFixturePath')
-    $script:inputs605.OrganizationFixturePath = [IO.Path]::GetFullPath((Join-Path $public '../../../Database/Verify/AceCommander/Verify_Organization_V00210.sql'))
+    # The captured command records the calls; history advances as a migrate would.
     Mock Invoke-DatabaseSqlQuery {
       if ($CommandText -like '*DB_ID(@CloneName)*') { return [pscustomobject]@{ Absent = 1 } }
-      if ($CommandText -ceq 'SELECT [version], [success] FROM dbo.flyway_schema_history ORDER BY [installed_rank];') {
-        return @('00010','00030','00040','00050','00060','00070','00080','00090','00100','00110','00120','00130','00140','00150','00160','00170','00180','00190','00200','00210') | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } }
+      if ($CommandText.Contains("OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL")) {
+        $count1738 = if (@($script:bindingCalls1738 | Where-Object { $_.Operation -ceq 'migrate' }).Count -gt 0) { 2 } else { 0 }
+        return @(New-SyntheticHistoryRows -Pins $script:fixture605.Pins -Count $count1738)
       }
-      if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { return [pscustomobject]@{ FixturePhase = 'Before210' } }
-      if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';")) { return [pscustomobject]@{ FixturePhase = 'After210' } }
-      throw 'Unexpected organization query'
-    }
-    Mock New-DatabaseSqlCommand {
-      $command1738 = [pscustomobject]@{ Parameters = @{ '@ExpectedCatalog' = [pscustomobject]@{ SqlDbType = $null; Size = 0 } } }
-      $command1738 | Add-Member ScriptMethod ExecuteNonQuery { 0 }
-      $command1738 | Add-Member ScriptMethod Dispose {}
-      $command1738
+      if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';")) { return [pscustomobject]@{ FixturePhase = 'AfterSB' } }
+      throw 'Unexpected contract query'
     }
 
     (Invoke-ExactRehearsal553Fixture $script:inputs605).Success | Should -BeTrue
@@ -389,182 +393,7 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
     Should -Invoke Invoke-DatabaseSqlNonQuery -Times 0 -Exactly -Scope It
   }
 
-  Context 'UNIT1745 organization predecessor route' {
-    BeforeEach {
-      $script:verifier605 | Add-Member NoteProperty ClientConnectionId ([guid]::NewGuid())
-      $script:inputs605.OrganizationFixturePath = [IO.Path]::GetFullPath((Join-Path $public '../../../Database/Verify/AceCommander/Verify_Organization_V00210.sql'))
-      $script:versions1745 = @('00010','00030','00040','00050','00060','00070','00080','00090','00100','00110','00120','00130','00140','00150','00160','00170','00180','00190','00200','00210')
-      $script:history1745 = @($script:versions1745[0..13] | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } })
-      $script:predecessorFault1745 = ''; $script:routeCalls1745 = [Collections.Generic.List[hashtable]]::new()
-      $script:routeCommand1745 = Get-Command Invoke-CapturedFlyway1745 -CommandType Function
-      Mock Get-Command {
-        if (-not $script:dependencyCommands1738.ContainsKey([string]$Name)) { throw 'Unexpected dependency lookup' }
-        $script:dependencyCommands1738[[string]$Name]
-      }
-      Mock Get-Command { $script:routeCommand1745 } -ParameterFilter { $Name -eq 'Invoke-Flyway' }
-      Mock Invoke-DatabaseSqlQuery {
-        if ($CommandText -like '*DB_ID(@CloneName)*') { return [pscustomobject]@{ Absent = 1 } }
-        if ($CommandText -ceq 'SELECT [version], [success] FROM dbo.flyway_schema_history ORDER BY [installed_rank];') {
-          $script:events605.Add('History'); return $script:history1745
-        }
-        if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) {
-          $script:events605.Add('Before210'); return [pscustomobject]@{ FixturePhase = 'Before210' }
-        }
-        if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';")) {
-          $script:events605.Add('After210'); return [pscustomobject]@{ FixturePhase = 'After210' }
-        }
-        throw 'Unexpected organization query'
-      }
-      Mock New-DatabaseSqlCommand {
-        $command1745 = [pscustomobject]@{ Parameters = @{ '@ExpectedCatalog' = [pscustomobject]@{ SqlDbType = $null; Size = 0 } } }
-        $command1745 | Add-Member ScriptMethod ExecuteNonQuery { 0 }
-        $command1745 | Add-Member ScriptMethod Dispose {}
-        $command1745
-      }
-      Mock Invoke-AceCommanderLoginFixtureSequence {
-        [object]::ReferenceEquals($SqlConnection, $script:verifier605) | Should -BeTrue
-        $SqlConnection.State | Should -BeExactly 'Open'
-        $FlywayParameters.ExpectedDatabaseName | Should -BeExactly 'ATAPUtilities-rehearsal-553'
-        $LoginFixturePath | Should -BeExactly $script:inputs605.LoginFixturePath
-        $DecryptFixturePath | Should -BeExactly $script:inputs605.DecryptFixturePath
-        if ($script:predecessorFault1745 -eq 'GuestConflict') { throw 'Pinned predecessor Guest conflict' }
-        $script:events605.Add('Login160'); $script:events605.Add('Decrypt170')
-        if ($script:predecessorFault1745 -eq 'SessionChanged') { $SqlConnection.ClientConnectionId = [guid]::NewGuid() }
-        $outcome1745 = [pscustomobject]@{
-          Success = ($script:predecessorFault1745 -ne 'ReportedFailure')
-          CompletedPhases = @('before160','migrate00160','after160','before170','migrate00170','after170')
-        }
-        $outcome1745
-        if ($script:predecessorFault1745 -eq 'MultipleResults') { $outcome1745 }
-      }
-    }
-
-    It 'routes exact V<Baseline> through its existing phases on the same clone session' -ForEach @(
-      @{ Baseline = 150; Count = 14; PredecessorCalls = 1 }
-      @{ Baseline = 170; Count = 16; PredecessorCalls = 0 }
-      @{ Baseline = 210; Count = 20; PredecessorCalls = 0 }
-    ) {
-      $script:history1745 = @($script:versions1745[0..($Count-1)] | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } })
-      if ($Baseline -ne 150) { $script:inputs605.Remove('LoginFixturePath'); $script:inputs605.Remove('DecryptFixturePath') }
-
-      (Invoke-ExactRehearsal553Fixture $script:inputs605).Success | Should -BeTrue
-
-      $expected1745 = 'Copy|Allocate|Configure|Open|History|'
-      if ($Baseline -eq 150) { $expected1745 += 'Login160|Decrypt170|' }
-      $expected1745 += 'Before210|validate|migrate|validate|After210|Close|Dispose|DROP'
-      ($script:events605 -join '|') | Should -BeExactly $expected1745
-      Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times $PredecessorCalls -Exactly -Scope It
-      $script:routeCalls1745.Count | Should -Be 3
-      foreach ($call1745 in $script:routeCalls1745) {
-        $call1745.DatabaseName | Should -BeExactly 'ATAPUtilities-rehearsal-553'
-        $call1745.ExpectedDatabaseName | Should -BeExactly 'ATAPUtilities-rehearsal-553'
-        [object]::ReferenceEquals($call1745.SqlConnection, $script:verifier605) | Should -BeTrue
-        $call1745.FlywayAdditionalArgs | Should -Contain '-target=00210'
-      }
-      Should -Invoke Copy-DbaDatabase -Times 1 -Exactly -Scope It
-      Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It
-      $script:master605.Retired | Should -Be 0
-    }
-
-    It 'refuses unsupported or unsuccessful clone history <Fault> before migrations' -ForEach @(
-      @{ Fault = 'V160' }; @{ Fault = 'V200' }; @{ Fault = 'WrongVersion' }
-      @{ Fault = 'FailedRow' }; @{ Fault = 'NullSuccess' }
-    ) {
-      switch ($Fault) {
-        'V160' { $script:history1745 += [pscustomobject]@{ version = '00160'; success = $true } }
-        'V200' { $script:history1745 = @($script:versions1745[0..18] | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } }) }
-        'WrongVersion' { $script:history1745[13].version = '00140' }
-        'FailedRow' { $script:history1745[13].success = $false }
-        'NullSuccess' { $script:history1745[13].success = $null }
-      }
-      { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*Organization rehearsal requires*'
-      Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
-      $script:routeCalls1745.Count | Should -Be 0
-      ($script:events605 | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|DROP'
-    }
-
-    It 'stops after predecessor refusal <Fault> without organization migration or retry' -ForEach @(
-      @{ Fault = 'GuestConflict' }; @{ Fault = 'ReportedFailure' }
-      @{ Fault = 'MultipleResults' }; @{ Fault = 'SessionChanged' }
-    ) {
-      $script:predecessorFault1745 = $Fault
-      { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw
-      Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 1 -Exactly -Scope It
-      $script:routeCalls1745.Count | Should -Be 0
-      $script:events605 | Should -Not -Contain 'Before210'
-      ($script:events605 | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|DROP'
-    }
-
-    Context 'V140 baseline (a tier that never applied V150)' {
-      BeforeEach {
-        # 13 successful rows (00010-00140). The clone reports 14 rows only after a
-        # migrate call targeted at 00150, unless the fault leaves history unchanged.
-        $script:v140Fault = ''
-        $script:history1745 = @($script:versions1745[0..12] | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } })
-        Mock Invoke-DatabaseSqlQuery {
-          if ($CommandText -like '*DB_ID(@CloneName)*') { return [pscustomobject]@{ Absent = 1 } }
-          if ($CommandText -ceq 'SELECT [version], [success] FROM dbo.flyway_schema_history ORDER BY [installed_rank];') {
-            $script:events605.Add('History')
-            $migrated150 = @($script:routeCalls1745 | Where-Object { $_.FlywayAdditionalArgs -contains '-target=00150' }).Count -ge 2
-            if ($migrated150 -and $script:v140Fault -ne 'HistoryUnchanged') {
-              return @($script:versions1745[0..13] | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } })
-            }
-            return $script:history1745
-          }
-          if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) {
-            $script:events605.Add('Before210'); return [pscustomobject]@{ FixturePhase = 'Before210' }
-          }
-          if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';")) {
-            $script:events605.Add('After210'); return [pscustomobject]@{ FixturePhase = 'After210' }
-          }
-          throw 'Unexpected organization query'
-        }
-      }
-
-      It 'Invoke-FlywayRehearsal_V140Baseline_MigratesCloneToV150ThenFollowsTheV150Path' {
-        # Arrange: done in BeforeEach. Act
-        $result = Invoke-ExactRehearsal553Fixture $script:inputs605
-        # Assert
-        $result.Success | Should -BeTrue
-        ($script:events605 -join '|') | Should -BeExactly ('Copy|Allocate|Configure|Open|History|validate|migrate|validate|History|' +
-          'Login160|Decrypt170|Before210|validate|migrate|validate|After210|Close|Dispose|DROP')
-        $script:routeCalls1745.Count | Should -Be 6
-        foreach ($call in $script:routeCalls1745[0..2]) {
-          $call.FlywayAdditionalArgs | Should -Contain '-target=00150'
-          $call.FlywayAdditionalArgs | Should -Contain '-ignoreMigrationPatterns=*:pending'
-          [object]::ReferenceEquals($call.SqlConnection, $script:verifier605) | Should -BeTrue
-        }
-        foreach ($call in $script:routeCalls1745[3..5]) { $call.FlywayAdditionalArgs | Should -Contain '-target=00210' }
-        Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 1 -Exactly -Scope It
-      }
-
-      It 'Invoke-FlywayRehearsal_V140BaselineStepLeavesWrongHistory_RefusesBeforePredecessorAndCleansClone' {
-        $script:v140Fault = 'HistoryUnchanged'
-        { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*exactly fourteen history rows*'
-        Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
-        $script:events605 | Should -Not -Contain 'Before210'
-        ($script:events605 | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|DROP'
-      }
-
-      It 'Invoke-FlywayRehearsal_TwelveRowBaseline_IsStillRefusedBeforeMigrations' {
-        $script:history1745 = @($script:versions1745[0..11] | ForEach-Object { [pscustomobject]@{ version = $_; success = $true } })
-        { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*Organization rehearsal requires*'
-        $script:routeCalls1745.Count | Should -Be 0
-        ($script:events605 | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|DROP'
-      }
-    }
-
-    It 'refuses V150 without predecessor paths before migrations and still cleans the clone' {
-      $script:inputs605.Remove('LoginFixturePath'); $script:inputs605.Remove('DecryptFixturePath')
-      { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*requires paired Login/Decrypt*'
-      Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
-      $script:routeCalls1745.Count | Should -Be 0
-      ($script:events605 | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|DROP'
-    }
-  }
-
   It 'refuses missing opt-in field <Missing> before resolver or clone effects' -ForEach @(
-    @{ Missing = 'LoginFixturePath' }; @{ Missing = 'DecryptFixturePath' }
     @{ Missing = 'ExpectedSourceDatabaseName' }; @{ Missing = 'PackageName' }
     @{ Missing = 'PackageVersion' }; @{ Missing = 'FlywayTomlPath' }
   ) {
@@ -588,10 +417,10 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
   }
 
   It 'refuses conflicting configuration <Label> before effects' -ForEach @(
-    @{ Label = 'target'; Extra = @{ FlywayAdditionalArgs = @('-target=00170') } }
+    @{ Label = 'target'; Extra = @{ FlywayAdditionalArgs = @('-target=00020') } }
     @{ Label = 'shared'; Extra = @{ FlywaySharedSqlMigrationsPath = 'D:/ATAPArtifacts/other' } }
     @{ Label = 'files'; Extra = @{ Files = @('other.sql') } }
-    @{ Label = 'relative fixture'; Extra = @{ LoginFixturePath = 'Login.sql' } }
+    @{ Label = 'relative contract'; Extra = @{ FixtureContractPath = 'RehearsalBoundaries.json' } }
   ) {
     foreach ($extraKey605 in $Extra.Keys) { $script:inputs605[$extraKey605] = $Extra[$extraKey605] }
     { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*Fixture rehearsal*'
@@ -609,56 +438,55 @@ Describe 'Fixture sequence inside captured clone lifetime (605)' -Tag 'Unit' {
 
   It 'retires verifier before outer DROP on failure <Failure>' -ForEach @(
     @{ Failure = 'open'; Message = '*creation/open failed*' }
-    @{ Failure = 'sequence'; Message = '*SyntheticSequenceFailure*' }
-    @{ Failure = 'refusal'; Message = '*did not report success*' }
+    @{ Failure = 'chain'; Message = '*SyntheticChainFailure*' }
+    @{ Failure = 'refusal'; Message = '*post-state verification failed*' }
     @{ Failure = 'close'; Message = '*close failed*' }
     @{ Failure = 'dispose'; Message = '*disposal failed*' }
   ) {
     switch ($Failure) {
       'open' { $script:openFailure605 = $true }
-      'sequence' { $script:sequenceFailure605 = $true }
-      'refusal' { $script:sequenceRefusal605 = $true }
+      'chain' { $script:chainFailure605 = $true }
+      'refusal' { $script:markerRefusal605 = $true }
       'close' { $script:closeFailure605 = $true }
       'dispose' { $script:disposeFailure605 = $true }
     }
     { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw $Message
     ($script:events605 | Select-Object -Last 3) -join '|' | Should -BeExactly 'Close|Dispose|DROP'
     $script:master605.Retired | Should -Be 0
-    Should -Invoke Invoke-Flyway -Times 0 -Exactly -Scope It
     Should -Invoke New-Object -Times 1 -Exactly -Scope It
   }
 
   It 'cleans clone when allocation fails without retiring borrowed master' {
     $script:allocationFailure605 = $true
     { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*creation/open failed*'
-    ($script:events605 -join '|') | Should -BeExactly 'DROP|Copy|Allocate|DROP'
+    ($script:events605 -join '|') | Should -BeExactly 'Copy|Allocate|DROP'
     $script:master605.Retired | Should -Be 0
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
+    $script:flywayCalls605.Count | Should -Be 0
   }
 
-  It 'does not allocate verifier or execute sequence under WhatIf' {
+  It 'does not allocate verifier or run the chain under WhatIf' {
     Invoke-FlywayRehearsal -Application ATAPUtilities -BuildId 605 -SourceDatabaseName ATAPUtilities @script:inputs605 -WhatIf
     Should -Invoke Invoke-DatabaseSqlNonQuery -Times 0 -Exactly -Scope It
     Should -Invoke Copy-DbaDatabase -Times 0 -Exactly -Scope It
     Should -Invoke New-Object -Times 0 -Exactly -Scope It
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
-    Should -Invoke Invoke-Flyway -Times 0 -Exactly -Scope It
+    $script:flywayCalls605.Count | Should -Be 0
   }
 
   It 'refuses a factory returning borrowed master without retiring it' {
     Mock New-Object { $script:master605 }
     { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*creation/open failed*'
     $script:master605.Retired | Should -Be 0
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
-    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly -Scope It
+    $script:flywayCalls605.Count | Should -Be 0
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It
   }
 
-  It 'does not allocate or run sequence after clone copy fails' {
+  It 'does not allocate or run the chain after clone copy fails' {
     Mock Copy-DbaDatabase { throw 'SyntheticCopyFailure' }
     { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*SyntheticCopyFailure*'
     Should -Invoke New-Object -Times 0 -Exactly -Scope It
-    Should -Invoke Invoke-AceCommanderLoginFixtureSequence -Times 0 -Exactly -Scope It
-    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly -Scope It
+    $script:flywayCalls605.Count | Should -Be 0
+    # The attempted (exclusively owned) clone is still dropped.
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It
     $script:master605.Retired | Should -Be 0
   }
 

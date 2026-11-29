@@ -79,7 +79,10 @@ function DatabaseProvisioning {
   .PARAMETER Force
   If supplied, allow dropping an existing database and removing an existing
   database file folder before provisioning. Without -Force, an existing database
-  or database file folder fails fast.
+  or database file folder fails fast. The drop, folder removal and folder creation
+  each run behind ShouldProcess, so -WhatIf (or a declined -Confirm) changes nothing
+  and then runs no provisioning script. Even with -Force, a drive root or a folder
+  that holds another database's .mdf/.ndf/.ldf files is never removed.
 
   .EXAMPLE
   # Using existing connection
@@ -483,108 +486,122 @@ ELSE
       throw
     }
 
-    # if $dbExists and $force, drop the database
-    if ($dbExists -and $Force) {
-      try {
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message ("Dropping existing database '{0}' on instance '{1}'" -f $DatabaseName, $serverForConnect) -Tag 'Validation', 'Warning'
-
-        $safeDbName = $DatabaseName -replace "'", "''"
-        $dropQuery = @"
-IF DB_ID(N'$safeDbName') IS NOT NULL
-BEGIN
-  ALTER DATABASE [$DatabaseName] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-  DROP DATABASE [$DatabaseName];
-END
-"@
-
-        [void](Invoke-DatabaseSqlNonQuery `
-            -SqlConnection $openSQLConnection `
-            -CommandText $dropQuery `
-            -CommandTimeout 0)
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Successfully dropped existing database '$DatabaseName' on '$serverForConnect'." -Tag 'Validation', 'Warning'
-      } catch {
-        $errorMessage = "Failed dropping existing database '$DatabaseName' on '$serverForConnect': $($_.Exception.Message)"
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-        $errors.Add($errorMessage) | Out-Null
-        throw
-      }
-    }
-
-    # Ensure a stale database file folder never reaches DropAndCreateDatabase.sql.
-    # SQL Server xp_create_subdir reports error 183 when the folder already exists.
-    if (Test-Path -LiteralPath $DatabasePath -PathType Container) {
-      if (-not $Force) {
-        $errorMessage = "Database folder '$DatabasePath' already exists. Use -Force to remove it before provisioning."
+    # Validate the database and log folders read-only here. Every destructive step (DROP, folder
+    # removal, folder creation, leftover-file removal) runs in PROCESS behind ShouldProcess, so
+    # -WhatIf and a declined -Confirm change nothing. Before 0.1.29 these ran in BEGIN outside
+    # ShouldProcess: -WhatIf -Force still dropped the database and deleted both folders.
+    $folderPlan = [System.Collections.Generic.List[hashtable]]::new()
+    $ownFileNames = @("$DatabaseName.mdf", "${DatabaseName}_log.ldf")
+    $foldersToCheck = @($DatabasePath)
+    if ($DatabaseLogPath -ine $DatabasePath) { $foldersToCheck += $DatabaseLogPath }
+    foreach ($folder in $foldersToCheck) {
+      $label = if ($folder -ieq $DatabasePath) { 'Database folder' } else { 'Database log folder' }
+      if (Test-Path -LiteralPath $folder -PathType Leaf) {
+        $errorMessage = "$label path '$folder' exists as a file, not a folder."
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
         $errors.Add($errorMessage) | Out-Null
         throw $errorMessage
       }
-
-      try {
-        Remove-Item -LiteralPath $DatabasePath -Recurse -Force -ErrorAction Stop
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Deleted existing database folder '$DatabasePath' because -Force is set." -Tag 'Validation', 'Warning'
-      } catch {
-        $errorMessage = "Failed to delete existing database folder '$DatabasePath': $($_.Exception.Message)"
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-        $errors.Add($errorMessage) | Out-Null
-        throw
-      }
-    }
-    elseif (Test-Path -LiteralPath $DatabasePath -PathType Leaf) {
-      $errorMessage = "Database path '$DatabasePath' exists as a file, not a folder."
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-      $errors.Add($errorMessage) | Out-Null
-      throw $errorMessage
-    }
-
-    try {
-      if (-not (Test-Path -LiteralPath $DatabasePath -PathType Container)) {
-        New-Item -ItemType Directory -Path $DatabasePath -Force -ErrorAction Stop | Out-Null
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Created database folder '$DatabasePath'."
-      }
-    } catch {
-      $errorMessage = "Failed to create database folder '$DatabasePath': $($_.Exception.Message)"
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-      $errors.Add($errorMessage) | Out-Null
-      throw
-    }
-
-    if ($DatabaseLogPath -ine $DatabasePath) {
-      if (Test-Path -LiteralPath $DatabaseLogPath -PathType Container) {
-        if (-not $Force) { throw "Database log folder '$DatabaseLogPath' already exists. Use -Force to remove it before provisioning." }
-        Remove-Item -LiteralPath $DatabaseLogPath -Recurse -Force -ErrorAction Stop
-      }
-      New-Item -ItemType Directory -Path $DatabaseLogPath -Force -ErrorAction Stop | Out-Null
-    }
-
-    # Ensure any leftover files are deleted. The folder cleanup above should
-    # normally remove these; keep the file-level cleanup as a precise fallback.
-    $mdf = Join-Path -Path $DatabasePath -ChildPath ($DatabaseName + '.mdf')
-    $ldf = Join-Path -Path $DatabaseLogPath -ChildPath ($DatabaseName + '_log.ldf')
-    $filesToCheck = @($mdf, $ldf)
-    foreach ($file in $filesToCheck) {
-      if (Test-Path $file) {
-        try {
-          Remove-Item -Path $file -Force -ErrorAction Stop
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Deleted leftover database file '$file'." -Tag 'Validation', 'Warning'
-        } catch {
-          $errorMessage = "Failed to delete leftover database file '$file': $($_.Exception.Message)"
+      $exists = Test-Path -LiteralPath $folder -PathType Container
+      if ($exists) {
+        if (-not $Force) {
+          $errorMessage = "$label '$folder' already exists. Use -Force to remove it before provisioning."
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
           $errors.Add($errorMessage) | Out-Null
-          throw
+          throw $errorMessage
+        }
+        # -Force removes the folder recursively, so it must be this database's own folder.
+        if ([string]::IsNullOrEmpty([System.IO.Path]::GetDirectoryName($folder.TrimEnd('\', '/')))) {
+          $errorMessage = "$label '$folder' is a drive root; refusing to remove it even with -Force."
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+          $errors.Add($errorMessage) | Out-Null
+          throw $errorMessage
+        }
+        $foreignDatabaseFiles = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction Stop |
+            Where-Object { $_.Extension -in @('.mdf', '.ndf', '.ldf') -and $_.Name -notin $ownFileNames })
+        if ($foreignDatabaseFiles.Count -gt 0) {
+          $errorMessage = "$label '$folder' holds other database files ($((@($foreignDatabaseFiles | Select-Object -First 3 | ForEach-Object Name)) -join ', ')); refusing to remove it even with -Force. Use a per-database folder."
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+          $errors.Add($errorMessage) | Out-Null
+          throw $errorMessage
         }
       }
+      $folderPlan.Add(@{ Path = $folder; Label = $label; Exists = $exists })
     }
-
 
     # Stash script metadata for PROCESS block
     $PlannedScriptsMetadata = $plannedScripts
     $dbExists = $dbExists
     $ServerForConnect = $serverForConnect
     $ResolvedConnectionStringBuilder = $connectionStringBuilder
+    $preparationDone = $false
+    $preparationDeclined = $false
+    $result['PreparationSkipped'] = $false
   }
 
   process {
+
+    # Destructive preparation, once, each step behind ShouldProcess. If any step is skipped
+    # (-WhatIf or a declined -Confirm), no provisioning script runs: DropAndCreateDatabase.sql
+    # would otherwise drop the database and need the folders this step owns.
+    if (-not $preparationDone) {
+      $preparationDone = $true
+      if ($dbExists) {
+        if ($PSCmdlet.ShouldProcess("$ServerForConnect / $DatabaseName", 'Drop existing database (-Force)')) {
+          try {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message ("Dropping existing database '{0}' on instance '{1}'" -f $DatabaseName, $ServerForConnect) -Tag 'Validation', 'Warning'
+            $safeDbName = $DatabaseName -replace "'", "''"
+            $quotedDbName = Format-DatabaseProvisioningSqlIdentifier -Identifier $DatabaseName
+            $dropQuery = @"
+IF DB_ID(N'$safeDbName') IS NOT NULL
+BEGIN
+  ALTER DATABASE $quotedDbName SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  DROP DATABASE $quotedDbName;
+END
+"@
+            [void](Invoke-DatabaseSqlNonQuery -SqlConnection $openSQLConnection -CommandText $dropQuery -CommandTimeout 0)
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Successfully dropped existing database '$DatabaseName' on '$ServerForConnect'." -Tag 'Validation', 'Warning'
+          } catch {
+            $errorMessage = "Failed dropping existing database '$DatabaseName' on '$ServerForConnect': $($_.Exception.Message)"
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+            $errors.Add($errorMessage) | Out-Null
+            throw
+          }
+        } else {
+          $preparationDeclined = $true
+        }
+      }
+      foreach ($folder in $folderPlan) {
+        if ($preparationDeclined) { break }
+        try {
+          if ($folder.Exists) {
+            if ($PSCmdlet.ShouldProcess($folder.Path, "Remove existing $($folder.Label.ToLowerInvariant()) recursively (-Force)")) {
+              Remove-Item -LiteralPath $folder.Path -Recurse -Force -ErrorAction Stop
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Deleted existing $($folder.Label.ToLowerInvariant()) '$($folder.Path)' because -Force is set." -Tag 'Validation', 'Warning'
+            } else {
+              $preparationDeclined = $true
+              break
+            }
+          }
+          if ($PSCmdlet.ShouldProcess($folder.Path, "Create $($folder.Label.ToLowerInvariant())")) {
+            New-Item -ItemType Directory -Path $folder.Path -Force -ErrorAction Stop | Out-Null
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Created $($folder.Label.ToLowerInvariant()) '$($folder.Path)'."
+          } else {
+            $preparationDeclined = $true
+          }
+        } catch {
+          $errorMessage = "Failed preparing $($folder.Label.ToLowerInvariant()) '$($folder.Path)': $($_.Exception.Message)"
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+          $errors.Add($errorMessage) | Out-Null
+          throw
+        }
+      }
+      if ($preparationDeclined) {
+        $result['PreparationSkipped'] = $true
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Preparation was skipped by ShouldProcess; no provisioning script will run.'
+      }
+    }
+    if ($preparationDeclined) { return }
 
     foreach ($meta in $PlannedScriptsMetadata) {
       $scriptPath = $meta.FullPath

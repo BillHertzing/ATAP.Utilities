@@ -303,6 +303,70 @@ Describe 'DatabaseProvisioning database folder handling' -Tag 'Unit' {
     }
   }
 
+  It 'changes nothing under -WhatIf -Force: no DROP, no folder removal, no script' -Tag 'PromotedModuleHostSensitive' {
+    Mock Invoke-DatabaseSqlScalar { $true }
+    $logPath = Join-Path (Join-Path $script:tempRoot 'log') 'ATAPUtilities'
+    New-Item -ItemType Directory -Path $logPath -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $logPath 'stale-log.txt') -Value 'old log' -Encoding UTF8
+
+    $result = DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath -DatabaseLogPath $logPath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -WhatIf
+
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 0 -Exactly -Scope It
+    Test-Path -LiteralPath (Join-Path $script:databasePath 'stale.txt') | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $logPath 'stale-log.txt') | Should -BeTrue
+    $result.PreparationSkipped | Should -BeTrue
+    @($result.ScriptsExecuted).Count | Should -Be 0
+  }
+
+  It 'drops an existing database once, before the scripts, with an escaped identifier' -Tag 'PromotedModuleHostSensitive' {
+    Mock Invoke-DatabaseSqlScalar { $true }
+    $script:nonQueryTexts = [System.Collections.Generic.List[string]]::new()
+    Mock Invoke-DatabaseSqlNonQuery { $script:nonQueryTexts.Add($CommandText); 0 }
+    $dbPath = Join-Path (Join-Path $script:tempRoot 'data') 'Odd]Name'
+    New-Item -ItemType Directory -Path $dbPath -Force | Out-Null
+
+    $result = DatabaseProvisioning -DatabaseName 'Odd]Name' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $dbPath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -Confirm:$false
+
+    $result.Success | Should -BeTrue
+    $script:nonQueryTexts.Count | Should -Be 4
+    $script:nonQueryTexts[0] | Should -Match 'DROP DATABASE \[Odd\]\]Name\];'
+    @($script:nonQueryTexts | Select-Object -Skip 1 | Where-Object { $_ -match 'DROP DATABASE' }).Count | Should -Be 0
+  }
+
+  It 'refuses to remove a folder holding another database''s files, even with -Force' -Tag 'PromotedModuleHostSensitive' {
+    Set-Content -LiteralPath (Join-Path $script:databasePath 'OtherDb.mdf') -Value 'x' -Encoding UTF8
+    {
+      DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+        -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath `
+        -ProvisioningScriptsPath $script:provisioningPath -Force -Confirm:$false
+    } | Should -Throw -ExpectedMessage '*holds other database files*OtherDb.mdf*'
+    Test-Path -LiteralPath (Join-Path $script:databasePath 'OtherDb.mdf') | Should -BeTrue
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 0 -Exactly -Scope It
+  }
+
+  It 'still removes a folder that holds only this database''s own files' -Tag 'PromotedModuleHostSensitive' {
+    Set-Content -LiteralPath (Join-Path $script:databasePath 'ATAPUtilities.mdf') -Value 'x' -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $script:databasePath 'ATAPUtilities_log.ldf') -Value 'x' -Encoding UTF8
+    $result = DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -Confirm:$false
+    $result.Success | Should -BeTrue
+    @(Get-ChildItem -LiteralPath $script:databasePath -Force).Count | Should -Be 0
+  }
+
+  It 'creates a separate log folder that does not exist yet' -Tag 'PromotedModuleHostSensitive' {
+    $logPath = Join-Path (Join-Path $script:tempRoot 'newlog') 'ATAPUtilities'
+    $result = DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath -DatabaseLogPath $logPath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -Confirm:$false
+    $result.Success | Should -BeTrue
+    Test-Path -LiteralPath $logPath -PathType Container | Should -BeTrue
+  }
+
   It 'uses C:\LocalDBs as the default database root' {
     $moduleRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $provisioningSource = Get-Content -LiteralPath (Join-Path $moduleRoot 'public\DatabaseProvisioning.ps1') -Raw

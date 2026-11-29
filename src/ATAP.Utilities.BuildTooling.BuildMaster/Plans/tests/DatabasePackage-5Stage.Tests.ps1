@@ -929,6 +929,56 @@ Describe 'Selected immutable database catalog maps (580)' -Tag 'Unit' {
     }
 }
 
+# A zip cannot hold an empty folder, so a package with no seed files expands without db\seeds,
+# and Invoke-Flyway refuses a missing FlywayDataPath. The apply helper stands in an empty folder
+# only when the manifest lists no seed files (Sprint 0017, 0.1.29 Experimental resume, 23092).
+Describe 'Tier apply missing db\seeds' -Tag 'Unit' {
+    BeforeEach {
+        $script:seedsApply = Join-Path $TestDrive ("apply-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:seedsApply 'db\migrations') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:seedsApply 'flyway.toml') -Value '[flyway]'
+        $script:seedsNupkg = Join-Path $TestDrive 'Fixture.Database.0.1.0.nupkg'
+        Set-Content -LiteralPath $script:seedsNupkg -Value 'expansion is mocked'
+        $script:seedsSeen = $null
+        Mock Write-PSFMessage {}
+        Mock Remove-Item {}
+        Mock Expand-DatabaseChangePackage { $script:seedsApply }
+        Mock Invoke-Flyway {
+            $script:seedsSeen = @{ DataPath = $FlywayDataPath; Existed = (Test-Path -LiteralPath $FlywayDataPath -PathType Container) }
+            [pscustomobject]@{ Success = $true }
+        }
+    }
+
+    It 'creates an empty db\seeds and applies when the manifest lists no seeds' {
+        Mock Get-DatabasePackageManifest { [pscustomobject]@{ files = @([pscustomobject]@{ path = 'db/migrations/V00010__X.sql'; kind = 'migration' }) } }
+        $r = Invoke-DatabasePackageTierApply -NupkgPath $script:seedsNupkg -Application ATAPUtilities -DatabasePackageId ATAPUtilities.Database -PackageVersion fixture -Tier Experimental -ConnectionStringSecretName Test.Secret -ExpectedDatabaseName ATAPUtilities -Confirm:$false
+        $r.Applied | Should -BeTrue
+        $script:seedsSeen.Existed | Should -BeTrue
+        $script:seedsSeen.DataPath | Should -BeExactly (Join-Path $script:seedsApply 'db\seeds')
+        @(Get-ChildItem -LiteralPath (Join-Path $script:seedsApply 'db\seeds') -Force).Count | Should -Be 0
+    }
+
+    It 'refuses before Flyway when the manifest lists seed files (<Label>)' -ForEach @(
+        @{ Label = 'kind seed'; Entry = [pscustomobject]@{ path = 'db/seeds/D.csv'; kind = 'seed' } }
+        @{ Label = 'seeds path only'; Entry = [pscustomobject]@{ path = 'db/seeds/D.csv'; kind = 'other' } }
+    ) {
+        $script:seedsEntry = $Entry
+        Mock Get-DatabasePackageManifest { [pscustomobject]@{ files = @($script:seedsEntry) } }
+        { Invoke-DatabasePackageTierApply -NupkgPath $script:seedsNupkg -Application ATAPUtilities -DatabasePackageId ATAPUtilities.Database -PackageVersion fixture -Tier Experimental -ConnectionStringSecretName Test.Secret -ExpectedDatabaseName ATAPUtilities -Confirm:$false } |
+            Should -Throw '*manifest lists 1 seed file*'
+        Should -Invoke Invoke-Flyway -Times 0 -Exactly -Scope It
+        Test-Path -LiteralPath (Join-Path $script:seedsApply 'db\seeds') | Should -BeFalse
+    }
+
+    It 'keeps an existing db\seeds as the data path' {
+        New-Item -ItemType Directory -Path (Join-Path $script:seedsApply 'db\seeds') | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:seedsApply 'db\seeds\D.csv') -Value 'a,b'
+        Mock Get-DatabasePackageManifest { [pscustomobject]@{ files = @([pscustomobject]@{ path = 'db/seeds/D.csv'; kind = 'seed' }) } }
+        (Invoke-DatabasePackageTierApply -NupkgPath $script:seedsNupkg -Application ATAPUtilities -DatabasePackageId ATAPUtilities.Database -PackageVersion fixture -Tier Experimental -ConnectionStringSecretName Test.Secret -ExpectedDatabaseName ATAPUtilities -Confirm:$false).Applied | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:seedsApply 'db\seeds\D.csv') | Should -BeTrue
+    }
+}
+
 Describe 'Stage apply internal binding bridge (580)' -Tag 'Unit' {
     BeforeEach {
         $script:bridge580 = $null

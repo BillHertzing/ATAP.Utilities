@@ -264,6 +264,20 @@ function Invoke-DatabasePackageRehearsal {
         $packageMigrationsPath = Join-Path $expandedPath 'db\migrations'
         $packageDataPath = Join-Path $expandedPath 'db\seeds'
         $packageFlywayTomlPath = Join-Path $expandedPath 'flyway.toml'
+        # A zip cannot hold an empty folder, so a package with no seed files has no db/seeds.
+        # Only in a folder this cmdlet expanded (disposable), and only when the manifest lists
+        # no seed files, stand in an empty db\seeds. A caller-owned folder, or a manifest that
+        # lists seeds, keeps the hard failure below. The package bytes are never changed.
+        if ($ownedExpanded -and -not (Test-Path -LiteralPath $packageDataPath)) {
+          $manifestSeedEntries = @($manifest.files | Where-Object {
+              $null -ne $_ -and ([string]$_.kind -ceq 'seed' -or ([string]$_.path).Replace('\', '/').StartsWith('db/seeds/', [StringComparison]::OrdinalIgnoreCase))
+            })
+          if ($manifestSeedEntries.Count -eq 0) {
+            New-Item -ItemType Directory -Path $packageDataPath -Force | Out-Null
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+              -Message "Package has no seed files; created empty '$packageDataPath' in the disposable expanded folder." -Tag 'Rehearsal'
+          }
+        }
         foreach ($requiredPath in @($packageMigrationsPath, $packageDataPath, $packageFlywayTomlPath)) {
           if (-not (Test-Path -LiteralPath $requiredPath)) {
             throw "Database package is not deployable: required path '$requiredPath' is missing."

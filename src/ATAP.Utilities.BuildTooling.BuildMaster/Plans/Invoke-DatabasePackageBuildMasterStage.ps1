@@ -1084,6 +1084,23 @@ function Invoke-DatabasePackageTierApply {
       # package metadata when constructing the Flyway JDBC databaseName.
       $applicationName = $Application
 
+      # A zip cannot hold an empty folder, so a package with no seed files has no db/seeds,
+      # and Invoke-Flyway refuses a missing FlywayDataPath. When the manifest lists no seed
+      # files, stand in an empty db\seeds in this disposable expanded folder; the package
+      # bytes are unchanged. A manifest that lists seeds with db/seeds absent still fails.
+      $packageDataPath = Join-Path $expandedPath 'db\seeds'
+      if (-not (Test-Path -LiteralPath $packageDataPath)) {
+        $manifestSeedEntries = @($manifest.files | Where-Object {
+            $null -ne $_ -and ([string]$_.kind -ceq 'seed' -or ([string]$_.path).Replace('\', '/').StartsWith('db/seeds/', [StringComparison]::OrdinalIgnoreCase))
+          })
+        if ($manifestSeedEntries.Count -ne 0) {
+          throw "Database package is not deployable: manifest lists $($manifestSeedEntries.Count) seed file(s) but '$packageDataPath' is missing."
+        }
+        New-Item -ItemType Directory -Path $packageDataPath -Force | Out-Null
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+          -Message "Package has no seed files; created empty '$packageDataPath' in the disposable expanded folder."
+      }
+
       # Pre-migration snapshot for permanent tiers (rollback point; see
       # Database-Change-Unit-and-Flyway-Promotion.md section 17). Best-effort: a
       # missing snapshot cmdlet must not block the apply on ephemeral tiers,
@@ -1116,7 +1133,7 @@ function Invoke-DatabasePackageTierApply {
         DBConnectionStringSecretName = $ConnectionStringSecretName
         FlywayBasePath               = $expandedPath
         FlywaySqlMigrationsPath      = (Join-Path $expandedPath 'db\migrations')
-        FlywayDataPath               = (Join-Path $expandedPath 'db\seeds')
+        FlywayDataPath               = $packageDataPath
         FlywayTomlPath               = (Join-Path $expandedPath 'flyway.toml')
         PackageName                  = $DatabasePackageId
         PackageVersion               = $PackageVersion

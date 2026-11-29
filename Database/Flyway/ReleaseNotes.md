@@ -1,5 +1,18 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.29
+
+Status: source prepared on 2026-11-28 (claim `S0017-DatabaseRebuild-20261128-01`), to be built
+by BuildMaster from the `ATAP.Utilities-wt-150` sprint worktree and applied to Experimental
+(`UTAT022\EXPWHERTZING / ATAPUtilities`) only.
+
+- No migration change. The same seven V6 migrations as 0.1.28 (V00010, V00020, V00030-V00034),
+  from the committed LF bytes. 0.1.28 was packed outside a sprint worktree; this release replaces
+  it with a worktree build, as Bill decided on 2026-11-28 ("Database 0.1.29 only").
+- 0.1.28 carried V00010, V00020 and V00030 with CRLF line endings; their text is otherwise
+  identical. The allowlist hashes pin the LF bytes (commit 3b0ec466e).
+- The AceCommander 0.1.16 and 0.1.17 application pins on database 0.1.28 are unchanged.
+
 ## 0.1.28
 
 Status: applied and validated on Experimental (`UTAT022\EXPWHERTZING / ATAPUtilities`, reset by

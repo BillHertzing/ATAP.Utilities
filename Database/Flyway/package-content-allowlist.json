@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.28",
+  "sourceVersion": "0.1.29",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",

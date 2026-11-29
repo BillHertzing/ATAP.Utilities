@@ -29,6 +29,15 @@ public static class BoltOnManifestReader
   private static readonly Regex FileNamePattern = new(
     @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+  private static readonly Regex TemplateSegmentPattern = new(
+    @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  private static readonly Regex Sha256Pattern = new(
+    @"\A[0-9A-F]{64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  private static readonly Regex BindingNamePattern = new(
+    @"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
   /// <summary>Reads and validates a <c>boltOn</c> object.</summary>
   public static BoltOnManifestSection Read(JsonElement section)
   {
@@ -61,14 +70,44 @@ public static class BoltOnManifestReader
 
     var privateData = Array(fields["privateData"], item =>
     {
-      var row = Fields(item, "file");
+      var row = Fields(item, ["file", "databaseSchemaVersion", "schemaScripts"], ["provisioningBinding"]);
       var file = Text(row["file"]);
       if (!FileNamePattern.IsMatch(file) || file.EndsWith('.') || file.Contains("..", StringComparison.Ordinal))
       {
         throw new InvalidDataException("A boltOn private data file name is invalid.");
       }
 
-      return new BoltOnPrivateData(file);
+      var versionElement = row["databaseSchemaVersion"];
+      if (versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out var databaseSchemaVersion) ||
+          databaseSchemaVersion < 1 || versionElement.GetRawText() != databaseSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+      {
+        throw new InvalidDataException("A boltOn private data databaseSchemaVersion must be a whole number of 1 or more.");
+      }
+
+      var scripts = Array(row["schemaScripts"], script =>
+      {
+        var scriptRow = Fields(script, "path", "sha256");
+        return new BoltOnSchemaScript(TemplatePath(scriptRow["path"]), Sha256(scriptRow["sha256"]));
+      });
+      if (scripts.Count == 0)
+      {
+        throw new InvalidDataException("A boltOn private data file must list at least one schema script.");
+      }
+
+      Unique(scripts.Select(static script => script.Path), StringComparer.OrdinalIgnoreCase, "schema script");
+
+      // Optional: omitted when no script reads provisioning values. When present it must be a name; null is refused.
+      string? binding = null;
+      if (row.TryGetValue("provisioningBinding", out var bindingElement))
+      {
+        binding = Text(bindingElement);
+        if (!BindingNamePattern.IsMatch(binding))
+        {
+          throw new InvalidDataException("A boltOn provisioning binding name is invalid.");
+        }
+      }
+
+      return new BoltOnPrivateData(file, databaseSchemaVersion, scripts, binding);
     });
 
     var requires = Array(fields["requires"], item =>
@@ -140,7 +179,11 @@ public static class BoltOnManifestReader
       privateData, requires, shared, exports, imports);
   }
 
-  private static Dictionary<string, JsonElement> Fields(JsonElement element, params string[] required)
+  private static Dictionary<string, JsonElement> Fields(JsonElement element, params string[] required) =>
+    Fields(element, required, []);
+
+  // Every required field must be present; an optional field may be absent. Any other or repeated field is refused.
+  private static Dictionary<string, JsonElement> Fields(JsonElement element, string[] required, string[] optional)
   {
     if (element.ValueKind != JsonValueKind.Object)
     {
@@ -150,7 +193,8 @@ public static class BoltOnManifestReader
     var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
     foreach (var property in element.EnumerateObject())
     {
-      if (!required.Contains(property.Name, StringComparer.Ordinal) || !fields.TryAdd(property.Name, property.Value))
+      if (!(required.Contains(property.Name, StringComparer.Ordinal) || optional.Contains(property.Name, StringComparer.Ordinal)) ||
+          !fields.TryAdd(property.Name, property.Value))
       {
         throw new InvalidDataException($"Unexpected or duplicate boltOn field '{property.Name}'.");
       }
@@ -219,6 +263,28 @@ public static class BoltOnManifestReader
     }
 
     return text;
+  }
+
+  // A schema script path: templates/<segment>[/<segment>...] ending in .sql, with no empty, dot-only or trailing-dot
+  // segment, so it can never leave the payload's templates folder.
+  private static string TemplatePath(JsonElement value)
+  {
+    var text = Text(value);
+    var segments = text.Split('/');
+    if (segments.Length < 2 || segments[0] != "templates" || !text.EndsWith(".sql", StringComparison.Ordinal) ||
+        segments.Skip(1).Any(static segment => !TemplateSegmentPattern.IsMatch(segment) || segment.EndsWith('.') ||
+          segment.Contains("..", StringComparison.Ordinal)))
+    {
+      throw new InvalidDataException("A boltOn schema script path must be templates/<name>.sql.");
+    }
+
+    return text;
+  }
+
+  private static string Sha256(JsonElement value)
+  {
+    var text = Text(value);
+    return Sha256Pattern.IsMatch(text) ? text : throw new InvalidDataException("A boltOn SHA-256 must be 64 upper-case hex digits.");
   }
 
   private static BoltOnVersion Release(JsonElement value) =>

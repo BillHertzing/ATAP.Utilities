@@ -20,6 +20,19 @@ internal static class BoltOnManifestFixtures
     "ATAP.Utilities.BoltOnFoundation.Interfaces", "Microsoft.Extensions.DependencyInjection.Abstractions",
   };
 
+  internal const string ScriptSha256 = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+
+  // One complete privateData entry: two ordered schema scripts and the provisioning binding.
+  internal static JsonObject PrivateData(string file) => new()
+  {
+    ["file"] = file,
+    ["databaseSchemaVersion"] = 2,
+    ["schemaScripts"] = new JsonArray(
+      new JsonObject { ["path"] = "templates/0001-Schema.sql", ["sha256"] = ScriptSha256 },
+      new JsonObject { ["path"] = "templates/0002-Seed.sql", ["sha256"] = ScriptSha256 }),
+    ["provisioningBinding"] = "CommunicationsProvisioning",
+  };
+
   internal static JsonObject Section(string code, string entry = "Fixture") => new()
   {
     ["schemaVersion"] = 1,
@@ -31,7 +44,7 @@ internal static class BoltOnManifestFixtures
     {
       ["assembly"] = "ATAP.Utilities.BoltOnFoundation.Interfaces", ["range"] = "[0.1.1,0.2.0)",
     },
-    ["privateData"] = new JsonArray(new JsonObject { ["file"] = $"{code}.Host.sqlite" }),
+    ["privateData"] = new JsonArray(PrivateData($"{code}.Host.sqlite")),
     ["requires"] = new JsonArray(),
     ["sharedAssemblies"] = new JsonArray(),
     ["exports"] = new JsonArray(),

@@ -39,8 +39,25 @@ public sealed record BoltOnManifestSection(
   public string PrivateDirectory => $"data/boltons/{ProductCode}";
 }
 
-/// <summary>A private data file of a BoltOn.</summary>
-public sealed record BoltOnPrivateData(string File);
+/// <summary>
+/// A private data file of a BoltOn, and how the Installer provisions its database schema.
+/// </summary>
+/// <param name="File">The file name under <c>data/boltons/&lt;productCode&gt;/</c>.</param>
+/// <param name="DatabaseSchemaVersion">The database schema version the scripts bring the file to; 1 or more.</param>
+/// <param name="SchemaScripts">
+/// The schema scripts, in the order they run. Each is a payload file under <c>templates/</c> with its SHA-256, which must
+/// match the release manifest's payload inventory.
+/// </param>
+/// <param name="ProvisioningBinding">
+/// The name of the temporary table the Installer fills with the provisioning values (HostId, StoreId, HostName and
+/// CreatedAtUtc) before it runs the scripts. It is <see langword="null"/> when the manifest omits the field because no
+/// script reads provisioning values.
+/// </param>
+public sealed record BoltOnPrivateData(
+  string File, int DatabaseSchemaVersion, IReadOnlyList<BoltOnSchemaScript> SchemaScripts, string? ProvisioningBinding);
+
+/// <summary>A schema script: its payload path under <c>templates/</c> and its upper-case hexadecimal SHA-256.</summary>
+public sealed record BoltOnSchemaScript(string Path, string Sha256);
 
 /// <summary>A product dependency.</summary>
 public sealed record BoltOnRequirement(string ProductCode, BoltOnVersionRange Range);

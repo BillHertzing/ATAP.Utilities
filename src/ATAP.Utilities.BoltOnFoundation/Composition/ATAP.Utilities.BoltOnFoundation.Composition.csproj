@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The BoltOn composition planner: the manifest boltOn section, version ranges and the dependency plan of a
+       selected set. Pure .NET with no file, Windows or BoltOn access, so the Installer, the updater and Core run the
+       same check. BoltOns never reference it. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>Plans the load order of a selected set of BoltOns from their release manifests.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ATAP.Utilities.BoltOnFoundation.Composition.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ReadMe.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

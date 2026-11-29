@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace ATAP.Utilities.BoltOnFoundation.Composition;
+
+/// <summary>
+/// Reads the <c>boltOn</c> object of a release manifest. Every field is required, unknown or duplicate fields are
+/// refused, and every value is checked for type and form. A failure throws <see cref="InvalidDataException"/>.
+/// </summary>
+public static class BoltOnManifestReader
+{
+  private const int MaximumEntries = 64;
+
+  private static readonly Regex ProductCodePattern = new(
+    @"\A[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+\z",
+    RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  private static readonly Regex DottedNamePattern = new(
+    @"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\z",
+    RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  private static readonly Regex ServiceNamePattern = new(
+    @"\A[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  private static readonly Regex FileNamePattern = new(
+    @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  /// <summary>Reads and validates a <c>boltOn</c> object.</summary>
+  public static BoltOnManifestSection Read(JsonElement section)
+  {
+    var fields = Fields(section, "schemaVersion", "productCode", "catalogProductId", "entryAssembly", "descriptorType",
+      "hostContract", "privateData", "requires", "sharedAssemblies", "exports", "imports");
+    if (fields["schemaVersion"].ValueKind != JsonValueKind.Number ||
+        fields["schemaVersion"].GetRawText() != BoltOnManifestSection.SchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+    {
+      throw new InvalidDataException("Unsupported boltOn section schema version.");
+    }
+
+    var productCode = ProductCode(fields["productCode"]);
+    var catalogText = Text(fields["catalogProductId"]);
+    if (!Guid.TryParseExact(catalogText, "D", out var catalogProductId) || catalogProductId == Guid.Empty ||
+        catalogText != catalogProductId.ToString("D"))
+    {
+      throw new InvalidDataException("The boltOn catalogProductId must be a lowercase non-empty GUID.");
+    }
+
+    var entryAssembly = AppAssemblyPath(fields["entryAssembly"]);
+    var descriptorType = DottedName(fields["descriptorType"]);
+
+    var host = Fields(fields["hostContract"], "assembly", "range");
+    if (Text(host["assembly"]) != BoltOnManifestSection.HostContractAssembly)
+    {
+      throw new InvalidDataException("The boltOn host contract names an unsupported assembly.");
+    }
+
+    var hostRange = Range(host["range"]);
+
+    var privateData = Array(fields["privateData"], item =>
+    {
+      var row = Fields(item, "file");
+      var file = Text(row["file"]);
+      if (!FileNamePattern.IsMatch(file) || file.EndsWith('.') || file.Contains("..", StringComparison.Ordinal))
+      {
+        throw new InvalidDataException("A boltOn private data file name is invalid.");
+      }
+
+      return new BoltOnPrivateData(file);
+    });
+
+    var requires = Array(fields["requires"], item =>
+    {
+      var row = Fields(item, "productCode", "range");
+      return new BoltOnRequirement(ProductCode(row["productCode"]), Range(row["range"]));
+    });
+
+    var shared = Array(fields["sharedAssemblies"], item =>
+    {
+      var row = Fields(item, "name", "version", "compatibleFrom", "path");
+      var name = DottedName(row["name"]);
+      var version = Release(row["version"]);
+      var compatibleFrom = Release(row["compatibleFrom"]);
+      var path = AppAssemblyPath(row["path"]);
+      if (!compatibleFrom.SameLine(version) || compatibleFrom > version)
+      {
+        throw new InvalidDataException("A shared assembly's compatibleFrom must be on its version line and not above it.");
+      }
+
+      if (path != $"app/{name}.dll")
+      {
+        throw new InvalidDataException("A shared assembly path must be app/<name>.dll.");
+      }
+
+      return new BoltOnSharedAssembly(name, version, compatibleFrom, path);
+    });
+
+    var exports = Array(fields["exports"], item =>
+    {
+      var row = Fields(item, "contractAssembly", "type", "name");
+      return new BoltOnExportDeclaration(DottedName(row["contractAssembly"]), DottedName(row["type"]), ServiceName(row["name"]));
+    });
+
+    var imports = Array(fields["imports"], item =>
+    {
+      var row = Fields(item, "productCode", "contractAssembly", "contractVersion", "type", "name", "required");
+      var required = row["required"].ValueKind switch
+      {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => throw new InvalidDataException("A boltOn import's required flag must be a JSON boolean."),
+      };
+      return new BoltOnImportDeclaration(ProductCode(row["productCode"]), DottedName(row["contractAssembly"]),
+        Release(row["contractVersion"]), DottedName(row["type"]), ServiceName(row["name"]), required);
+    });
+
+    Unique(privateData.Select(static item => item.File), StringComparer.OrdinalIgnoreCase, "private data file");
+    Unique(requires.Select(static item => item.ProductCode), StringComparer.Ordinal, "requirement");
+    Unique(shared.Select(static item => item.Name), StringComparer.OrdinalIgnoreCase, "shared assembly");
+    Unique(exports.Select(static item => $"{item.Type}/{item.Name}"), StringComparer.Ordinal, "export");
+    Unique(imports.Select(static item => $"{item.ProductCode}/{item.Type}/{item.Name}"), StringComparer.Ordinal, "import");
+    if (requires.Any(item => item.ProductCode == productCode) || imports.Any(item => item.ProductCode == productCode))
+    {
+      throw new InvalidDataException("A BoltOn cannot require or import from itself.");
+    }
+
+    if (exports.Any(export => !shared.Any(owned => owned.Name == export.ContractAssembly)))
+    {
+      throw new InvalidDataException("A boltOn export must name a contract assembly the BoltOn owns.");
+    }
+
+    if (shared.Any(owned => owned.Path == entryAssembly))
+    {
+      throw new InvalidDataException("The entry assembly cannot be a shared contract.");
+    }
+
+    return new BoltOnManifestSection(productCode, catalogProductId, entryAssembly, descriptorType, hostRange,
+      privateData, requires, shared, exports, imports);
+  }
+
+  private static Dictionary<string, JsonElement> Fields(JsonElement element, params string[] required)
+  {
+    if (element.ValueKind != JsonValueKind.Object)
+    {
+      throw new InvalidDataException("A boltOn object has the wrong JSON type.");
+    }
+
+    var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+    foreach (var property in element.EnumerateObject())
+    {
+      if (!required.Contains(property.Name, StringComparer.Ordinal) || !fields.TryAdd(property.Name, property.Value))
+      {
+        throw new InvalidDataException($"Unexpected or duplicate boltOn field '{property.Name}'.");
+      }
+    }
+
+    var missing = required.FirstOrDefault(name => !fields.ContainsKey(name));
+    if (missing is not null)
+    {
+      throw new InvalidDataException($"The boltOn field '{missing}' is missing.");
+    }
+
+    return fields;
+  }
+
+  private static IReadOnlyList<T> Array<T>(JsonElement element, Func<JsonElement, T> read)
+  {
+    if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() > MaximumEntries)
+    {
+      throw new InvalidDataException("A boltOn list has the wrong JSON type or too many entries.");
+    }
+
+    return element.EnumerateArray().Select(read).ToArray();
+  }
+
+  private static void Unique(IEnumerable<string> keys, StringComparer comparer, string what)
+  {
+    var seen = new HashSet<string>(comparer);
+    if (keys.Any(key => !seen.Add(key)))
+    {
+      throw new InvalidDataException($"The boltOn section lists a {what} more than once.");
+    }
+  }
+
+  private static string Text(JsonElement value) =>
+    value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 256 } text
+      ? text
+      : throw new InvalidDataException("A boltOn string is missing, empty or too long.");
+
+  private static string ProductCode(JsonElement value)
+  {
+    var text = Text(value);
+    return text.Length <= 100 && ProductCodePattern.IsMatch(text)
+      ? text
+      : throw new InvalidDataException("A boltOn product code is invalid.");
+  }
+
+  private static string DottedName(JsonElement value)
+  {
+    var text = Text(value);
+    return DottedNamePattern.IsMatch(text) ? text : throw new InvalidDataException("A boltOn type or assembly name is invalid.");
+  }
+
+  private static string ServiceName(JsonElement value)
+  {
+    var text = Text(value);
+    return ServiceNamePattern.IsMatch(text) ? text : throw new InvalidDataException("A boltOn service name is invalid.");
+  }
+
+  private static string AppAssemblyPath(JsonElement value)
+  {
+    var text = Text(value);
+    if (!text.StartsWith("app/", StringComparison.Ordinal) || !text.EndsWith(".dll", StringComparison.Ordinal) ||
+        !DottedNamePattern.IsMatch(text[4..^4]))
+    {
+      throw new InvalidDataException("A boltOn assembly path must be app/<assembly name>.dll.");
+    }
+
+    return text;
+  }
+
+  private static BoltOnVersion Release(JsonElement value) =>
+    BoltOnVersion.TryParse(Text(value), out var version) && !version.IsPrerelease
+      ? version
+      : throw new InvalidDataException("A boltOn contract version must be a release SemVer 2 version.");
+
+  private static BoltOnVersionRange Range(JsonElement value) =>
+    BoltOnVersionRange.TryParse(Text(value), out var range)
+      ? range
+      : throw new InvalidDataException("A boltOn version range is invalid.");
+}

@@ -87,7 +87,8 @@ function Invoke-AceOutpostMeteredPrompt {
     the invocation identifiers (InvocationId, ParentInvocationId, IsNested, NestingEvidence,
     AncestorHarnessProcessId, AncestorHarnessName, CallerProcessId, HarnessProcessId), the
     composed argument vector shape (HarnessFlag, ArgumentCount), StartedAt/EndedAt, MeteringClaim,
-    and ChildMarkerDelivered. No property ever carries a credential value.
+    ChildMarkerDelivered, and CredentialBridgeUsed (true when the core's private bridge kept the
+    proxy credential out of the harness's environment). No property ever carries a credential value.
   .EXAMPLE
     $result = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'Summarize this repository'
     $result.ExitCode; $result.StdOut
@@ -308,6 +309,15 @@ function Invoke-AceOutpostMeteredPrompt {
       $childMarkerDelivered = $true
     }
 
+    # Credential bridge (0.2.18 core): the harness and its tool shells get a credential-free proxy
+    # URL; the core's private bridge injects the credential for this process tree only. Requested
+    # whenever the core supports it, so an older core still runs (with the credential in its block).
+    $credentialBridgeUsed = $false
+    if ($coreCommand.Parameters.ContainsKey('CredentialBridge')) {
+      $coreParameters['CredentialBridge'] = $true
+      $credentialBridgeUsed = $true
+    }
+
     if ($Client -eq 'ClaudeCode') {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Invocation $invocationId targets ClaudeCode with the adapter-owned invocation-scoped CA settings."
     }
@@ -334,6 +344,7 @@ function Invoke-AceOutpostMeteredPrompt {
       ProcessAncestry          = @($ancestry)
       CallerProcessId          = $PID
       ChildMarkerDelivered     = $childMarkerDelivered
+      CredentialBridgeUsed     = $credentialBridgeUsed
       InvocationMarkerName     = $invocationMarkerName
       ParentMarkerName         = $parentMarkerName
       Client                   = $Client

@@ -337,9 +337,13 @@ Describe 'Invoke-AceOutpostMeteredPrompt' -Tag 'Unit' {
       ($launch.Result | ConvertTo-Json -Depth 6) | Should -Not -Match 'test-secret'
     }
 
-    It 'launched the probe through the core, which composed the proxy block' {
+    It 'launched the probe through the core, which composed a credential-free bridge proxy block' {
+      # 0.2.18+: the core's private bridge holds the credential; the harness sees only the bridge.
       $launch = Invoke-ProbePrompt
-      $launch.Captured.Env.HTTPS_PROXY | Should -Be "http://test-user:test-secret@127.0.0.1:$($script:proxyPort)"
+      $launch.Result.CredentialBridgeUsed | Should -BeTrue
+      $launch.Captured.Env.HTTPS_PROXY | Should -Match '^http://127\.0\.0\.1:\d+$'
+      $launch.Captured.Env.HTTPS_PROXY | Should -Not -Match 'test-secret|test-user|@'
+      $launch.Captured.Env.HTTPS_PROXY | Should -Not -Be "http://127.0.0.1:$($script:proxyPort)" -Because 'the harness talks to the bridge, not to the AceOutpost listener directly'
       $launch.Result.HarnessProcessId | Should -Be $launch.Captured.Pid
     }
   }

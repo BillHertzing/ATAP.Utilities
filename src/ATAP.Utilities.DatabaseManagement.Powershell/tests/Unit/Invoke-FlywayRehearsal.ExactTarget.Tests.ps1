@@ -44,6 +44,7 @@ Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
       [pscustomobject]@{ Connection = [pscustomobject]@{ State = 'Open'; DataSource = 'fixture' }; IsCallerOwned = $true }
     }
     Mock Invoke-DatabaseSqlNonQuery { 0 }
+    Mock Invoke-DatabaseSqlScalar { $false }
     Mock Connect-DbaInstance { 'synthetic-instance' }
     Mock Copy-DbaDatabase {}
     Mock New-Object { throw 'Unexpected verifier allocation in generic rehearsal' }
@@ -73,7 +74,8 @@ Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
     $script:capturedFlyway.ContainsKey('ExpectedDatabaseName') | Should -BeFalse
     Should -Invoke Copy-DbaDatabase -Times 0 -Exactly -Scope It
     Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It -ParameterFilter {
-      $CommandText.Contains('CREATE DATABASE [OtherApp-rehearsal-553]')
+      $CommandText.Contains('CREATE DATABASE [OtherApp-rehearsal-553]') -and
+      $CommandText.Contains('ALTER DATABASE [OtherApp-rehearsal-553] SET AUTO_CLOSE OFF;')
     }
   }
 
@@ -119,6 +121,27 @@ Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
     Should -Invoke Copy-DbaDatabase -Times 0 -Exactly -Scope It
   }
 
+  It 'reads AUTO_CLOSE back for the restored clone' {
+    (Invoke-ExactRehearsal553Fixture @{ RehearsalDb = 'approved-copy-553' }).Success | Should -BeTrue
+    Should -Invoke Invoke-DatabaseSqlScalar -Times 1 -Exactly -Scope It -ParameterFilter {
+      $CommandText -ceq "SELECT is_auto_close_on FROM sys.databases WHERE name = N'approved-copy-553';"
+    }
+  }
+
+  It 'fails before Flyway and still drops the clone when AUTO_CLOSE reads back <Label>' -ForEach @(
+    @{ Label = 'ON'; Value = $true }
+    @{ Label = 'missing'; Value = $null }
+  ) {
+    $script:autoCloseValue = $Value
+    Mock Invoke-DatabaseSqlScalar { $script:autoCloseValue }
+    { Invoke-ExactRehearsal553Fixture @{ RehearsalDb = 'approved-copy-553' } } |
+      Should -Throw '*AUTO_CLOSE is not read back as OFF*'
+    Should -Invoke Invoke-Flyway -Times 0 -Exactly -Scope It
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly -Scope It -ParameterFilter {
+      $CommandText.Contains('DROP DATABASE [approved-copy-553]')
+    }
+  }
+
   It 'retains cleanup of that same clone when the bound Flyway call fails' {
     Mock Invoke-Flyway { throw 'synthetic flyway failure' }
     { Invoke-ExactRehearsal553Fixture @{ ExpectedSourceDatabaseName = 'ATAPUtilities'; RehearsalDb = 'approved-copy-553' } } |
@@ -126,8 +149,11 @@ Describe 'Invoke-FlywayRehearsal exact source and clone safety' -Tag 'Unit' {
     Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly -Scope It -ParameterFilter {
       $CommandText.Contains('DROP DATABASE [approved-copy-553]') -and -not $CommandText.Contains('CREATE DATABASE')
     }
-    # One initial DROP and one cleanup DROP occur in the clone path.
-    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly -Scope It
+    # One initial DROP, one AUTO_CLOSE OFF and one cleanup DROP occur in the clone path.
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It -ParameterFilter {
+      $CommandText -ceq 'ALTER DATABASE [approved-copy-553] SET AUTO_CLOSE OFF;'
+    }
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 3 -Exactly -Scope It
   }
 }
 
@@ -242,7 +268,11 @@ Describe 'Contract fixture inside captured clone lifetime (605)' -Tag 'Unit' {
     Mock Resolve-DatabaseSqlConnection { [pscustomobject]@{ Connection = $script:master605; IsCallerOwned = $true } }
     Mock Connect-DbaInstance { 'synthetic-instance' }
     Mock Copy-DbaDatabase { $script:events605.Add('Copy') }
-    Mock Invoke-DatabaseSqlNonQuery { $script:events605.Add('DROP'); 0 }
+    Mock Invoke-DatabaseSqlScalar { $false }
+    Mock Invoke-DatabaseSqlNonQuery {
+      if ($CommandText -notlike '*SET AUTO_CLOSE OFF;') { $script:events605.Add('DROP') }
+      0
+    }
     Mock New-Object {
       $script:events605.Add('Allocate')
       if ($script:allocationFailure605) { throw 'SyntheticAllocationFailure' }
@@ -477,7 +507,8 @@ Describe 'Contract fixture inside captured clone lifetime (605)' -Tag 'Unit' {
     { Invoke-ExactRehearsal553Fixture $script:inputs605 } | Should -Throw '*creation/open failed*'
     $script:master605.Retired | Should -Be 0
     $script:flywayCalls605.Count | Should -Be 0
-    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It -ParameterFilter { $CommandText -like '*DROP DATABASE*' }
+    Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly -Scope It
   }
 
   It 'does not allocate or run the chain after clone copy fails' {

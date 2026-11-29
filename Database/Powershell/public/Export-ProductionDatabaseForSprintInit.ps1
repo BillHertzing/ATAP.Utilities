@@ -177,6 +177,19 @@ function Export-ProductionDatabaseForSprintInit {
     # -----------------------------------------------------------------------
     $integrationSeeded = $false
     $qaSeeded          = $false
+
+    # A restored database keeps the AUTO_CLOSE setting stored in the backup.
+    $setAutoCloseOff = {
+      param([string]$Instance)
+      $safeIdentifier = $DatabaseName.Replace(']', ']]')
+      $safeLiteral = $DatabaseName.Replace("'", "''")
+      $state = @(Invoke-DbaQuery -SqlInstance $Instance -Database 'master' `
+          -Query "ALTER DATABASE [$safeIdentifier] SET AUTO_CLOSE OFF; SELECT is_auto_close_on FROM sys.databases WHERE name = N'$safeLiteral';" `
+          -EnableException -ErrorAction Stop)
+      if ($state.Count -ne 1 -or [bool]$state[0].is_auto_close_on) {
+        throw "AUTO_CLOSE is not read back as OFF for '$DatabaseName' on '$Instance'."
+      }
+    }
   }
 
   PROCESS {
@@ -244,6 +257,8 @@ function Export-ProductionDatabaseForSprintInit {
           -WithReplace `
           -ErrorAction  Stop
 
+        & $setAutoCloseOff $IntegrationSqlInstance
+
         $integrationSeeded = $true
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
           -Message 'Integration DB seeded successfully from {0} backup.' -StringValues $sprintLabel
@@ -269,6 +284,8 @@ function Export-ProductionDatabaseForSprintInit {
           -Path         $bakFilePath `
           -WithReplace `
           -ErrorAction  Stop
+
+        & $setAutoCloseOff $QaSqlInstance
 
         $qaSeeded = $true
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `

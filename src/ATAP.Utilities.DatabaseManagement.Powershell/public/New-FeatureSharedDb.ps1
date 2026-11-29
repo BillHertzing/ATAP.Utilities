@@ -215,7 +215,8 @@ ELSE
 
     $created = $false
     if ($PSCmdlet.ShouldProcess("$connectionDisplayName/$databaseName", 'Create feature shared database')) {
-      $createQuery = "USE [master]; CREATE DATABASE [$safeIdentifier];"
+      # SQL Server Express turns AUTO_CLOSE on for new databases.
+      $createQuery = "USE [master]; CREATE DATABASE [$safeIdentifier]; ALTER DATABASE [$safeIdentifier] SET AUTO_CLOSE OFF;"
       [void](Invoke-DatabaseSqlNonQuery -SqlConnection $resolvedSqlConnection -CommandText $createQuery)
       $created = $true
     }

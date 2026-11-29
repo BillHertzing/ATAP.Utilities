@@ -410,6 +410,15 @@ Describe 'DropAndCreateDatabase SQL path guard' -Tag 'Unit' {
     $scriptText | Should -Match 'DatabasePath exists as a file'
     $scriptText | Should -Match 'DatabasePath does not exist or SQL Server cannot access it'
   }
+
+  It 'turns AUTO_CLOSE off after creating the database' {
+    $moduleRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $srcRoot = Split-Path -Parent $moduleRoot
+    $scriptPath = Join-Path $srcRoot 'ATAP.Utilities.DatabaseManagement\SharedSQL\DropAndCreateDatabase.sql'
+    $scriptText = Get-Content -LiteralPath $scriptPath -Raw
+
+    $scriptText | Should -Match '(?s)EXEC \(@create\);.*SET AUTO_CLOSE OFF;.*EXEC \(@sql\);'
+  }
 }
 
 Describe 'Build-DatabaseWithFlyway Flyway invocation shape' -Tag 'Unit' {

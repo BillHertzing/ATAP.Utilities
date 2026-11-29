@@ -74,8 +74,12 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
     Mock Resolve-DatabaseSqlConnection { [pscustomobject]@{ Connection = $script:master; IsCallerOwned = $true } }
     Mock Connect-DbaInstance { 'synthetic-instance' }
     Mock Copy-DbaDatabase { $script:events.Add('Copy') }
-    Mock Invoke-DatabaseSqlNonQuery { $script:events.Add('Drop'); 0 }
+    Mock Invoke-DatabaseSqlNonQuery {
+      if ($CommandText -notlike '*SET AUTO_CLOSE OFF;') { $script:events.Add('Drop') }
+      0
+    }
     Mock New-Object { $script:verifier }
+    Mock Invoke-DatabaseSqlScalar { $false }
     Mock New-DatabaseSqlCommand {
       $script:boundKeys.Add([string]$Parameters.ContextKey)
       $command = [pscustomobject]@{ Parameters = @{
@@ -144,7 +148,9 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
         [object]::ReferenceEquals($script:flywayCalls[$i].SqlConnection, $script:verifier) | Should -BeTrue
       }
       Should -Invoke Copy-DbaDatabase -Times 1 -Exactly -ParameterFilter { -not $WithReplace -and -not $Force }
-      Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly
+      Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -ParameterFilter { $CommandText -like '*DROP DATABASE*' }
+      Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -ParameterFilter { $CommandText -like '*SET AUTO_CLOSE OFF;' }
+      Should -Invoke Invoke-DatabaseSqlNonQuery -Times 2 -Exactly
     }
     It 'admits an absent history table as the empty baseline' {
       $script:historyAbsent = $true

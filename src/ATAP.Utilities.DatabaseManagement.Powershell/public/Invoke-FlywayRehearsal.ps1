@@ -495,9 +495,17 @@ END;
           if (-not $exclusiveCloneRequested) { $copyParameters.WithReplace = $true; $copyParameters.Force = $true }
           if ($exclusiveCloneRequested) { $organizationCloneAttempted = $true }
           Copy-DbaDatabase @copyParameters | Out-Null
+          # A restored clone keeps the source's AUTO_CLOSE setting.
+          [void](Invoke-DatabaseSqlNonQuery -SqlConnection $resolvedSqlConnection `
+            -CommandText "ALTER DATABASE [$safeIdentifier] SET AUTO_CLOSE OFF;")
+          $autoCloseOn = Invoke-DatabaseSqlScalar -SqlConnection $resolvedSqlConnection `
+            -CommandText "SELECT is_auto_close_on FROM sys.databases WHERE name = N'$safeLiteral';"
+          if ($null -eq $autoCloseOn -or [bool]$autoCloseOn) {
+            throw "AUTO_CLOSE is not read back as OFF for rehearsal clone '$RehearsalDb'."
+          }
         }
         else {
-          $createQuery = "$dropExistingQuery`nCREATE DATABASE [$safeIdentifier];"
+          $createQuery = "$dropExistingQuery`nCREATE DATABASE [$safeIdentifier];`nALTER DATABASE [$safeIdentifier] SET AUTO_CLOSE OFF;"
           [void](Invoke-DatabaseSqlNonQuery -SqlConnection $resolvedSqlConnection -CommandText $createQuery)
         }
         $created = $true

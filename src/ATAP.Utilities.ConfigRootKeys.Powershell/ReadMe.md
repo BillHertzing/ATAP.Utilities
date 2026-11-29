@@ -23,8 +23,20 @@ function — `Set-CoreConfigRootKeys`, `Set-OrchestrationConfigRootKeys`, then
 invokes the per-database `Set-Databases*ConfigRootKeys` functions),
 `Set-SqlInstanceTopologyConfigRootKeys`, `Set-SystemParityMonitorConfigRootKeys`,
 `Set-PackageOwnershipConfigRootKeys`, `Set-BuildMasterConfigRootKeys`,
-`Set-RulesManagementConfigRootKeys`, `Set-ContentSummaryConfigRootKeys`, and
-`Add-PackageRepositoriesConfigRootKeys` — **by name, in a fixed order**.
+`Set-RulesManagementConfigRootKeys`, `Set-ContentSummaryConfigRootKeys`,
+`Add-PackageRepositoriesConfigRootKeys`, and `Set-PkiConfigRootKeys` — **by name, in a
+fixed order**.
+
+`Set-PkiConfigRootKeys` (0.1.21) adds `PkiConfigRootKey` → `Pki` and seventeen member names
+for the two-tier PKI with revocation. They cover CRL delivery host, alias, port and
+publication folder; the issuing host and CA path; CRL validity, cadence and health
+thresholds; flush hosts; and per-organization CA data. Consumers read a leaf by dotted path,
+for example `Pki.CrlDeliveryHost`. `CrlDeliveryHost` and `CrlDeliveryAddress` (its LAN address,
+written to each host's `atap-pki` hosts-file line) are the values to change when CRL delivery
+moves to another host (DPOM). Keep the section and nested values as plain hashtables, which
+`Get-PVal` walks; it does not walk ordered dictionaries. `CrlAlias` and `CrlServerPort` are compiled into every issued
+certificate, so changing them means re-issuing every certificate. The ATAP.IAC fragment
+`HostSettings.IAC.Fragment.Pki.ps1` supplies the values.
 
 `Set-ContentSummaryConfigRootKeys` (0.1.21) adds `KeywordDictionaryConfigRootKey` →
 `KeywordDictionary`. That one settings entry is a nested hashtable (`Path`,

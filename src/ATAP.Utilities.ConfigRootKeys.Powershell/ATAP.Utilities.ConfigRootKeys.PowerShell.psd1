@@ -87,6 +87,7 @@
     'Set-GlobalConfigRootKeys',
     'Set-OrchestrationConfigRootKeys',
     'Set-PackageOwnershipConfigRootKeys',
+    'Set-PkiConfigRootKeys',
     'Set-RulesManagementConfigRootKeys',
     'Set-SqlInstanceTopologyConfigRootKeys',
     'Set-SystemParityMonitorConfigRootKeys'

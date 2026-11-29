@@ -28,6 +28,7 @@ Invocation order (each step depends on the hashtable created by the first):
   8. Set-RulesManagementConfigRootKeys — Rules-Management framework keys.
   9. Set-ContentSummaryConfigRootKeys — ContentSummary keyword-dictionary key.
  10. Add-PackageRepositoriesConfigRootKeys — ProGet / NuGet / PowerShellGet keys.
+ 11. Set-PkiConfigRootKeys            — PKI CA and CRL-delivery keys (section Pki).
 
 In-module sibling resolution (development-from-source guard)
 ------------------------------------------------------------
@@ -108,6 +109,7 @@ function Set-GlobalConfigRootKeys {
       'Set-RulesManagementConfigRootKeys'
       'Set-ContentSummaryConfigRootKeys'
       'Add-PackageRepositoriesConfigRootKeys'
+      'Set-PkiConfigRootKeys'
     )
 
     # In-module sibling resolution (see comment-based help above).

@@ -130,6 +130,44 @@ Describe 'Set-GlobalConfigRootKeys population' -Tag 'Unit' {
     $buildMasterIndex | Should -BeGreaterThan $parityIndex
   }
 
+  It 'registers the exact PKI section contract' {
+    Set-GlobalConfigRootKeys -Confirm:$false
+
+    $expected = [ordered]@{
+      PkiConfigRootKey                            = 'Pki'
+      PkiSchemaVersionConfigRootKey               = 'SchemaVersion'
+      PkiCrlDeliveryHostConfigRootKey             = 'CrlDeliveryHost'
+      PkiCrlDeliveryAddressConfigRootKey          = 'CrlDeliveryAddress'
+      PkiCrlAliasConfigRootKey                    = 'CrlAlias'
+      PkiCrlServerPortConfigRootKey               = 'CrlServerPort'
+      PkiCrlPublishPathConfigRootKey              = 'CrlPublishPath'
+      PkiIssuingHostConfigRootKey                 = 'IssuingHost'
+      PkiCaBasePathConfigRootKey                  = 'CaBasePath'
+      PkiIssuingCrlValidityDaysConfigRootKey      = 'IssuingCrlValidityDays'
+      PkiRootCrlValidityDaysConfigRootKey         = 'RootCrlValidityDays'
+      PkiInterceptionCrlValidityDaysConfigRootKey = 'InterceptionCrlValidityDays'
+      PkiCrlCadenceConfigRootKey                  = 'CrlCadence'
+      PkiCrlResignIntervalDaysConfigRootKey       = 'CrlResignIntervalDays'
+      PkiCrlWarningDaysConfigRootKey              = 'CrlWarningDays'
+      PkiCrlCriticalDaysConfigRootKey             = 'CrlCriticalDays'
+      PkiCrlFlushHostsConfigRootKey               = 'CrlFlushHosts'
+      PkiOrganizationsConfigRootKey               = 'Organizations'
+    }
+    foreach ($name in $expected.Keys) {
+      $global:configRootKeys[$name] | Should -BeExactly $expected[$name] -Because $name
+    }
+    @($global:configRootKeys.Keys | Where-Object { $_ -like 'Pki*ConfigRootKey' }).Count | Should -Be $expected.Count
+  }
+
+  It 'registers the PKI section last, after PackageRepositories' {
+    $source = Get-Content -LiteralPath (Join-Path $script:publicDir 'Set-GlobalConfigRootKeys.ps1') -Raw
+    $repositoriesIndex = $source.IndexOf("'Add-PackageRepositoriesConfigRootKeys'", [StringComparison]::Ordinal)
+    $pkiIndex = $source.IndexOf("'Set-PkiConfigRootKeys'", [StringComparison]::Ordinal)
+
+    $repositoriesIndex | Should -BeGreaterThan -1
+    $pkiIndex | Should -BeGreaterThan $repositoriesIndex
+  }
+
   It 'keeps the PackageOwnership section after SystemParityMonitor and before BuildMaster' {
     $source = Get-Content -LiteralPath (Join-Path $script:publicDir 'Set-GlobalConfigRootKeys.ps1') -Raw
     $parityIndex = $source.IndexOf("'Set-SystemParityMonitorConfigRootKeys'", [StringComparison]::Ordinal)
@@ -229,6 +267,7 @@ Describe 'ConfigRootKeys section functions precondition guard' -Tag 'Unit' {
     . (Join-Path $script:publicDir 'Set-SystemParityMonitorConfigRootKeys.ps1')
     . (Join-Path $script:publicDir 'Set-PackageOwnershipConfigRootKeys.ps1')
     . (Join-Path $script:publicDir 'Set-ContentSummaryConfigRootKeys.ps1')
+    . (Join-Path $script:publicDir 'Set-PkiConfigRootKeys.ps1')
   }
 
   It 'Set-BuildMasterConfigRootKeys throws when $global:configRootKeys is null' {
@@ -272,6 +311,17 @@ Describe 'ConfigRootKeys section functions precondition guard' -Tag 'Unit' {
     Set-PackageOwnershipConfigRootKeys -WhatIf
     $global:configRootKeys.Count | Should -Be 0
   }
+
+  It 'Set-PkiConfigRootKeys adds nothing under -WhatIf' {
+    $global:configRootKeys = @{}
+    Set-PkiConfigRootKeys -WhatIf
+    $global:configRootKeys.Count | Should -Be 0
+  }
+
+  It 'Set-PkiConfigRootKeys refuses to run before the hashtable exists' {
+    $global:configRootKeys = $null
+    { Set-PkiConfigRootKeys -Confirm:$false } | Should -Throw '*not initialized*'
+  }
 }
 
 Describe 'Orchestration section source integration' -Tag 'Unit' {
@@ -290,6 +340,7 @@ Describe 'Orchestration section source integration' -Tag 'Unit' {
       'Set-RulesManagementConfigRootKeys'
       'Set-ContentSummaryConfigRootKeys'
       'Add-PackageRepositoriesConfigRootKeys'
+      'Set-PkiConfigRootKeys'
     )
   }
 

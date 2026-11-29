@@ -43,6 +43,7 @@ Every file in `public/` is an **eponymous advanced function** (cmdlet shape with
 | `public/Set-RulesManagementConfigRootKeys.ps1`        |  8    | Rules-Management framework key constants.                                                          |
 | `public/Set-ContentSummaryConfigRootKeys.ps1`         |  9    | ContentSummary keyword dictionary: `KeywordDictionaryConfigRootKey` → `KeywordDictionary`, a nested settings entry (`Path`, `KeywordsPath`, `RepositoryRoots`) resolved by `Get-PVal` dotted paths. Values come from ATAP.IAC `HostSettings.IAC.Fragment.ContentSummary.ps1`. |
 | `public/Add-PackageRepositoriesConfigRootKeys.ps1`    | 10    | **Single source of truth** for ProGet / NuGet / PowerShellGet feed key constants, including canonical ProGet admin and BuildMaster API-key SecretName setting keys. Five-tier canonical set (Experimental / Development / Integration / QA / Stable). Loads no sub-fragments. |
+| `public/Set-PkiConfigRootKeys.ps1` | 11 | PKI with revocation (Sprint 0017): `PkiConfigRootKey` → `Pki`, plus seventeen member names (`SchemaVersion`, `CrlDeliveryHost`, `CrlDeliveryAddress`, `CrlAlias`, `CrlServerPort`, `CrlPublishPath`, `IssuingHost`, `CaBasePath`, `IssuingCrlValidityDays`, `RootCrlValidityDays`, `InterceptionCrlValidityDays`, `CrlCadence`, `CrlResignIntervalDays`, `CrlWarningDays`, `CrlCriticalDays`, `CrlFlushHosts`, `Organizations`) resolved by `Get-PVal` dotted paths such as `Pki.CrlDeliveryHost`. Values come from ATAP.IAC `HostSettings.IAC.Fragment.Pki.ps1`. |
 
 ### Explicit loading — no fragment discovery
 

@@ -25,7 +25,17 @@ function Start-AceOutpostMeteredHarness {
     clientId, matching Set-AceOutpostProxyEnvironment.
   .PARAMETER LaunchMode
     Wait runs the child to completion, drains its redirected output, and returns its exit code.
-    Detach starts the child and returns immediately without waiting.
+    Detach starts the child and returns immediately without waiting. Interactive runs the child
+    in this console without redirecting anything and returns its exit code when it exits; use it
+    for interactive CLI harnesses started from a taskbar launcher.
+  .PARAMETER CredentialBridge
+    Keeps the proxy credential out of the child process. The child's HTTP_PROXY and HTTPS_PROXY
+    name a process-private loopback bridge (http://127.0.0.1:<port>, no userinfo); the bridge
+    accepts connections only from the launched process and its descendants and adds the
+    credential, resolved here by SecretName, on the hop to the AceOutpost listener. Nothing the
+    harness or its tool shells can read contains the credential. Requires LaunchMode Wait or
+    Interactive, because the bridge lives exactly as long as the harness. Not for packaged
+    desktop apps, which use ChromiumProxyBridge.
   .PARAMETER ProxyPort
     AceOutpost's loopback proxy listener port. The documented default is 50055.
   .PARAMETER NoProxy
@@ -133,7 +143,7 @@ function Start-AceOutpostMeteredHarness {
     [ValidateSet('ClaudeCode', 'ClaudeDesktop', 'Codex')]
     [string]$Client,
 
-    [ValidateSet('Wait', 'Detach')]
+    [ValidateSet('Wait', 'Detach', 'Interactive')]
     [string]$LaunchMode = 'Wait',
 
     [ValidateRange(50000, 50099)]
@@ -162,6 +172,11 @@ function Start-AceOutpostMeteredHarness {
     [string]$HarnessPath,
 
     [switch]$ChromiumProxyBridge,
+
+    # Keeps the proxy credential out of the child entirely: the child's HTTP_PROXY/HTTPS_PROXY name
+    # a process-private loopback bridge with no userinfo, and the bridge adds the credential on the
+    # hop to the AceOutpost listener for connections from the launched process tree only.
+    [switch]$CredentialBridge,
 
     [ValidateNotNullOrEmpty()]
     [string]$InvocationId,
@@ -239,6 +254,24 @@ function Start-AceOutpostMeteredHarness {
 
     if ($ChromiumProxyBridge -and $LaunchMode -ne 'Wait') {
       throw 'ChromiumProxyBridge requires LaunchMode Wait so the private bridge remains available for the desktop process lifetime.'
+    }
+    if ($CredentialBridge) {
+      if ($ChromiumProxyBridge -or -not [string]::IsNullOrWhiteSpace($PackagedAppUserModelId)) {
+        throw 'CredentialBridge is for console harnesses; packaged desktop apps use ChromiumProxyBridge, which already keeps the credential in the bridge.'
+      }
+      if ($LaunchMode -eq 'Detach') {
+        throw 'CredentialBridge requires LaunchMode Wait or Interactive so the private bridge lives exactly as long as the harness.'
+      }
+      if (-not ('ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge' -as [type])) {
+        $credentialBridgeTypePath = Join-Path $PSScriptRoot '..\lib\AceOutpostDesktopProxyBridge.types.ps1'
+        if (-not (Test-Path -LiteralPath $credentialBridgeTypePath -PathType Leaf)) {
+          throw "The required proxy credential bridge implementation was not found at '$credentialBridgeTypePath'."
+        }
+        . $credentialBridgeTypePath
+      }
+      if (-not ('ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge' -as [type])) {
+        throw 'The required proxy credential bridge type could not be loaded.'
+      }
     }
     if ($GuardPackagedAppReactivation) {
       if ([string]::IsNullOrWhiteSpace($PackagedAppUserModelId) -or -not $ChromiumProxyBridge) {
@@ -399,9 +432,14 @@ function Start-AceOutpostMeteredHarness {
         throw "The proxy credential resolved from '$CredentialSecretName' is not a valid username:secret pair."
       }
 
-      $username = [Uri]::EscapeDataString(([string]$credential).Substring(0, $separator))
-      $secret = [Uri]::EscapeDataString(([string]$credential).Substring($separator + 1))
-      $proxyUrl = "http://${username}:${secret}@127.0.0.1:$ProxyPort"
+      if ($CredentialBridge) {
+        # The child never receives userinfo. The real endpoint is set once the bridge listens.
+        $proxyUrl = $null
+      } else {
+        $username = [Uri]::EscapeDataString(([string]$credential).Substring(0, $separator))
+        $secret = [Uri]::EscapeDataString(([string]$credential).Substring($separator + 1))
+        $proxyUrl = "http://${username}:${secret}@127.0.0.1:$ProxyPort"
+      }
 
       # Compose the child's block. ProcessStartInfo.Environment is pre-populated with a copy of
       # this process's environment; mutating it affects only the block handed to CreateProcess.
@@ -442,7 +480,7 @@ function Start-AceOutpostMeteredHarness {
         $composed['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1'
       }
       foreach ($name in $composed.Keys) {
-        $startInfo.Environment[$name] = $composed[$name]
+        if ($null -ne $composed[$name]) { $startInfo.Environment[$name] = $composed[$name] }
       }
       if ($startInfo.Environment.ContainsKey('NODE_TLS_REJECT_UNAUTHORIZED')) {
         $null = $startInfo.Environment.Remove('NODE_TLS_REJECT_UNAUTHORIZED')
@@ -489,6 +527,17 @@ function Start-AceOutpostMeteredHarness {
           $null = $startInfo.ArgumentList.Add("--proxy-server=$bridgeEndpoint")
           $null = $startInfo.ArgumentList.Add('--proxy-bypass-list=<-loopback>')
           $null = $startInfo.ArgumentList.Add('--disable-quic')
+        }
+        if ($CredentialBridge) {
+          $bridge = [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
+          $bridge.Start()
+          $bridgeEndpoint = "http://127.0.0.1:$($bridge.LocalPort)"
+          $startInfo.Environment['HTTP_PROXY'] = $bridgeEndpoint
+          $startInfo.Environment['HTTPS_PROXY'] = $bridgeEndpoint
+          foreach ($inheritedProxyName in @('ALL_PROXY', 'WS_PROXY', 'WSS_PROXY')) {
+            $null = $startInfo.Environment.Remove($inheritedProxyName)
+          }
+          $credential = $null
         }
 
         if ($LaunchMode -eq 'Wait' -and -not $ChromiumProxyBridge) {
@@ -564,6 +613,29 @@ function Start-AceOutpostMeteredHarness {
           if ($null -ne $reactivationGuard) {
             $reactivationGuardTerminatedCount = $reactivationGuard.TerminatedProcessCount
           }
+        } elseif ($CredentialBridge) {
+          try {
+            $bridge.SetAllowedRootProcess($processId)
+          } catch {
+            try { $process.Kill($true) } catch { }
+            throw "The proxy credential bridge could not bind authorization to the launched process. The harness was terminated: $($_.Exception.Message)"
+          }
+          if ($LaunchMode -eq 'Wait') {
+            $outputTask = $process.StandardOutput.ReadToEndAsync()
+            $errorTask = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit()
+            $standardOutput = $outputTask.GetAwaiter().GetResult()
+            $standardError = $errorTask.GetAwaiter().GetResult()
+          } else {
+            $process.WaitForExit()
+          }
+          $exitCode = $process.ExitCode
+          $bridgeAcceptedConnectionCount = $bridge.AcceptedConnectionCount
+          $bridgeRejectedConnectionCount = $bridge.RejectedConnectionCount
+        } elseif ($LaunchMode -eq 'Interactive') {
+          # The child shares this console; nothing is redirected.
+          $process.WaitForExit()
+          $exitCode = $process.ExitCode
         } elseif ($LaunchMode -eq 'Wait') {
           # R-34. Both redirected streams begin draining here, BEFORE the wait below. Waiting
           # on the process while either redirected buffer can still fill is a deadlock, and a
@@ -590,7 +662,9 @@ function Start-AceOutpostMeteredHarness {
         AceOutpostEnvironment   = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.Environment } else { $null }
         InterceptionRootPath    = $rootPem
         ChromiumProxyBridgeEnabled = [bool]$ChromiumProxyBridge
-        ChromiumProxyEndpoint   = $bridgeEndpoint
+        ChromiumProxyEndpoint   = if ($ChromiumProxyBridge) { $bridgeEndpoint } else { $null }
+        CredentialBridgeEnabled = [bool]$CredentialBridge
+        CredentialBridgeEndpoint = if ($CredentialBridge) { $bridgeEndpoint } else { $null }
         BridgeAcceptedConnectionCount = $bridgeAcceptedConnectionCount
         BridgeRejectedConnectionCount = $bridgeRejectedConnectionCount
         ReactivationGuardEnabled = [bool]$GuardPackagedAppReactivation
@@ -616,7 +690,7 @@ function Start-AceOutpostMeteredHarness {
       # it was protecting is already gone.
       if ($null -ne $reactivationGuard) { $reactivationGuard.Dispose() }
       if ($null -ne $bridge) { $bridge.Dispose() }
-      if ($null -ne $process -and $LaunchMode -eq 'Wait') { $process.Dispose() }
+      if ($null -ne $process -and $LaunchMode -in 'Wait', 'Interactive') { $process.Dispose() }
     }
   }
 

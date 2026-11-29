@@ -262,7 +262,8 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $command = Get-Command Start-AceOutpostMeteredHarness
       $modeAttribute = $command.Parameters['LaunchMode'].Attributes |
         Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
-      $modeAttribute.ValidValues | Should -Be @('Wait', 'Detach')
+      # Interactive (0.2.18) waits on a console harness without redirection, for the credential bridge.
+      $modeAttribute.ValidValues | Should -Be @('Wait', 'Detach', 'Interactive')
       $command.Parameters.ContainsKey('WhatIf') | Should -BeTrue
     }
 

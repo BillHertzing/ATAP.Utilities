@@ -122,6 +122,9 @@ BeforeAll {
     $script:createdInvokeDatabaseSqlNonQueryStub = $true
   }
 
+  . (Join-Path $publicDir 'Get-SqlServiceLoginGrantTarget.ps1')
+  . (Join-Path $publicDir 'Set-SqlDatabasePackageDeploymentPrincipal.ps1')
+  . (Join-Path $publicDir 'Invoke-DatabaseProvisioningDeploymentPrincipal.ps1')
   . (Join-Path $publicDir 'DatabaseProvisioning.ps1')
 }
 
@@ -182,10 +185,63 @@ Describe 'DatabaseProvisioning database folder handling' -Tag 'Unit' {
     }
     Mock Invoke-DatabaseSqlScalar { $false }
     Mock Invoke-DatabaseSqlNonQuery { 0 }
+    Mock Invoke-DatabaseProvisioningDeploymentPrincipal { [pscustomobject]@{ Mode = $Mode; Status = 'Granted'; DatabaseName = $DatabaseName } }
   }
 
   AfterEach {
     Remove-Item -LiteralPath $script:tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  It 'grants the BuildMaster deployment principal once after the provisioning scripts succeed' -Tag 'PromotedModuleHostSensitive' {
+    $result = DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -Confirm:$false
+
+    $result.Success | Should -BeTrue
+    $result.DeploymentPrincipal.Status | Should -Be 'Granted'
+    Should -Invoke Invoke-DatabaseProvisioningDeploymentPrincipal -Times 1 -Exactly -Scope It -ParameterFilter {
+      $DatabaseName -eq 'ATAPUtilities' -and $Mode -eq 'IfAccountExists' -and $ServiceAccountName -eq 'SvcBuildMaster' -and
+      $TrustServerCertificate -and -not $WhatIf
+    }
+  }
+
+  It 'fails provisioning when the deployment principal grant fails' -Tag 'PromotedModuleHostSensitive' {
+    Mock Invoke-DatabaseProvisioningDeploymentPrincipal { throw 'grant refused' }
+
+    $result = DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -Confirm:$false
+
+    $result.Success | Should -BeFalse
+    ($result.Errors -join ' ') | Should -Match 'Failure granting the deployment principal.*grant refused'
+  }
+
+  It 'does not grant the deployment principal when provisioning runs with -WhatIf' -Tag 'PromotedModuleHostSensitive' {
+    DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -DatabasePath $script:databasePath `
+      -ProvisioningScriptsPath $script:provisioningPath -Force -WhatIf | Out-Null
+
+    Should -Invoke Invoke-DatabaseProvisioningDeploymentPrincipal -Times 0 -Exactly -Scope It
+  }
+
+  It 'resolves the deployment principal mode and account from per-database settings' -Tag 'PromotedModuleHostSensitive' {
+    $settings = @{
+      ATAPUtilities = @{
+        Development = @{
+          DatabasePath                 = $script:databasePath
+          ProvisioningScriptsPath      = $script:provisioningPath
+          DeploymentPrincipalMode      = 'Required'
+          DeploymentServiceAccountName = 'SvcOtherDeployer'
+        }
+      }
+    }
+
+    DatabaseProvisioning -DatabaseName 'ATAPUtilities' -Environment 'Development' -DatabaseHost 'localhost' `
+      -SqlInstance 'Devtest' -IntegratedSecurity -Settings $settings -Force -Confirm:$false | Out-Null
+
+    Should -Invoke Invoke-DatabaseProvisioningDeploymentPrincipal -Times 1 -Exactly -Scope It -ParameterFilter {
+      $Mode -eq 'Required' -and $ServiceAccountName -eq 'SvcOtherDeployer'
+    }
   }
 
   It 'fails when the database folder already exists and -Force is not supplied' -Tag 'PromotedModuleHostSensitive' {
@@ -256,6 +312,88 @@ Describe 'DatabaseProvisioning database folder handling' -Tag 'Unit' {
     $buildSource | Should -Match ([regex]::Escape("'C:\LocalDBs'"))
     $provisioningSource | Should -Match 'Join-Path \$databaseRootPath \$DatabaseName'
     $buildSource | Should -Match 'Join-Path \$databaseRootPath \$DatabaseName'
+  }
+}
+
+Describe 'Invoke-DatabaseProvisioningDeploymentPrincipal' -Tag 'Unit' {
+  BeforeEach {
+    $script:conn = [pscustomobject]@{ ConnectionString = 'Data Source=localhost\Expwhertzing'; DataSource = 'localhost\Expwhertzing' }
+    $script:machine = 'UTAT022'
+    $script:instance = 'Expwhertzing'
+    $script:compliant = $false
+    Mock Invoke-DatabaseSqlScalar { $script:machine } -ParameterFilter { $CommandText -match "'MachineName'" }
+    Mock Invoke-DatabaseSqlScalar { $script:instance } -ParameterFilter { $CommandText -match "'InstanceName'" }
+    Mock Set-SqlDatabasePackageDeploymentPrincipal {
+      if ($AuditOnly) {
+        [pscustomobject]@{ DatabaseName = 'ATAPUtilities'; Include = $true; IsCompliant = $script:compliant; IsDbOwner = $script:compliant; DatabaseUserName = 'SvcBuildMaster' }
+      } else {
+        $script:compliant = $true
+        [pscustomobject]@{ DatabaseName = 'ATAPUtilities'; Status = 'Applied' }
+      }
+    }
+    $script:base = @{ SqlConnection = $script:conn; DatabaseName = 'ATAPUtilities'; ExpectedAccountSid = 'S-1-5-21-1-2-3-1001'; TrustServerCertificate = $true; Confirm = $false }
+  }
+
+  It 'grants db_owner on exactly this database and named instance, then requires a compliant audit' {
+    $result = Invoke-DatabaseProvisioningDeploymentPrincipal @script:base
+
+    $result.Status | Should -Be 'Granted'
+    $result.SqlInstance | Should -Be 'UTAT022\Expwhertzing'
+    $result.ServiceAccount | Should -Be 'UTAT022\SvcBuildMaster'
+    $result.IsDbOwner | Should -BeTrue
+    Should -Invoke Set-SqlDatabasePackageDeploymentPrincipal -Times 1 -Exactly -Scope It -ParameterFilter {
+      -not $AuditOnly -and $Ensure -eq 'Present' -and $SqlInstance -eq 'UTAT022\Expwhertzing' -and $ExpectedHostName -eq 'UTAT022' -and
+      $ServiceAccount -eq 'UTAT022\SvcBuildMaster' -and $ExpectedAccountSid -eq 'S-1-5-21-1-2-3-1001' -and
+      @($AllowedInstanceName).Count -eq 1 -and $AllowedInstanceName[0] -eq 'Expwhertzing' -and
+      @($ApprovedDatabaseName).Count -eq 1 -and $ApprovedDatabaseName[0] -eq 'ATAPUtilities'
+    }
+  }
+
+  It 'makes no change when the principal is already compliant' {
+    $script:compliant = $true
+
+    (Invoke-DatabaseProvisioningDeploymentPrincipal @script:base).Status | Should -Be 'AlreadyCompliant'
+    Should -Invoke Set-SqlDatabasePackageDeploymentPrincipal -Times 0 -Exactly -Scope It -ParameterFilter { -not $AuditOnly }
+  }
+
+  It 'throws when the post-grant audit is not compliant' {
+    Mock Set-SqlDatabasePackageDeploymentPrincipal {
+      if ($AuditOnly) { [pscustomobject]@{ DatabaseName = 'ATAPUtilities'; Include = $true; IsCompliant = $false; IsDbOwner = $false } }
+    }
+
+    { Invoke-DatabaseProvisioningDeploymentPrincipal @script:base } | Should -Throw '*not compliant after the grant*'
+  }
+
+  It 'does nothing in Skip mode' {
+    (Invoke-DatabaseProvisioningDeploymentPrincipal @script:base -Mode Skip).Status | Should -Be 'Skipped'
+    Should -Invoke Invoke-DatabaseSqlScalar -Times 0 -Exactly -Scope It
+    Should -Invoke Set-SqlDatabasePackageDeploymentPrincipal -Times 0 -Exactly -Scope It
+  }
+
+  It 'skips a default instance with a warning, and fails it in Required mode' {
+    $script:instance = ''
+
+    (Invoke-DatabaseProvisioningDeploymentPrincipal @script:base).Status | Should -Be 'Skipped'
+    { Invoke-DatabaseProvisioningDeploymentPrincipal @script:base -Mode Required } | Should -Throw '*default instance*'
+    Should -Invoke Set-SqlDatabasePackageDeploymentPrincipal -Times 0 -Exactly -Scope It
+  }
+
+  It 'skips when the account does not exist on this host, and fails it in Required mode' {
+    $script:machine = 'NO-SUCH-HOST-ATAP-TEST'
+    $noSid = @{} + $script:base
+    $noSid.Remove('ExpectedAccountSid')
+
+    (Invoke-DatabaseProvisioningDeploymentPrincipal @noSid).Status | Should -Be 'Skipped'
+    { Invoke-DatabaseProvisioningDeploymentPrincipal @noSid -Mode Required } | Should -Throw '*was not found on this host*'
+    Should -Invoke Set-SqlDatabasePackageDeploymentPrincipal -Times 0 -Exactly -Scope It
+  }
+
+  It 'grants nothing under -WhatIf' {
+    $whatIf = @{} + $script:base
+    $whatIf.Remove('Confirm')
+
+    (Invoke-DatabaseProvisioningDeploymentPrincipal @whatIf -WhatIf).Status | Should -Be 'WhatIf'
+    Should -Invoke Set-SqlDatabasePackageDeploymentPrincipal -Times 0 -Exactly -Scope It
   }
 }
 

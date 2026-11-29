@@ -1,5 +1,27 @@
 # Release Notes — ATAP.Utilities.DatabaseManagement.Powershell
 
+## sprint-0017
+
+- **0.1.28** — A full database reset now re-grants the BuildMaster deployment principal.
+  `DatabaseProvisioning -Force` drops and recreates the database, which removes every
+  database user, and `CreateLoginAndUser.sql` recreates only the connection's own login.
+  So after the 2026-11-26 Experimental reset, `UTAT022\SvcBuildMaster` had no user in
+  `ATAPUtilities`, and the 0.1.29 database deployment failed with "Cannot open database"
+  (BuildMaster execution 23074).
+  - New `Invoke-DatabaseProvisioningDeploymentPrincipal`. It reads the machine and named
+    instance from the provisioning connection, resolves the host-local account (default
+    `SvcBuildMaster`) and its SID, grants `db_owner` on exactly that database through
+    `Set-SqlDatabasePackageDeploymentPrincipal`, and requires a compliant re-audit. It
+    changes no server roles.
+  - `DatabaseProvisioning` calls it after every provisioning script succeeds. The new
+    parameters `DeploymentPrincipalMode` (`IfAccountExists` by default, `Required` or `Skip`),
+    `DeploymentServiceAccountName` and `DeploymentServiceAccountSid` resolve from
+    `<Database>.<Environment>.*` settings. With `IfAccountExists`, a host without the account
+    warns and skips. A failed grant fails provisioning.
+  - The rule covers every reset path, because all of them run through `DatabaseProvisioning`:
+    `Reset-SprintDatabases`, `Build-DatabaseWithFlyway -Force`, `Rebuild-All-AllInstances`,
+    `Rebuild-All` and `Reset-DatabaseLadderTier`.
+
 ## sprint-0014
 
 - Retired `Export-RuleToTextFile` and its example because they consumed the

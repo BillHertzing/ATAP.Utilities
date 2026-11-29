@@ -59,6 +59,23 @@ function DatabaseProvisioning {
   If true, grants the login BulkAdmin server role
   This is usually supplied by an environment variable or from the global settings. but can be overridden here.
 
+  .PARAMETER DeploymentPrincipalMode
+  After the provisioning scripts succeed, re-grant the BuildMaster database-package deployment
+  principal (default <MachineName>\SvcBuildMaster) db_owner on the recreated database through
+  Invoke-DatabaseProvisioningDeploymentPrincipal. Dropping and recreating the database removes
+  that user, and CreateLoginAndUser.sql recreates only the connection's own login.
+  IfAccountExists (default) grants when the account exists on this host and warns otherwise;
+  Required fails provisioning if the grant cannot be completed; Skip disables the step.
+  Resolved from <DatabaseName>.<Environment>.DeploymentPrincipalMode when not supplied.
+
+  .PARAMETER DeploymentServiceAccountName
+  Host-local deployment account name without the host prefix. Defaults to SvcBuildMaster.
+  Resolved from <DatabaseName>.<Environment>.DeploymentServiceAccountName when not supplied.
+
+  .PARAMETER DeploymentServiceAccountSid
+  Optional frozen SID for the deployment account. When empty, the SID is resolved on this host.
+  Resolved from <DatabaseName>.<Environment>.DeploymentServiceAccountSid when not supplied.
+
   .PARAMETER Force
   If supplied, allow dropping an existing database and removing an existing
   database file folder before provisioning. Without -Force, an existing database
@@ -148,6 +165,17 @@ function DatabaseProvisioning {
     [Parameter(Mandatory = $false, ValueFromPipelineByPropertyName = $true)]
     [bool]$ProvisionForFlyway = $true,
 
+    [Parameter(Mandatory = $false)]
+    [ValidateSet('IfAccountExists', 'Required', 'Skip')]
+    [string]$DeploymentPrincipalMode = 'IfAccountExists',
+
+    [Parameter(Mandatory = $false)]
+    [string]$DeploymentServiceAccountName = 'SvcBuildMaster',
+
+    [Parameter(Mandatory = $false)]
+    [AllowEmptyString()]
+    [string]$DeploymentServiceAccountSid = '',
+
     [switch]$Force
   )
 
@@ -168,6 +196,9 @@ function DatabaseProvisioning {
       }
       if (-not (Get-Command -Name 'Invoke-DatabaseSqlNonQuery' -CommandType Function -ErrorAction SilentlyContinue)) {
         . (Join-Path $repositoryRoot 'src\ATAP.Utilities.DatabaseManagement.Powershell\private\DatabaseSqlCommand.Helpers.ps1')
+      }
+      if (-not (Test-Path -LiteralPath 'Function:\Invoke-DatabaseProvisioningDeploymentPrincipal')) {
+        . (Join-Path $PSScriptRoot 'Invoke-DatabaseProvisioningDeploymentPrincipal.ps1')
       }
     } catch {
       $errorMessage = "Failed to load required functions. Exception: $($_.Exception.Message)"
@@ -305,6 +336,13 @@ function DatabaseProvisioning {
     $GrantDatabaseOwner = Get-PVal -ParameterName 'GrantDatabaseOwner' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.GrantDatabaseOwner" -Settings $databasesCollection -DefaultValue $GrantDatabaseOwner -AsType ([bool]) -AllowMissing
     $GrantBulkAdmin = Get-PVal -ParameterName 'GrantBulkAdmin' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.GrantBulkAdmin" -Settings $databasesCollection -DefaultValue $GrantBulkAdmin -AsType ([bool]) -AllowMissing
     $ProvisionForFlyway = Get-PVal -ParameterName 'ProvisionForFlyway' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.ProvisionForFlyway" -Settings $databasesCollection -DefaultValue $ProvisionForFlyway -AsType ([bool]) -AllowMissing
+    $DeploymentPrincipalMode = [string](Get-PVal -ParameterName 'DeploymentPrincipalMode' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DeploymentPrincipalMode" -Settings $databasesCollection -DefaultValue $DeploymentPrincipalMode -AsType ([string]) -AllowMissing)
+    if ($DeploymentPrincipalMode -notin @('IfAccountExists', 'Required', 'Skip')) {
+      throw "DeploymentPrincipalMode '$DeploymentPrincipalMode' is not one of IfAccountExists, Required or Skip."
+    }
+    $DeploymentServiceAccountName = [string](Get-PVal -ParameterName 'DeploymentServiceAccountName' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DeploymentServiceAccountName" -Settings $databasesCollection -DefaultValue $DeploymentServiceAccountName -AsType ([string]) -AllowMissing)
+    if ([string]::IsNullOrWhiteSpace($DeploymentServiceAccountName)) { $DeploymentServiceAccountName = 'SvcBuildMaster' }
+    $DeploymentServiceAccountSid = [string](Get-PVal -ParameterName 'DeploymentServiceAccountSid' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DeploymentServiceAccountSid" -Settings $databasesCollection -DefaultValue $DeploymentServiceAccountSid -AsType ([string]) -AllowMissing)
 
 
     $errors = [System.Collections.Generic.List[string]]::new()
@@ -355,6 +393,7 @@ function DatabaseProvisioning {
       SqlInstance             = $serverForConnect
       CredentialsKey          = $CredentialsKey
       GrantDatabaseOwner      = $GrantDatabaseOwner
+      DeploymentPrincipal     = $null
       UsingExistingConnection = $usingExistingConnection
       UseIntegratedSecurity   = $useIntegratedSecurity
       ScriptsPlanned          = @()
@@ -608,6 +647,32 @@ END
   }
 
   end {
+    # Re-grant the BuildMaster deployment principal on the recreated database. Recreating the
+    # database removed its database user, and CreateLoginAndUser.sql grants only the
+    # connection's own login. Runs only after every provisioning script succeeded.
+    if ($errors.Count -eq 0 -and $scriptsRun.Count -eq $PlannedScriptsMetadata.Count) {
+      try {
+        $encryptText = [string]$ResolvedConnectionStringBuilder.Encrypt
+        $principalEncrypt = if ($encryptText -ieq 'Strict') { 'Strict' } elseif ($encryptText -in @('True', 'Mandatory')) { 'Mandatory' } else { 'Optional' }
+        $principalParameters = @{
+          SqlConnection          = $openSQLConnection
+          DatabaseName           = $DatabaseName
+          Mode                   = $DeploymentPrincipalMode
+          ServiceAccountName     = $DeploymentServiceAccountName
+          ExpectedAccountSid     = $DeploymentServiceAccountSid
+          Encrypt                = $principalEncrypt
+          TrustServerCertificate = [bool]$ResolvedConnectionStringBuilder.TrustServerCertificate
+          WhatIf                 = [bool]$WhatIfPreference
+          Confirm                = $false
+        }
+        $result.DeploymentPrincipal = Invoke-DatabaseProvisioningDeploymentPrincipal @principalParameters
+      } catch {
+        $errorMessage = "Failure granting the deployment principal. Exception: $($_.Exception.Message)"
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage
+        $errors.Add($errorMessage) | Out-Null
+      }
+    }
+
     $result.ScriptsExecuted = $scriptsRun.ToArray()
     $result.Errors = $errors.ToArray()
     $result.Success = ($errors.Count -eq 0)

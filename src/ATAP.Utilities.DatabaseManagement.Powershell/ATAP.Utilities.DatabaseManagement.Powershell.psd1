@@ -12,7 +12,7 @@
     RootModule           = 'ATAP.Utilities.DatabaseManagement.Powershell.psm1'
 
     # Version number of this module.
-    ModuleVersion        = '0.1.27'
+    ModuleVersion        = '0.1.28'
 
     # Supported PSEditions
     CompatiblePSEditions = 'Desktop', 'Core'
@@ -77,7 +77,7 @@
     'Get-InstalledDatabaseInformation', 'Get-InstantiationSourceModuleInventory',
     'Get-InstantiationVersionRuleGraph',
     'Initialize-SqlServiceLogin', 'Install-SqlServerInstance',
-    'Invoke-DatabasePackageRehearsal', 'Invoke-Flyway', 'Invoke-FlywayRehearsal',
+    'Invoke-DatabasePackageRehearsal', 'Invoke-DatabaseProvisioningDeploymentPrincipal', 'Invoke-Flyway', 'Invoke-FlywayRehearsal',
     'Invoke-SqlServerBackup', 'Protect-SqlServerBackupArtifact', 'Restore-SqlServerBackupArtifact',
     'Publish-SqlServerBackupArtifact', 'Install-ProductionDatabaseBackupScheduledTasks',
     'Test-DatabaseBackupHealth', 'New-CobianAppJobs', 'New-CobianSqlJobs',

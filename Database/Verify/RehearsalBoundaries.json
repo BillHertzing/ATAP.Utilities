@@ -15,7 +15,10 @@
     { "version": "00031", "script": "V00031__V6_Commander_Identity.sql", "description": "V6 Commander Identity", "checksum": -1902623865 },
     { "version": "00032", "script": "V00032__V6_Commander_VerifySignIn.sql", "description": "V6 Commander VerifySignIn", "checksum": -659800506 },
     { "version": "00033", "script": "V00033__V6_Commander_Procedure_Access.sql", "description": "V6 Commander Procedure Access", "checksum": -707619085 },
-    { "version": "00034", "script": "V00034__V6_Active_Account_Enrollment.sql", "description": "V6 Active Account Enrollment", "checksum": -1520201582 }
+    { "version": "00034", "script": "V00034__V6_Active_Account_Enrollment.sql", "description": "V6 Active Account Enrollment", "checksum": -1520201582 },
+    { "version": "00035", "script": "V00035__V6_Ace_Device_Registry.sql", "description": "V6 Ace Device Registry", "checksum": 532952976 },
+    { "version": "00036", "script": "V00036__V6_Ace_Device_Gateway.sql", "description": "V6 Ace Device Gateway", "checksum": 1218818682 },
+    { "version": "00037", "script": "V00037__V6_Ace_AISupervisor_Operational_Data.sql", "description": "V6 Ace AISupervisor Operational Data", "checksum": 390470663 }
   ],
   "boundaries": [
     {
@@ -30,11 +33,25 @@
           "sha256": "968E1952F1A3EA77EC413620722ED2F41E806CE0429FABFD4F294F21213660AF"
         }
       ]
+    },
+    {
+      "version": "00037",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6O37",
+      "sessionContextKey": "ATAP.V6Operational37.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OperationalData_V00037.sql",
+          "sha256": "A1640B8C90B354BA76543D577A06D738D0E6B0028CBE8F2C76B9FE7A45B2F625"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
     "empty",
-    "00034"
+    "00034",
+    "00037"
   ],
   "refusedLineages": [
     {

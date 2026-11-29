@@ -60,13 +60,13 @@ Describe 'Invoke-DatabasePackageRehearsal contract mode' -Tag 'Unit', 'Rehearsal
     (Invoke-DatabasePackageRehearsal @script:parameters).Success | Should -BeTrue
     $script:forwarded.PackageVersion | Should -BeExactly $Version
   }
-  It 'admits the committed V6 contract with a package holding the repository migrations (target 00034)' {
+  It 'admits the committed V6 contract with a package holding the repository migrations (target 00037)' {
     $package = Join-Path $TestDrive ('v6-' + [guid]::NewGuid().ToString('N'))
     $migrations = Join-Path $package 'db/migrations'
     $null = New-Item -ItemType Directory -Path $migrations -Force
     Initialize-PackageShell $package
     Copy-Item -Path (Join-Path $repositoryRoot 'Database/Flyway/SQL/*.sql') -Destination $migrations
-    $script:manifest = New-Manifest @(Get-ChildItem -LiteralPath $migrations -File | ForEach-Object Name) '00034'
+    $script:manifest = New-Manifest @(Get-ChildItem -LiteralPath $migrations -File | ForEach-Object Name) '00037'
     $script:parameters.PackagePath = $package
     $script:parameters.FixtureContractPath = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
     (Invoke-DatabasePackageRehearsal @script:parameters).Success | Should -BeTrue

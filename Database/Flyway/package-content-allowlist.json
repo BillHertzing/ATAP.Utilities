@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.29",
+  "sourceVersion": "0.1.30",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
@@ -37,6 +37,21 @@
       "path": "SQL/V00034__V6_Active_Account_Enrollment.sql",
       "kind": "migration",
       "sha256": "D3DCFD8DE9844D3A6A6FA881A0B56303CEEA97AB617297339A067B683204BB18"
+    },
+    {
+      "path": "SQL/V00035__V6_Ace_Device_Registry.sql",
+      "kind": "migration",
+      "sha256": "517CCC1688EB3666C430C2BCBA9C626B5833098A614270E44AD010E9405C1B3E"
+    },
+    {
+      "path": "SQL/V00036__V6_Ace_Device_Gateway.sql",
+      "kind": "migration",
+      "sha256": "BC1397640FC145AD37A207B25A1056A86E932C98FCFE4185C36AE8661C565894"
+    },
+    {
+      "path": "SQL/V00037__V6_Ace_AISupervisor_Operational_Data.sql",
+      "kind": "migration",
+      "sha256": "8E73355CA2C993DC9D4B50D9E17C05C1967593B08CE4C072CC11A97A3D8B793B"
     }
   ]
 }

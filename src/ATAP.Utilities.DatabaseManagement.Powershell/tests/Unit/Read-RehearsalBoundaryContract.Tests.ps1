@@ -19,17 +19,19 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   BeforeEach { Mock Write-PSFMessage {} }
 
   Context 'the committed contract' {
-    It 'is the V6 schemaVersion 2 contract and resolves the repository package head 00034 with checksums' {
+    It 'is the V6 schemaVersion 2 contract and resolves the repository package head 00037 with checksums' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql
       $result.PackageId | Should -BeExactly 'ATAPUtilities.Database'
       $result.SourceDatabaseName | Should -BeExactly 'ATAPUtilities'
       $result.Lineage.Name | Should -BeExactly 'V6'
       $result.Lineage.AdmitEmptyDatabase | Should -BeTrue
-      $result.TargetVersion | Should -BeExactly '00034'
-      ($result.Boundaries.Version -join ',') | Should -BeExactly '00034'
+      $result.TargetVersion | Should -BeExactly '00037'
+      ($result.Boundaries.Version -join ',') | Should -BeExactly '00034,00037'
       $result.Boundaries[0].Kind | Should -BeExactly 'Baseline'
       $result.Boundaries[0].NewMigrations.Count | Should -Be 7
-      ($result.AdmittedBaselines -join ',') | Should -BeExactly '00034,empty'
+      $result.Boundaries[1].Kind | Should -BeExactly 'BeforeAfter'
+      $result.Boundaries[1].NewMigrations.Count | Should -Be 3
+      ($result.AdmittedBaselines -join ',') | Should -BeExactly '00034,00037,empty'
       foreach ($verifier in @($result.Boundaries.Verifiers)) {
         (Get-FileHash -LiteralPath $verifier.Path -Algorithm SHA256).Hash | Should -BeExactly $verifier.Sha256
         $verifier.Path | Should -BeLike ([IO.Path]::GetFullPath((Join-Path $script:repoRoot 'Database/Verify')) + '*')
@@ -47,7 +49,16 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
       $expected = @{ '00010' = 1773073811; '00020' = 1668672970; '00030' = -348804069; '00031' = -1902623865
         '00032' = -659800506; '00033' = -707619085; '00034' = -1520201582 }
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
-      foreach ($migration in $result.Migrations) { $migration.Checksum | Should -Be $expected[$migration.Version] }
+      $baseline = @($result.Migrations | Where-Object { $expected.ContainsKey($_.Version) })
+      $baseline.Count | Should -Be 7
+      foreach ($migration in $baseline) { $migration.Checksum | Should -Be $expected[$migration.Version] }
+    }
+    It 'pins the V00035-V00037 checksums proven by the 2026-11-29 compile test (Run 07)' {
+      $expected = [ordered]@{ '00035' = 532952976; '00036' = 1218818682; '00037' = 390470663 }
+      $result = Read-RehearsalBoundaryContract -Path $script:realContract
+      $operational = @($result.Migrations | Where-Object { $expected.Contains($_.Version) })
+      ($operational.Version -join ',') | Should -BeExactly '00035,00036,00037'
+      foreach ($migration in $operational) { $migration.Checksum | Should -Be $expected[$migration.Version] }
     }
     It 'refuses the pre-V6 lineage by the archived V00010 and V00030 checksums' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
@@ -62,6 +73,22 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
       $boundary.Verifiers[0].Role | Should -BeExactly 'After'
       $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("SESSION_CONTEXT(N'$($boundary.SessionContextKey)')"))
       $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("N'After$($boundary.PhaseTag)' AS FixturePhase"))
+      foreach ($migration in @($result.Migrations | Where-Object { [string]::CompareOrdinal($_.Version, '00034') -le 0 })) {
+        $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("(N'$($migration.Version)',N'$($migration.Script)',$($migration.Checksum))"))
+      }
+    }
+    It 'binds the V6 operational-data verifier to its session key, Before and After markers and the full pinned history' {
+      $result = Read-RehearsalBoundaryContract -Path $script:realContract
+      $boundary = $result.Boundaries[1]
+      $boundary.Version | Should -BeExactly '00037'
+      $boundary.PhaseTag | Should -BeExactly 'V6O37'
+      $boundary.SessionContextKey | Should -BeExactly 'ATAP.V6Operational37.ExpectedCatalog'
+      $boundary.Verifiers.Count | Should -Be 1
+      $boundary.Verifiers[0].Role | Should -BeExactly 'BeforeAfter'
+      $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("SESSION_CONTEXT(N'$($boundary.SessionContextKey)')"))
+      $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("N'Before$($boundary.PhaseTag)'"))
+      $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("N'After$($boundary.PhaseTag)'"))
+      $boundary.Verifiers[0].Text | Should -Not -Match '@@CHECKSUM_V\d{5}@@'
       foreach ($migration in $result.Migrations) {
         $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("(N'$($migration.Version)',N'$($migration.Script)',$($migration.Checksum))"))
       }
@@ -74,7 +101,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   Context 'strict mode (BuildMaster runs the stage under Set-StrictMode -Version Latest)' {
     It 'reads the committed contract under strict mode' {
       Set-StrictMode -Version Latest
-      (Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql).TargetVersion | Should -BeExactly '00034'
+      (Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql).TargetVersion | Should -BeExactly '00037'
     }
     It 'reads a synthetic contract with a verifier-less Plain boundary under strict mode' {
       Set-StrictMode -Version Latest

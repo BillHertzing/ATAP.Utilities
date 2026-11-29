@@ -1,5 +1,25 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.30
+
+Status: source prepared on 2026-11-29 in the `ATAP.Utilities-wt-150` sprint worktree; not yet built
+by BuildMaster or applied to any tier. Promotion past Experimental needs Bill.
+
+- **V6 operational data for AceOutpost devices.** Implements `Ace-OperationalData-Design.md`
+  revision 2, which Bill confirmed on 2026-11-29.
+  - V00035: the device registry (`Ace.HostService`, `DeviceInstallationStatus`, `DeviceInstallation`,
+    `DeviceInstallationState`, `DeviceDatabaseFile`, `RuntimeSession`).
+  - V00036: the ingest receipt, the `AceDeviceGateway` and `AceOperationalDataReader` roles, the
+    caller binding, and the registry and session gateway procedures.
+  - V00037: the AISupervisor operational-data tables, tag dictionary, table types, the ingest
+    procedure, the two timeline readers and `AgeOutOperationalData`.
+- Rehearsal contract: three new migration pins, a `BeforeAfter` boundary at 00037 (phaseTag `V6O37`,
+  verifier `V6/Verify_V6_OperationalData_V00037.sql`), and admitted baselines `empty`, `00034` and
+  `00037`.
+- No grant to `SvcAceOutpost` (Bill, 2026-11-29); the verifier asserts that principal is absent.
+- Compile-tested on a throwaway clone of the DEVWHERTZING 00034 database (Run 07, on these exact
+  bytes): migrate 00034 to 00037, the Before and After verifier phases, and every gateway outcome
+  including refusals 63440-63449.
 ## 0.1.29
 
 Status: source prepared on 2026-11-28 (claim `S0017-DatabaseRebuild-20261128-01`), to be built

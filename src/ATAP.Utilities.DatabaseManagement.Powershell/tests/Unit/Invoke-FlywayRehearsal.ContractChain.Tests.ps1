@@ -284,7 +284,7 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
   }
 
   Context 'the real committed V6 contract' {
-    It 're-verifies the seven-row V6 Experimental state against the repository migrations (validate only)' {
+    It 're-verifies the seven-row V6 baseline, then walks the 00037 operational-data boundary (repository migrations)' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -292,17 +292,44 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       $script:historyCount = 7
       $script:parameters.FixtureContractPath = $real
       $script:parameters.FlywaySqlMigrationsPath = $realSql
-      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'After';") } {
-        $CommandText | Should -Match "SESSION_CONTEXT\(N'ATAP\.V6Baseline34\.ExpectedCatalog'\)"
-        $script:events.Add('AfterV6B')
-        [pscustomobject]@{ FixturePhase = 'AfterV6B' }
+      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
+        $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
+        $tag = if ($CommandText.Contains("SESSION_CONTEXT(N'ATAP.V6Baseline34.ExpectedCatalog')")) { 'V6B' }
+          elseif ($CommandText.Contains("SESSION_CONTEXT(N'ATAP.V6Operational37.ExpectedCatalog')")) { 'V6O37' }
+          else { throw 'Unexpected verifier text' }
+        $script:events.Add("$phase$tag")
+        [pscustomobject]@{ FixturePhase = "$phase$tag" }
       }
       $result = Invoke-FlywayRehearsal @script:parameters
+      $result.Success | Should -BeTrue
       $result.FlywayResult.Lineage | Should -BeExactly 'V6'
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00034'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterV6B'
-      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00034|-ignoreMigrationPatterns='
-      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Baseline34.ExpectedCatalog'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00037'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterV6B,beforeV6O37,validate,migrateV6O37,validate,afterV6O37'
+      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00034,-target=00037,-target=00037,-target=00037'
+      ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00034|-ignoreMigrationPatterns=*:pending'
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00037|-ignoreMigrationPatterns='
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Baseline34.ExpectedCatalog|ATAP.V6Operational37.ExpectedCatalog'
+    }
+    It 're-verifies only the 00037 BeforeAfter boundary from a clone already at 00037 (repository migrations)' {
+      $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
+      $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
+      $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
+      $script:pins = @($contract.PackageMigrations)
+      $script:historyCount = 10
+      $script:parameters.FixtureContractPath = $real
+      $script:parameters.FlywaySqlMigrationsPath = $realSql
+      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
+        $CommandText | Should -Match "SESSION_CONTEXT\(N'ATAP\.V6Operational37\.ExpectedCatalog'\)"
+        $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
+        $script:events.Add("${phase}V6O37")
+        [pscustomobject]@{ FixturePhase = "${phase}V6O37" }
+      }
+      $result = Invoke-FlywayRehearsal @script:parameters
+      $result.FlywayResult.BaselineVersion | Should -BeExactly '00037'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6O37,validate,migrateV6O37,validate,afterV6O37'
+      $script:flywayCalls.Count | Should -Be 3
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Operational37.ExpectedCatalog'
     }
     It 'refuses a pre-V6 tier clone (legacy V00010 checksum) before any Flyway call' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'

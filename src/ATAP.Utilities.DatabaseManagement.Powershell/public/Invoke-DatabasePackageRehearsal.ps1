@@ -58,7 +58,13 @@ function Invoke-DatabasePackageRehearsal {
     only when bound. The helper validates the resolved source; this grants no authority.
 
 .PARAMETER LogPath
-    Optional path where the rehearsal result summary is written as JSON.
+    Optional path where the rehearsal result summary is written as JSON. An existing directory gets
+    FlywayRehearsal-<RehearsalDb>.json inside it.
+
+.PARAMETER StagingRoot
+    Optional shared staging directory, forwarded to Invoke-FlywayRehearsal; a -NupkgPath package is
+    then expanded under it. Unbound, Invoke-FlywayRehearsal resolves ATAP_DATABASE_PACKAGE_STAGING_ROOT
+    (BuildMaster) and then the provisioned default C:\ProgramData\ATAP\DatabasePackageStaging.
 
 .PARAMETER FixtureContractPath
     Absolute path to the rehearsal boundary contract (Database/Verify/RehearsalBoundaries.json,
@@ -70,6 +76,10 @@ function Invoke-DatabasePackageRehearsal {
     equal the contract head; otherwise the rehearsal is refused before any clone exists. The
     package version is never a literal: it is ExpectedPackageVersion, which must equal the
     manifest appVersion.
+
+.PARAMETER AllowCodeOutsideContractWorktree
+    Forwarded to Invoke-FlywayRehearsal. Without it, a contract inside a git worktree must be
+    rehearsed by code from that worktree.
 
 .PARAMETER ExpectedPackageName
     Actual nonempty trim-exact string expected in raw manifest dbChangeUnit.
@@ -145,7 +155,11 @@ function Invoke-DatabasePackageRehearsal {
     [Parameter(Mandatory = $false)]
     [string]$ExpectedSourceDatabaseName,
 
+    [Parameter(Mandatory = $false)]
+    [string]$StagingRoot,
+
     [string]$FixtureContractPath,
+    [switch]$AllowCodeOutsideContractWorktree,
     [object]$ExpectedPackageName,
     [object]$ExpectedPackageVersion
   )
@@ -154,7 +168,30 @@ function Invoke-DatabasePackageRehearsal {
     $fn = 'Invoke-DatabasePackageRehearsal'
     $mn = 'ATAP.Utilities.DatabaseManagement.Powershell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering $fn" -Tag 'Trace'
-    $fixtureRequested = $PSBoundParameters.ContainsKey('FixtureContractPath') -or
+    # Sibling binding. Dot-sourced from source, the commands this wrapper calls must be the sibling
+    # sources: otherwise PowerShell auto-imports the installed module and silently runs its older
+    # copies. Inside a built module they must come from this same module build (name and version).
+    $ownModule = $MyInvocation.MyCommand.Module
+    $moduleRoot = Split-Path -Parent $PSScriptRoot
+    function Test-PackageRehearsalSiblingSourceNeeded {
+      param([string]$Name, [string]$File)
+      $command = Get-Command $Name -CommandType Function -ErrorAction SilentlyContinue
+      if ($null -eq $ownModule) {
+        if ($null -ne $command -and [string]::IsNullOrEmpty($command.ModuleName)) { return $false }
+        if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "Rehearsal requires the sibling source '$File' for '$Name'." }
+        return $true
+      }
+      if ($null -ne $command -and $null -ne $command.Module -and $command.Module.Name -ceq $ownModule.Name -and
+          $command.Module.Version -eq $ownModule.Version -and $command.Module.ModuleBase -ieq $ownModule.ModuleBase) { return $false }
+      throw "Rehearsal requires '$Name' from this module build ($($ownModule.Name) $($ownModule.Version)); refusing a different copy."
+    }
+    foreach ($siblingName in @('Invoke-FlywayRehearsal', 'Get-DatabasePackageManifest', 'Expand-DatabaseChangePackage')) {
+      $siblingFile = Join-Path $PSScriptRoot "$siblingName.ps1"
+      if (Test-PackageRehearsalSiblingSourceNeeded -Name $siblingName -File $siblingFile) { . $siblingFile }
+    }
+    $stagingHelperFile = Join-Path $moduleRoot 'private/Resolve-DatabasePackageStagingRoot.ps1'
+    if (Test-PackageRehearsalSiblingSourceNeeded -Name 'Resolve-DatabasePackageStagingRoot' -File $stagingHelperFile) { . $stagingHelperFile }
+    $fixtureRequested =$PSBoundParameters.ContainsKey('FixtureContractPath') -or
       $PSBoundParameters.ContainsKey('ExpectedPackageName') -or
       $PSBoundParameters.ContainsKey('ExpectedPackageVersion')
     # The contract is the only fixture mode; package expectations without it are refused below.
@@ -175,10 +212,8 @@ function Invoke-DatabasePackageRehearsal {
         }
         # Bind the sibling private sources when absent or module-backed; no installed fallback.
         foreach ($contractSource in @('Get-FlywayMigrationChecksum', 'Read-RehearsalBoundaryContract')) {
-          $contractCommand = Get-Command $contractSource -CommandType Function -ErrorAction SilentlyContinue
-          if ($null -eq $contractCommand -or -not [string]::IsNullOrEmpty($contractCommand.ModuleName)) {
-            . (Join-Path (Split-Path -Parent $PSScriptRoot) "private/$contractSource.ps1")
-          }
+          $contractSourceFile = Join-Path $moduleRoot "private/$contractSource.ps1"
+          if (Test-PackageRehearsalSiblingSourceNeeded -Name $contractSource -File $contractSourceFile) { . $contractSourceFile }
           $null = Get-Command $contractSource -CommandType Function -ErrorAction Stop
         }
       }
@@ -203,7 +238,13 @@ function Invoke-DatabasePackageRehearsal {
       }
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug `
         -Message "Expanding '$NupkgPath'" -Tag 'Rehearsal'
-      $expandedPath  = Expand-DatabaseChangePackage -NupkgPath $NupkgPath
+      $expandParameters = @{ NupkgPath = $NupkgPath }
+      if ($PSBoundParameters.ContainsKey('StagingRoot')) {
+        # Expand under the same staging root the clone uses, so SQL Server can read the package files.
+        $resolvedStagingRoot = Resolve-DatabasePackageStagingRoot -StagingRoot $StagingRoot
+        $expandParameters['DestinationPath'] = Join-Path $resolvedStagingRoot "dbpkg-expand-$([guid]::NewGuid().ToString('N'))"
+      }
+      $expandedPath  = Expand-DatabaseChangePackage @expandParameters
       $ownedExpanded = $true
     } else {
       $expandedPath = $PackagePath
@@ -306,8 +347,10 @@ function Invoke-DatabasePackageRehearsal {
 
         if ($PSBoundParameters.ContainsKey('FlywayAdditionalArgs')) { $rehearsalParams['FlywayAdditionalArgs'] = $FlywayAdditionalArgs }
         if ($PSBoundParameters.ContainsKey('ExpectedSourceDatabaseName')) { $rehearsalParams['ExpectedSourceDatabaseName'] = $ExpectedSourceDatabaseName }
+        if ($PSBoundParameters.ContainsKey('StagingRoot')) { $rehearsalParams['StagingRoot'] = $StagingRoot }
         if ($fixtureRequested) {
           $rehearsalParams['FixtureContractPath'] = $FixtureContractPath
+          if ($AllowCodeOutsideContractWorktree) { $rehearsalParams['AllowCodeOutsideContractWorktree'] = $true }
           $rehearsalParams['PackageName'] = $manifest.dbChangeUnit
           $rehearsalParams['PackageVersion'] = $manifest.appVersion
         }

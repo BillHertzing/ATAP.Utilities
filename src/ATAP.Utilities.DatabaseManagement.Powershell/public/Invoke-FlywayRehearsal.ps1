@@ -48,7 +48,18 @@ function Invoke-FlywayRehearsal {
     owns the ephemeral rehearsal DB lifecycle around the Flyway run.
 
 .PARAMETER LogPath
-    Optional path where the rehearsal result summary is written as JSON.
+    Optional path where the rehearsal result summary is written as JSON. When it names an existing
+    directory, the summary is written inside it as FlywayRehearsal-<RehearsalDb>.json.
+
+.PARAMETER AllowCodeOutsideContractWorktree
+    Contract mode only. When FixtureContractPath is inside a git worktree, the rehearsal code must be
+    loaded from that same worktree; otherwise the rehearsal is refused before any clone. This switch
+    allows a deliberate run of code from elsewhere, such as an installed module.
+
+.PARAMETER StagingRoot
+    Optional shared directory SQL Server can read and write, used for the clone's backup/restore.
+    Resolution: -StagingRoot, then ATAP_DATABASE_PACKAGE_STAGING_ROOT (set by BuildMaster), then the
+    provisioned default C:\ProgramData\ATAP\DatabasePackageStaging when it exists.
 
 .PARAMETER FixtureContractPath
     Absolute path to the rehearsal boundary contract (Database/Verify/RehearsalBoundaries.json,
@@ -142,6 +153,9 @@ function Invoke-FlywayRehearsal {
     [string]$LogPath,
 
     [Parameter(Mandatory = $false)]
+    [string]$StagingRoot,
+
+    [Parameter(Mandatory = $false)]
     [string]$FlywayExecutablePath,
 
     [Parameter(Mandatory = $false)]
@@ -173,6 +187,8 @@ function Invoke-FlywayRehearsal {
 
     [string]$FixtureContractPath,
 
+    [switch]$AllowCodeOutsideContractWorktree,
+
     [Parameter(Mandatory = $false, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'ConnectionParts')]
     [switch]$IntegratedSecurity = $true,
 
@@ -184,6 +200,33 @@ function Invoke-FlywayRehearsal {
     $fn = 'Invoke-FlywayRehearsal'
     $mn = 'ATAP.Utilities.DatabaseManagement.Powershell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering $fn" -Tag 'Trace'
+    # Sibling binding. From source (no module) a dependency must be the sibling source file, dot-sourced
+    # when absent or module-backed. Inside a built module (which ships no public/private .ps1 files)
+    # it must come from this same module build: name and version equal. Either way a different,
+    # older installed copy is refused, which is the guarantee contract mode depends on.
+    $ownModule = $MyInvocation.MyCommand.Module
+    function Test-RehearsalSiblingCommand {
+      param($Command)
+      if ($null -eq $Command) { return $false }
+      if ($null -eq $ownModule) { return [string]::IsNullOrEmpty($Command.ModuleName) }
+      # Name and version can coincide between a source-module import and the installed copy; the
+      # module folder cannot.
+      return ($null -ne $Command.Module -and $Command.Module.Name -ceq $ownModule.Name -and
+        $Command.Module.Version -eq $ownModule.Version -and $Command.Module.ModuleBase -ieq $ownModule.ModuleBase)
+    }
+    # Returns $true when the caller must dot-source $File (dot-sourcing must happen in the caller's scope).
+    function Test-RehearsalSiblingSourceNeeded {
+      param([string[]]$Name, [string]$File)
+      $missing = @($Name | Where-Object { -not (Test-RehearsalSiblingCommand (Get-Command $_ -CommandType Function -ErrorAction SilentlyContinue)) })
+      if ($missing.Count -eq 0) { return $false }
+      if ($null -ne $ownModule) {
+        throw "Rehearsal requires '$($missing -join "', '")' from this module build ($($ownModule.Name) $($ownModule.Version)); refusing a different copy."
+      }
+      if (-not (Test-Path -LiteralPath $File -PathType Leaf)) {
+        throw "Rehearsal requires the sibling source '$File' for '$($missing -join "', '")'."
+      }
+      return $true
+    }
     # The V6 contract is the only fixture mode; the pre-V6 explicit Login/Decrypt/Organization
     # verifier modes were retired with the V6 rebaseline (Sprint 0017).
     $contractRequested = $PSBoundParameters.ContainsKey('FixtureContractPath')
@@ -220,6 +263,23 @@ function Invoke-FlywayRehearsal {
       if ($Files -or -not [string]::IsNullOrEmpty($FlywaySharedSqlMigrationsPath)) {
         throw 'Fixture rehearsal cannot use alternate files or shared migration locations.'
       }
+      # A contract taken from a git worktree must be rehearsed by code from that same worktree.
+      # Otherwise a source run can silently fall onto an installed copy (Sprint 0017 tier reset:
+      # the installed 0.1.28 rehearsal ran against the wt-150 contract). Fails loudly unless the
+      # caller opts in with -AllowCodeOutsideContractWorktree.
+      $contractWorktreeRoot = $null
+      $probe = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($FixtureContractPath))
+      while (-not [string]::IsNullOrEmpty($probe)) {
+        $gitMarker = [IO.Path]::Combine($probe, '.git')
+        if ([IO.Directory]::Exists($gitMarker) -or [IO.File]::Exists($gitMarker)) { $contractWorktreeRoot = $probe.TrimEnd('\', '/'); break }
+        $probe = [IO.Path]::GetDirectoryName($probe)
+      }
+      $rehearsalCodeRoot = if ($null -ne $ownModule) { $ownModule.ModuleBase } else { [IO.Path]::GetDirectoryName($PSScriptRoot) }
+      $rehearsalCodeRoot = [IO.Path]::GetFullPath($rehearsalCodeRoot)
+      if ($null -ne $contractWorktreeRoot -and -not $AllowCodeOutsideContractWorktree -and
+          -not $rehearsalCodeRoot.StartsWith($contractWorktreeRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Contract rehearsal code '$rehearsalCodeRoot' is outside the contract's worktree '$contractWorktreeRoot'. Load the rehearsal functions from that worktree (an installed module may have replaced them), or pass -AllowCodeOutsideContractWorktree."
+      }
       if ($PSBoundParameters.ContainsKey('FlywayExecutablePath') -and
           ([string]::IsNullOrWhiteSpace($FlywayExecutablePath) -or
            $FlywayExecutablePath -cne $FlywayExecutablePath.Trim() -or
@@ -233,10 +293,8 @@ function Invoke-FlywayRehearsal {
       }
       # Bind the sibling private sources when absent or module-backed; no installed fallback.
       foreach ($contractSource in @('Get-FlywayMigrationChecksum', 'Read-RehearsalBoundaryContract')) {
-        $contractCommand = Get-Command $contractSource -CommandType Function -ErrorAction SilentlyContinue
-        if ($null -eq $contractCommand -or -not [string]::IsNullOrEmpty($contractCommand.ModuleName)) {
-          . (Join-Path (Split-Path -Parent $PSScriptRoot) "private/$contractSource.ps1")
-        }
+        $contractSourceFile = Join-Path (Split-Path -Parent $PSScriptRoot) "private/$contractSource.ps1"
+        if (Test-RehearsalSiblingSourceNeeded -Name $contractSource -File $contractSourceFile) { . $contractSourceFile }
         $null = Get-Command $contractSource -CommandType Function -ErrorAction Stop
       }
       if (-not (Test-Path -LiteralPath $FlywaySqlMigrationsPath -PathType Container)) {
@@ -281,6 +339,14 @@ function Invoke-FlywayRehearsal {
     if (-not (Get-Command -Name Resolve-DatabaseSqlConnection -CommandType Function -ErrorAction SilentlyContinue)) {
       . (Join-Path -Path $PSScriptRoot -ChildPath 'Resolve-DatabaseSqlConnection.ps1')
     }
+    # Engine lookup (not Get-Command) so callers that pin the Get-Command dependency list stay valid.
+    $stagingRootHelper = $ExecutionContext.InvokeCommand.GetCommand('Resolve-DatabasePackageStagingRoot', [System.Management.Automation.CommandTypes]::Function)
+    if (-not (Test-RehearsalSiblingCommand $stagingRootHelper)) {
+      if ($null -ne $ownModule) {
+        throw "Rehearsal requires 'Resolve-DatabasePackageStagingRoot' from this module build ($($ownModule.Name) $($ownModule.Version)); refusing a different copy."
+      }
+      . (Join-Path $privateDir 'Resolve-DatabasePackageStagingRoot.ps1')
+    }
     if (-not $fixtureRequested -and -not (Get-Command -Name Invoke-Flyway -CommandType Function -ErrorAction SilentlyContinue)) {
       . (Join-Path -Path $PSScriptRoot -ChildPath 'Invoke-Flyway.ps1')
     }
@@ -289,25 +355,26 @@ function Invoke-FlywayRehearsal {
           @{ File = 'DatabaseSqlConnection.Helpers.ps1'; Commands = @('Assert-DatabaseSqlConnectionIsOpen') }
           @{ File = 'DatabaseSqlCommand.Helpers.ps1'; Commands = @('New-DatabaseSqlCommand', 'Invoke-DatabaseSqlQuery') }
         )) {
-        $bindFixtureSource = $false
-        foreach ($fixtureDependency in $fixtureHelperGroup.Commands) {
-          $dependencyCommand = Get-Command $fixtureDependency -CommandType Function -ErrorAction SilentlyContinue
-          if ($null -eq $dependencyCommand -or -not [string]::IsNullOrEmpty($dependencyCommand.ModuleName)) {
-            $bindFixtureSource = $true
-          }
-        }
-        if ($bindFixtureSource) { . (Join-Path $privateDir $fixtureHelperGroup.File) }
+        $fixtureHelperFile = Join-Path $privateDir $fixtureHelperGroup.File
+        if (Test-RehearsalSiblingSourceNeeded -Name $fixtureHelperGroup.Commands -File $fixtureHelperFile) { . $fixtureHelperFile }
       }
       $fixtureFlywayCommand = Get-Command Invoke-Flyway -CommandType Function -ErrorAction SilentlyContinue
-      if ($null -eq $fixtureFlywayCommand -or -not [string]::IsNullOrEmpty($fixtureFlywayCommand.ModuleName) -or
+      if (-not (Test-RehearsalSiblingCommand $fixtureFlywayCommand) -or
           -not $fixtureFlywayCommand.Parameters.ContainsKey('ExpectedDatabaseName') -or
           -not $fixtureFlywayCommand.Parameters.ContainsKey('SqlConnection')) {
-        . (Join-Path $PSScriptRoot 'Invoke-Flyway.ps1')
+        if ($null -ne $ownModule) {
+          throw "Fixture rehearsal requires the current sibling Invoke-Flyway source contract from this module build ($($ownModule.Name) $($ownModule.Version)); refusing a different copy."
+        }
+        $fixtureFlywayFile = Join-Path $PSScriptRoot 'Invoke-Flyway.ps1'
+        if (-not (Test-Path -LiteralPath $fixtureFlywayFile -PathType Leaf)) {
+          throw "Fixture rehearsal requires the current sibling Invoke-Flyway source contract at '$fixtureFlywayFile'."
+        }
+        . $fixtureFlywayFile
       }
-      # Capture the selected source command before clone effects. Later autoloading
+      # Capture the selected sibling command before clone effects. Later autoloading
       # must not replace the organization calls with an installed, older contract.
       $fixtureFlywayCommand = Get-Command Invoke-Flyway -CommandType Function -ErrorAction Stop
-      if (-not [string]::IsNullOrEmpty($fixtureFlywayCommand.ModuleName) -or
+      if (-not (Test-RehearsalSiblingCommand $fixtureFlywayCommand) -or
           -not $fixtureFlywayCommand.Parameters.ContainsKey('ExpectedDatabaseName') -or
           -not $fixtureFlywayCommand.Parameters.ContainsKey('SqlConnection')) {
         throw 'Fixture rehearsal requires the current sibling Invoke-Flyway source contract.'
@@ -476,11 +543,8 @@ END;
           if (-not $exclusiveCloneRequested) {
             [void](Invoke-DatabaseSqlNonQuery -SqlConnection $resolvedSqlConnection -CommandText $dropExistingQuery)
           }
-          $stagingRoot = $env:ATAP_DATABASE_PACKAGE_STAGING_ROOT
-          if ([string]::IsNullOrWhiteSpace($stagingRoot) -or
-            -not (Test-Path -LiteralPath $stagingRoot -PathType Container)) {
-            throw 'ATAP_DATABASE_PACKAGE_STAGING_ROOT must name a provisioned shared directory for clone-based rehearsals.'
-          }
+          # -StagingRoot, then ATAP_DATABASE_PACKAGE_STAGING_ROOT (BuildMaster), then the provisioned default.
+          $stagingRoot = Resolve-DatabasePackageStagingRoot -StagingRoot $StagingRoot
           if (-not (Get-Command -Name Copy-DbaDatabase -ErrorAction SilentlyContinue) -or
             -not (Get-Command -Name Connect-DbaInstance -ErrorAction SilentlyContinue)) {
             throw 'Connect-DbaInstance and Copy-DbaDatabase are required for clone-based database rehearsals.'
@@ -769,7 +833,11 @@ END
       }
 
       if ($LogPath) {
-        $logParent = Split-Path -Parent $LogPath
+        # An existing directory gets a per-rehearsal file inside it instead of failing at the very end.
+        $logFilePath = if (Test-Path -LiteralPath $LogPath -PathType Container) {
+          Join-Path $LogPath ('FlywayRehearsal-{0}.json' -f $RehearsalDb)
+        } else { $LogPath }
+        $logParent = Split-Path -Parent $logFilePath
         if (-not [string]::IsNullOrWhiteSpace($logParent)) {
           New-Item -ItemType Directory -Path $logParent -Force | Out-Null
         }
@@ -787,7 +855,7 @@ END
           FlywayResult  = $flywayResult
           Error         = $errorText
           TimestampUtc  = (Get-Date).ToUniversalTime().ToString('o')
-        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $LogPath -Encoding UTF8
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $logFilePath -Encoding UTF8
       }
     }
 

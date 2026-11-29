@@ -41,7 +41,15 @@ function Start-AceOutpostMeteredHarness {
     Only a name is accepted; there is deliberately no credential, password, or proxy-URL
     parameter, so the sole credential path is the approved secret store.
   .PARAMETER StateDirectory
-    Directory in which AceOutpostService publishes its public interception root.
+    Legacy explicit location of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
+    ProxyPort is supplied, both come from the selected AceOutpost environment instead (see
+    Environment). Supplying either keeps the explicit, pre-environment behaviour.
+  .PARAMETER Environment
+    AceOutpost environment whose proxy port and interception root to use: Production, QA,
+    Integration, Dev<User> or Exp<User>. Defaults to ATAP_ACEOUTPOST_ENVIRONMENT. With
+    neither, and without explicit ProxyPort/StateDirectory, the launch is refused.
+  .PARAMETER EnvironmentMapPath
+    Overrides the protected environment map path (tests).
   .PARAMETER WorkingDirectory
     Working directory for the child process. Defaults to the caller's current directory.
   .PARAMETER HarnessPath
@@ -142,6 +150,12 @@ function Start-AceOutpostMeteredHarness {
     [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
 
+    [ValidatePattern('^(Production|QA|Integration|(Dev|Exp)[A-Za-z][A-Za-z0-9]{0,31})$')]
+    [string]$Environment,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$EnvironmentMapPath,
+
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$WorkingDirectory = $PWD.ProviderPath,
 
@@ -200,7 +214,24 @@ function Start-AceOutpostMeteredHarness {
       Codex         = @{ ClientId = 'codex'; TrustVariable = 'SSL_CERT_FILE'; Executable = 'codex' }
     }
     $clientSetting = $clientSettings[$Client]
-    $rootPem = Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem'
+    # Environment selection (2026-11-28): unless the caller pins the port or the state directory,
+    # the AceOutpost environment (parameter, else ATAP_ACEOUTPOST_ENVIRONMENT) chooses both the
+    # listener port and the interception-root PEM from the protected environment map. There is no
+    # default environment; an unselected environment refuses the launch.
+    $resolvedEnvironment = $null
+    if (-not $PSBoundParameters.ContainsKey('ProxyPort') -and -not $PSBoundParameters.ContainsKey('StateDirectory')) {
+      if (-not (Get-Command -Name Resolve-AceOutpostInterceptionEnvironment -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'Resolve-AceOutpostInterceptionEnvironment.ps1')
+      }
+      $resolveParameters = @{}
+      if ($PSBoundParameters.ContainsKey('Environment')) { $resolveParameters.Environment = $Environment }
+      if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $resolveParameters.MapPath = $EnvironmentMapPath }
+      $resolvedEnvironment = Resolve-AceOutpostInterceptionEnvironment @resolveParameters
+      $ProxyPort = $resolvedEnvironment.ProxyPort
+      $rootPem = $resolvedEnvironment.RootPemPath
+    } else {
+      $rootPem = Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem'
+    }
     if (-not $PSBoundParameters.ContainsKey('CredentialSecretName')) {
       $CredentialSecretName = "proxyCredential.Ace.AceOutpost.$($clientSetting.ClientId)"
     }
@@ -556,6 +587,8 @@ function Start-AceOutpostMeteredHarness {
         HarnessPath             = $resolvedHarnessPath
         WorkingDirectory        = $WorkingDirectory
         ProxyEndpoint           = "http://127.0.0.1:$ProxyPort"
+        AceOutpostEnvironment   = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.Environment } else { $null }
+        InterceptionRootPath    = $rootPem
         ChromiumProxyBridgeEnabled = [bool]$ChromiumProxyBridge
         ChromiumProxyEndpoint   = $bridgeEndpoint
         BridgeAcceptedConnectionCount = $bridgeAcceptedConnectionCount

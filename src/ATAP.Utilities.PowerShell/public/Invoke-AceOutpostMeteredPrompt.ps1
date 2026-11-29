@@ -70,9 +70,14 @@ function Invoke-AceOutpostMeteredPrompt {
   .PARAMETER CredentialSecretName
     SecretName passed through to the core when bound, untouched. This function never resolves it.
   .PARAMETER StateDirectory
-    AceOutpost state directory containing the public interception-root PEM. Defaults to the same
-    ProgramData path as the core and is always passed through so Claude's settings use the exact
-    PEM path that the core preflights.
+    Legacy explicit directory of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
+    ProxyPort is bound, the selected AceOutpost environment supplies the port and PEM instead, and
+    Claude's settings name that environment's PEM.
+  .PARAMETER Environment
+    AceOutpost environment (Production, QA, Integration, Dev<User>, Exp<User>). Defaults to
+    ATAP_ACEOUTPOST_ENVIRONMENT; with neither, the prompt is refused.
+  .PARAMETER EnvironmentMapPath
+    Overrides the protected environment map path (tests).
   .PARAMETER WorkingDirectory
     Passed through to the core when bound. Otherwise the core's own default applies.
   .PARAMETER HarnessPath
@@ -137,6 +142,12 @@ function Invoke-AceOutpostMeteredPrompt {
 
     [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
+
+    [ValidatePattern('^(Production|QA|Integration|(Dev|Exp)[A-Za-z][A-Za-z0-9]{0,31})$')]
+    [string]$Environment,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$EnvironmentMapPath,
 
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$WorkingDirectory,
@@ -216,6 +227,20 @@ function Invoke-AceOutpostMeteredPrompt {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Process ancestry walk stopped early: $($_.Exception.Message)"
     }
 
+    # Environment selection (2026-11-28): unless the caller pins ProxyPort or StateDirectory, the
+    # AceOutpost environment chooses the port and the interception-root PEM. It is resolved here so
+    # Claude's settings name the same PEM the core preflights; the core resolves it again.
+    $resolvedEnvironment = $null
+    if (-not $PSBoundParameters.ContainsKey('ProxyPort') -and -not $PSBoundParameters.ContainsKey('StateDirectory')) {
+      if (-not (Get-Command -Name Resolve-AceOutpostInterceptionEnvironment -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'Resolve-AceOutpostInterceptionEnvironment.ps1')
+      }
+      $resolveParameters = @{}
+      if ($PSBoundParameters.ContainsKey('Environment')) { $resolveParameters.Environment = $Environment }
+      if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $resolveParameters.MapPath = $EnvironmentMapPath }
+      $resolvedEnvironment = Resolve-AceOutpostInterceptionEnvironment @resolveParameters
+    }
+
     $nestingEvidence = @()
     if ($null -ne $parentInvocationId) { $nestingEvidence += 'EnvironmentMarker' }
     if ($null -ne $ancestorHarnessProcessId) { $nestingEvidence += 'ProcessAncestry' }
@@ -233,7 +258,7 @@ function Invoke-AceOutpostMeteredPrompt {
         throw 'ClaudeCode ArgumentList must not contain --settings or --settings=; the metered adapter reserves that option for its invocation-scoped CA trust document.'
       }
 
-      $rootPem = Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem'
+      $rootPem = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.RootPemPath } else { Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem' }
       $claudeTrustSettings = [ordered]@{
         env = [ordered]@{
           NODE_EXTRA_CA_CERTS          = $rootPem
@@ -259,8 +284,13 @@ function Invoke-AceOutpostMeteredPrompt {
       Client         = $Client
       LaunchMode     = 'Wait'
       ArgumentList   = $childArguments.ToArray()
-      StateDirectory = $StateDirectory
       Confirm        = $false
+    }
+    if ($null -ne $resolvedEnvironment) {
+      $coreParameters['Environment'] = $resolvedEnvironment.Environment
+      if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $coreParameters['EnvironmentMapPath'] = $EnvironmentMapPath }
+    } else {
+      $coreParameters['StateDirectory'] = $StateDirectory
     }
     foreach ($name in @('ProxyPort', 'NoProxy', 'ExcludeCurrentHostFromNoProxy', 'CredentialSecretName', 'WorkingDirectory', 'HarnessPath')) {
       if ($PSBoundParameters.ContainsKey($name)) { $coreParameters[$name] = $PSBoundParameters[$name] }

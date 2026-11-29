@@ -306,6 +306,18 @@ Describe 'V4-E08 runner shape: Invoke-DatabasePackageBuildMasterStage.ps1 contra
         $script:RunnerText | Should -Match 'Get-DatabasePackageBuildContext'
     }
 
+    It 'runner binds Get-DatabasePackageBuildContext from the DatabasePackaging module source, where it now lives' {
+        $script:RunnerText | Should -Match "\.\s+\(Resolve-BuildToolingFunctionFile\s+-ModuleName\s+'ATAP\.Utilities\.BuildTooling\.DatabasePackaging\.PowerShell'\s+-RelativePath\s+'public/Get-DatabasePackageBuildContext\.ps1'\)"
+        $script:RunnerText | Should -Not -Match "Resolve-BuildToolingFunctionFile\s+-RelativePath\s+'public/Get-DatabasePackageBuildContext\.ps1'"
+        $srcRoot = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')
+        Join-Path $srcRoot 'ATAP.Utilities.BuildTooling.DatabasePackaging.PowerShell\public\Get-DatabasePackageBuildContext.ps1' | Should -Exist
+    }
+
+    It 'runner does not let an autoloaded installed module shadow the source-tree build context' {
+        $script:RunnerText | Should -Match "Test-Path\s+-LiteralPath\s+'Function:\\Get-DatabasePackageBuildContext'"
+        $script:RunnerText | Should -Not -Match 'Get-Command\s+-Name\s+Get-DatabasePackageBuildContext'
+    }
+
     It 'runner uses the canonical per-build run-context directory' {
         $script:RunnerText | Should -Match 'Initialize-BuildMasterRunContextDirectory'
         $script:RunnerText | Should -Match "Join-Path[^\r\n]*PSScriptRoot[^\r\n]*BuildMasterRunContext\.Common\.ps1"

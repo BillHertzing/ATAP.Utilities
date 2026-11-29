@@ -1338,8 +1338,12 @@ function Invoke-DatabasePackageBuildMasterStage {
 
     # Dot-source the BuildTooling cmdlets the runner depends on. Test runs
     # can stub these by defining functions of the same name in scope first.
-    if (-not (Get-Command -Name Get-DatabasePackageBuildContext -ErrorAction SilentlyContinue)) {
-      . (Resolve-BuildToolingFunctionFile -RelativePath 'public/Get-DatabasePackageBuildContext.ps1')
+    # Get-DatabasePackageBuildContext moved to the DatabasePackaging child module
+    # when BuildTooling was split; resolve it there. Check the Function: drive
+    # rather than Get-Command: Get-Command autoloads an INSTALLED module, which
+    # would let an older installed copy shadow the worktree source this build runs.
+    if (-not (Test-Path -LiteralPath 'Function:\Get-DatabasePackageBuildContext')) {
+      . (Resolve-BuildToolingFunctionFile -ModuleName 'ATAP.Utilities.BuildTooling.DatabasePackaging.PowerShell' -RelativePath 'public/Get-DatabasePackageBuildContext.ps1')
     }
     # Always bind the source-tree ProGet database commands. The parent
     # BuildTooling module may export older copies whose parameter contracts do

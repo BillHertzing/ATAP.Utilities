@@ -29,7 +29,8 @@ no application or automation callers outside that self-contained legacy family.
   — transition comment names the replaced contract; active DDL contains only
   `PhiloteValidityPeriod`.
 - `tests/ATAP.Utilities.Database.Tests/Unit/PhiloteTemporalValidity-Source.Tests.ps1` — negative
-  source guard proves the retired CSV is absent.
+  source guard proves the retired CSV is absent. Retired with the pre-V6 lineage on 2026-11-28; the
+  file is kept at `tests/ATAP.Utilities.Database.Tests/Archive/Legacy-0.1.26-Pre-V6/Unit/`.
 - `src/ATAP.Utilities.DateTime.Model/ItensoTemporalPeriodCalculator.cs` — sole
   approved private vendor adapter.
 - `src/ATAP.Utilities.DateTime/ServiceCollectionExtensions.cs` — DI registration

@@ -12,6 +12,11 @@ parameterization plan). The folder has no `.csproj`, so `dotnet test` never disc
   also contain database checks that skip themselves unless their own opt-in variable is set.
 - `Integration/` — tests that need a live SQL Server instance.
 - `Fixtures/` — JSON fixtures read by tests in both folders (paths are `..\Fixtures\<name>`).
+- `Archive/Legacy-0.1.26-Pre-V6/` — 18 unit-test files retired on 2026-11-28. They tested the legacy
+  migration lineage that the V6 clean baseline archived, and blocked the BuildMaster unit-test gate.
+  Each is kept byte for byte with a `.retired` suffix, so Pester never discovers it. `MANIFEST.md`
+  lists each original path and SHA-256. `Unit/` now holds only `DbManifestSchema.Tests.ps1` and
+  `RPRRSBSI-V4-RatifiedAcceptanceFixtures.Tests.ps1`.
 
 Every test file resolves the repository root as `$PSScriptRoot\..\..\..`, so `Unit/` and `Integration/` must stay
 exactly two levels below `tests/`.

@@ -18,6 +18,24 @@ design; their publication and full Foundation review are pending.
 - `IBoltOnHostFileConnectionFactory` opens a connection to the provisioned
   host file owned by the selected BoltOn.
 
+## Operational-data upload (Interfaces 0.1.2)
+
+`IBoltOnUploadOutbox` lets a BoltOn hand operational data to the host for
+upload to Ace Commander. The host owns it and registers one in every BoltOn's
+container, bound to that BoltOn's product.
+
+- `EnqueueAsync` commits a `BoltOnUploadBatch` to the host's outbox and returns
+  once it is durable. A batch has a stream code, payload schema version, root
+  row ID, idempotency key, the canonical payload bytes and their SHA-256. It has
+  no device, organization, host or session field.
+- `GetStatusAsync` reports each batch's `BoltOnUploadState`. A BoltOn deletes
+  its own rows only when a batch is `Acknowledged`.
+- `ReleaseAsync` tells the host the BoltOn has recorded an `Acknowledged` or
+  `RefusedFinal` outcome, so the host can delete the batch.
+
+Refusals and throttling are returned as outcomes, never thrown. 0.1.2 only adds
+types; a BoltOn that uses the upload declares host range `[0.1.2,0.2.0)`.
+
 ## What a BoltOn is
 
 A BoltOn is a product that adds a capability to an Ace Outpost. Its publisher

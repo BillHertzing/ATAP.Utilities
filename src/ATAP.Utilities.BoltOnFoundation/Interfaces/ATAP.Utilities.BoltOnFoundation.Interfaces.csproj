@@ -6,7 +6,7 @@
     <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>1</PatchVersion>
+    <PatchVersion>2</PatchVersion>
     <PackageDescription>Contracts that define a BoltOn and how a host interacts with one.</PackageDescription>
   </PropertyGroup>
   <ItemGroup>

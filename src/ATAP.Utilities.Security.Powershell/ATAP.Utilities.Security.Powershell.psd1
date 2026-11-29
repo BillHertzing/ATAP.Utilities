@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.Security.Powershell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.4'
+ModuleVersion = '0.1.5'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -55,7 +55,7 @@ PowerShellVersion = '7.0'
 # child (Sprint 0012 Task 12.55.b), so the child must be present. 0.1.1 is the first version whose
 # aliases actually survive the module build -- 0.1.0 declared three that nothing defined (SC-0254).
 RequiredModules = @(
-    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.5' }
+    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.6' }
     @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; ModuleVersion = '0.1.1' }
   )
 
@@ -94,7 +94,24 @@ FunctionsToExport = 'Get-BitWardenCredential',
                'Unlock-UsersSecretVault', 'Update-KeySecurestringFile',
                'Update-MasterPasswordSecureStringFile',
                'Install-PkiTrustCertificate', 'New-PkiCertificatePfx',
-               'New-PkiWindowsCodeSigningCertificate'
+               'New-PkiWindowsCodeSigningCertificate',
+               'Clear-PkiCrlCache',
+               'Get-PkiCrlHealth',
+               'Get-PkiDistributionUrl',
+               'Invoke-PkiCrlPublisher',
+               'New-PkiCaConfiguration',
+               'New-PkiCertificateRevocationList',
+               'New-PkiIssuingCARequest',
+               'New-PkiSubordinateCACertificate',
+               'Publish-PkiCertificateRevocationList',
+               'Register-PkiCrlHealthTask',
+               'Register-PkiCrlPublisher',
+               'Register-PkiCrlServer',
+               'Revoke-PkiCertificate',
+               'Start-PkiCrlServer',
+               'Test-PkiCertificateRevocationList',
+               'Uninstall-PkiTrustCertificate',
+               'Unregister-PkiCrlServer'
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @()

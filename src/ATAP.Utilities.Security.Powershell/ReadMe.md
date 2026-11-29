@@ -11,7 +11,7 @@ Powershell scripts for managing an organization's computer systems' security
 > | --- | --- | --- |
 > | `ATAP.Utilities.Security.Powershell` | This module. Residual functions + re-exports the Secrets and PKI children. | Umbrella |
 > | `ATAP.Utilities.Security.Secrets.PowerShell` | The six Bitwarden functions + 3 aliases. | Pilot child, extracted |
-> | `ATAP.Utilities.Security.PKI.PowerShell` | Twenty-two certificate, PKI, DN, protected key-file, trust-distribution, PKCS#12, and Windows signing functions. | Extracted; operational APIs added in 0.1.2 source |
+> | `ATAP.Utilities.Security.PKI.PowerShell` | Thirty-nine certificate, PKI, DN, protected key-file, trust-distribution, PKCS#12, Windows signing, and revocation (CRL) functions. | Extracted; two-tier PKI with revocation added in 0.1.6 source |
 >
 > `Get-BitWardenCredential`, `List-BitwardenSecrets`, `Load-BitwardenBackup`,
 > `New-BitwardenBackup`, `Set-BitWardenSecret`, and `Sync-BitWardenDedicatedSecrets` **moved** to
@@ -41,9 +41,9 @@ Powershell scripts for managing an organization's computer systems' security
 > Sprint 0012 Task 12.55.c (moved to `Documentation/PKIForNewOrg.ps1.txt`). The PKI implementation
 > now lives in `ATAP.Utilities.Security.PKI.PowerShell`; import remains
 > mutation-free, and live certificate-store or CA operations remain separately authorized.
-> The umbrella preserves its original nineteen-name PKI compatibility surface. Import the child
-> directly for `New-PkiCertificatePfx`, `Install-PkiTrustCertificate`, and
-> `New-PkiWindowsCodeSigningCertificate`.
+> The umbrella re-exports every function that the PKI child exports (39 as of umbrella 0.1.5, which
+> requires PKI 0.1.6). A contract test fails when the child exports a function that the umbrella does
+> not declare.
 >
 > **Git SSL status (Sprint 9, Task 9.16):** Remote Git over HTTPS is restored for
 > this workstation by setting user/global `http.sslBackend=schannel`, overriding

@@ -33,11 +33,18 @@ Describe 'Start-AceOutpostMeteredHarness environment selection' -Tag 'Unit' {
   }
 
   It 'StartHarness_ResolvedEnvironment_UsesItsPortAndPem' {
-    Mock Resolve-AceOutpostInterceptionEnvironment {
-      [pscustomobject]@{ Environment = 'QA'; ProxyPort = 50002; RootPemPath = $script:pem; RootCertificateSha256 = ('A' * 64); RootThumbprint = ('B' * 40); Source = 'Parameter'; MapPath = 'x' }
+    # Pick a port nothing listens on right now (a hard-coded one collided with a concurrent suite
+    # during the 0.2.20 promoted run). The listener preflight must then name this resolved port.
+    $script:deadPort = $null
+    foreach ($candidate in 50001..50099) {
+      $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+      try { $probe.Start(); $probe.Stop(); $script:deadPort = $candidate; break } catch { $probe.Stop() }
     }
-    # Nothing listens on 50002 in the test, so the listener preflight must name the resolved port.
-    { Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait -Environment QA -Confirm:$false } | Should -Throw '*127.0.0.1:50002*'
+    if (-not $script:deadPort) { Set-ItResult -Skipped -Because 'no free loopback port in 50001-50099'; return }
+    Mock Resolve-AceOutpostInterceptionEnvironment {
+      [pscustomobject]@{ Environment = 'QA'; ProxyPort = $script:deadPort; RootPemPath = $script:pem; RootCertificateSha256 = ('A' * 64); RootThumbprint = ('B' * 40); Source = 'Parameter'; MapPath = 'x' }
+    }
+    { Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait -Environment QA -Confirm:$false } | Should -Throw "*127.0.0.1:$($script:deadPort)*"
     Should -Invoke Resolve-AceOutpostInterceptionEnvironment -Times 1 -Exactly -ParameterFilter { $Environment -eq 'QA' }
   }
 }

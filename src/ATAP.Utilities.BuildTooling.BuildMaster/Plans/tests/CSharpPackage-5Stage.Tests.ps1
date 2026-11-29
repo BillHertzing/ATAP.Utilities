@@ -343,7 +343,8 @@ Describe 'V4-C02 runner shape: Invoke-CSharpPackageBuildMasterStage.ps1 contract
     }
 
     It 'binds runner signing to the current contract and approval metadata without three-asset assumptions' {
-        $script:RunnerText | Should -Match 'exact current 45-package signing contract'
+        $script:RunnerText | Should -Match 'exact current 47-package signing contract'
+        $script:RunnerText | Should -Not -Match 'exact current 45-package signing contract'
         $script:RunnerText | Should -Not -Match 'F03 eight-package allowlist'
         $script:RunnerText | Should -Match 'taskId\s*=\s*\[string\]\$signingResult\.Approval\.taskId'
         $script:RunnerText | Should -Match 'exact contract-bound staged ATAP Foundation DLL assets'

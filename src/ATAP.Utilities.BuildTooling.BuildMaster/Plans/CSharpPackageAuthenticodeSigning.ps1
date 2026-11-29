@@ -6,6 +6,8 @@ function Get-CSharpPackageAuthenticodeContractRows {
   param()
 
   return @(
+    'ATAP.Utilities.BoltOnFoundation.Composition|src/ATAP.Utilities.BoltOnFoundation/Composition/ATAP.Utilities.BoltOnFoundation.Composition.csproj|ATAP.Utilities.BoltOnFoundation.Composition|net10.0'
+    'ATAP.Utilities.BoltOnFoundation.Interfaces|src/ATAP.Utilities.BoltOnFoundation/Interfaces/ATAP.Utilities.BoltOnFoundation.Interfaces.csproj|ATAP.Utilities.BoltOnFoundation.Interfaces|net10.0'
     'ATAP.Utilities.Collection.Extensions|src/ATAP.Utilities.Collection.Extensions/ATAP.Utilities.Collection.Extensions.csproj|ATAP.Utilities.Collection.Extensions|net8.0;net9.0;net10.0'
     'ATAP.Utilities.Configuration|src/ATAP.Utilities.Configuration/ATAP.Utilities.Configuration.csproj|ATAP.Utilities.Configuration|net8.0;net9.0;net10.0|false'
     'ATAP.Utilities.Configuration.Extensions|src/ATAP.Utilities.Configuration/Extensions/ATAP.Utilities.Configuration.Extensions.csproj|ATAP.Utilities.Configuration.Extensions|net8.0;net9.0;net10.0'
@@ -208,7 +210,7 @@ function Get-CSharpPackageAuthenticodeReleaseContract {
   param()
   $packages = @(Get-CSharpPackageAuthenticodeReleasePackageNames | ForEach-Object { Get-CSharpPackageAuthenticodeContract -PackageName $_ })
   $assets = @($packages | ForEach-Object { $package = $_; $_.Assets | ForEach-Object { [pscustomobject]@{ PackageName = $package.PackageName; ProjectPath = $package.ProjectPath; AssemblyName = $package.AssemblyName; BuildTargetFramework = $_.BuildTargetFramework; PackageTargetFramework = $_.PackageTargetFramework } } })
-  if ($packages.Count -ne 45 -or $assets.Count -ne 119) { throw "The current release contract must contain exactly 45 packages and 119 shipping DLL assets; found $($packages.Count) packages and $($assets.Count) assets." }
+  if ($packages.Count -ne 47 -or $assets.Count -ne 121) { throw "The current release contract must contain exactly 47 packages and 121 shipping DLL assets; found $($packages.Count) packages and $($assets.Count) assets." }
   return [pscustomobject]@{ Packages = $packages; Assets = $assets }
 }
 
@@ -217,6 +219,36 @@ function Get-CSharpPackageAuthenticodeReleaseAssetIds {
   [OutputType([string[]])]
   param()
   return @((Get-CSharpPackageAuthenticodeReleaseContract).Assets | ForEach-Object { "$($_.PackageName)|$($_.ProjectPath)|$($_.AssemblyName)|$($_.BuildTargetFramework)|$($_.PackageTargetFramework)" } | Sort-Object)
+}
+
+# The two packages added when the contract grew from 45 to 47 packages. Historical
+# 'triple-stream-csharp-signing-contract-45' approval records bind the contract as it
+# stood before they were added, so that case excludes them from the live rows.
+function Get-CSharpPackageAuthenticodeContract47AddedPackageNames {
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param()
+  return @('ATAP.Utilities.BoltOnFoundation.Composition', 'ATAP.Utilities.BoltOnFoundation.Interfaces')
+}
+
+function Get-CSharpPackageAuthenticodeContract45PackageNames {
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param()
+  $added = @(Get-CSharpPackageAuthenticodeContract47AddedPackageNames)
+  $names = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Where-Object { $added -cnotcontains $_ } | Sort-Object)
+  if ($names.Count -ne 45) { throw "The historical 45-package contract must contain exactly 45 packages; found $($names.Count)." }
+  return $names
+}
+
+function Get-CSharpPackageAuthenticodeContract45AssetIds {
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param()
+  $added = @(Get-CSharpPackageAuthenticodeContract47AddedPackageNames)
+  $assets = @(Get-CSharpPackageAuthenticodeReleaseAssetIds | Where-Object { $added -cnotcontains ($_ -split '\|', 2)[0] })
+  if ($assets.Count -ne 119) { throw "The historical 45-package contract must contain exactly 119 shipping DLL assets; found $($assets.Count)." }
+  return $assets
 }
 
 
@@ -279,11 +311,18 @@ function Get-CSharpPackageAuthenticodeApproval {
   $requiresTask15189RecoveryMetadata = $false
   switch ($taskId) {
     'triple-stream-csharp-signing-contract-45' {
-      $expectedPackages = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Sort-Object)
-      $expectedAssetIds = @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+      $expectedPackages = @(Get-CSharpPackageAuthenticodeContract45PackageNames)
+      $expectedAssetIds = @(Get-CSharpPackageAuthenticodeContract45AssetIds)
       $expectedPackageCount = 45
       $expectedAssetCount = 119
       $scopeName = 'current 45-package/119-asset filter release slice'
+    }
+    'triple-stream-csharp-signing-contract-47' {
+      $expectedPackages = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Sort-Object)
+      $expectedAssetIds = @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+      $expectedPackageCount = 47
+      $expectedAssetCount = 121
+      $scopeName = 'current 47-package/121-asset filter release slice'
     }
     '15.182.F03' {
       $expectedPackages = @(Get-CSharpPackageAuthenticodeHistoricalF03PackageNames | Sort-Object)

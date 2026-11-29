@@ -42,19 +42,19 @@ BeforeAll {
   }
 }
 
-Describe 'Triple-stream exact 45-package/119-asset signing contract' {
-  It 'binds exactly 45 packages and the 119 actually evaluated shipping DLL assets' {
+Describe 'Triple-stream exact 47-package/121-asset signing contract' {
+  It 'binds exactly 47 packages and the 121 actually evaluated shipping DLL assets' {
     $release = Get-CSharpPackageAuthenticodeReleaseContract
 
-    $release.Packages.Count | Should -Be 45
-    $release.Assets.Count | Should -Be 119
-    @($release.Packages.PackageName | Sort-Object -Unique).Count | Should -Be 45
-    @(Get-CSharpPackageAuthenticodeReleaseAssetIds).Count | Should -Be 119
-    @((Get-CSharpPackageAuthenticodeReleaseAssetIds) | Sort-Object -Unique).Count | Should -Be 119
+    $release.Packages.Count | Should -Be 47
+    $release.Assets.Count | Should -Be 121
+    @($release.Packages.PackageName | Sort-Object -Unique).Count | Should -Be 47
+    @(Get-CSharpPackageAuthenticodeReleaseAssetIds).Count | Should -Be 121
+    @((Get-CSharpPackageAuthenticodeReleaseAssetIds) | Sort-Object -Unique).Count | Should -Be 121
     (Get-Content -LiteralPath $script:HelperPath -Raw) | Should -Match '\$allPackageDlls\.Count\s+-ne\s+\$expectedRelativePaths\.Count'
     @($release.Assets | Group-Object PackageName | ForEach-Object Count | Sort-Object -Unique) | Should -Be @(1, 3)
     @($release.Assets | Group-Object PackageName | Where-Object Count -eq 1 | Select-Object -ExpandProperty Name | Sort-Object) |
-      Should -Be @('ATAP.Utilities.RRSBS.Contracts', 'ATAP.Utilities.RRSBS.Domain')
+      Should -Be @('ATAP.Utilities.BoltOnFoundation.Composition', 'ATAP.Utilities.BoltOnFoundation.Interfaces', 'ATAP.Utilities.RRSBS.Contracts', 'ATAP.Utilities.RRSBS.Domain')
     @($release.Packages | Where-Object { $_.Assets.Count -eq 0 } | Select-Object -ExpandProperty PackageName | Sort-Object) |
       Should -Be @('ATAP.Utilities.Configuration', 'ATAP.Utilities.Secrets', 'ATAP.Utilities.Serializer', 'ATAP.Utilities.Serializer.Shim')
     @($release.Packages | Where-Object { $_.Assets.Count -eq 0 } | ForEach-Object { $_.SupportedTargetFrameworks.Count } | Sort-Object -Unique) |
@@ -65,6 +65,31 @@ Describe 'Triple-stream exact 45-package/119-asset signing contract' {
       Should -Be @('net10.0')
     @($release.Assets | Where-Object PackageName -eq 'ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows' | Select-Object -ExpandProperty PackageTargetFramework | Sort-Object) |
       Should -Be @('net10.0-windows7.0', 'net8.0-windows7.0', 'net9.0-windows7.0')
+  }
+
+  It 'resolves exactly one net10.0 shipping asset for each BoltOnFoundation package' {
+    foreach ($packageName in @('ATAP.Utilities.BoltOnFoundation.Composition', 'ATAP.Utilities.BoltOnFoundation.Interfaces')) {
+      $contract = Get-CSharpPackageAuthenticodeContract -PackageName $packageName
+
+      $contract | Should -Not -BeNullOrEmpty
+      $contract.IncludesBuildOutput | Should -BeTrue
+      @($contract.SupportedTargetFrameworks) | Should -Be @('net10.0')
+      @($contract.Assets).Count | Should -Be 1
+      $contract.Assets[0].BuildTargetFramework | Should -BeExactly 'net10.0'
+      $contract.Assets[0].PackageTargetFramework | Should -BeExactly 'net10.0'
+      @(Get-CSharpPackageAuthenticodeReleaseAssetIds | Where-Object { ($_ -split '\|', 2)[0] -ceq $packageName }).Count | Should -Be 1
+    }
+  }
+
+  It 'keeps the historical 45-package/119-asset set equal to the live contract minus the two BoltOnFoundation packages' {
+    $historicalPackages = @(Get-CSharpPackageAuthenticodeContract45PackageNames)
+    $historicalAssets = @(Get-CSharpPackageAuthenticodeContract45AssetIds)
+
+    $historicalPackages.Count | Should -Be 45
+    $historicalAssets.Count | Should -Be 119
+    $historicalPackages | Should -Not -Contain 'ATAP.Utilities.BoltOnFoundation.Composition'
+    $historicalPackages | Should -Not -Contain 'ATAP.Utilities.BoltOnFoundation.Interfaces'
+    @($historicalAssets | Where-Object { $_ -like 'ATAP.Utilities.BoltOnFoundation.*' }).Count | Should -Be 0
   }
 
   It 'maps every contract package to an existing exact project and rejects every other package' {
@@ -173,13 +198,15 @@ Describe 'Task 15.182.F03 machine-readable HITL boundary' {
     $approval.taskId = 'triple-stream-csharp-signing-contract-45'
     $approval.scope.expectedPackageCount = 45
     $approval.scope.expectedAssetCount = 119
-    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeReleasePackageNames)
-    $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeContract45PackageNames)
+    $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue @(Get-CSharpPackageAuthenticodeContract45AssetIds)
     $path = Join-Path $TestDrive 'current-approval.json'
     $approval | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
 
     { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path -PackageName 'ATAP.Utilities.Collection.Extensions' } |
       Should -Not -Throw
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path -PackageName 'ATAP.Utilities.BoltOnFoundation.Interfaces' } |
+      Should -Throw '*outside approval task*triple-stream-csharp-signing-contract-45*'
   }
 
   It 'rejects a fresh approval whose exact evaluated asset set drifts' {
@@ -187,8 +214,8 @@ Describe 'Task 15.182.F03 machine-readable HITL boundary' {
     $approval.taskId = 'triple-stream-csharp-signing-contract-45'
     $approval.scope.expectedPackageCount = 45
     $approval.scope.expectedAssetCount = 119
-    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeReleasePackageNames)
-    $assetIds = @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeContract45PackageNames)
+    $assetIds = @(Get-CSharpPackageAuthenticodeContract45AssetIds)
     $assetIds[0] = $assetIds[0] + '|drift'
     $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue $assetIds
     $path = Join-Path $TestDrive 'drifted-current-approval.json'
@@ -196,6 +223,70 @@ Describe 'Task 15.182.F03 machine-readable HITL boundary' {
 
     { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path } |
       Should -Throw '*does not bind the exact ATAP Foundation current 45-package/119-asset filter release slice*'
+  }
+
+  It 'rejects a historical 45-package approval that names the two BoltOnFoundation packages' {
+    $approval = Get-Content -LiteralPath $script:ApprovalPath -Raw | ConvertFrom-Json -Depth 20
+    $approval.taskId = 'triple-stream-csharp-signing-contract-45'
+    $approval.scope.expectedPackageCount = 45
+    $approval.scope.expectedAssetCount = 119
+    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeReleasePackageNames)
+    $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+    $path = Join-Path $TestDrive 'widened-45-approval.json'
+    $approval | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path } |
+      Should -Throw '*does not bind the exact ATAP Foundation current 45-package/119-asset filter release slice*'
+  }
+
+  It 'accepts a fresh exact 47-package/121-asset approval, including a BoltOnFoundation package, without certificate or tool access' {
+    Mock Get-CSharpPackageAuthenticodeCertificate { throw 'certificate access is forbidden in this test' }
+    Mock Invoke-CSharpPackageAuthenticodeProcess { throw 'signing-tool access is forbidden in this test' }
+    $approval = Get-Content -LiteralPath $script:ApprovalPath -Raw | ConvertFrom-Json -Depth 20
+    $approval.taskId = 'triple-stream-csharp-signing-contract-47'
+    $approval.scope.expectedPackageCount = 47
+    $approval.scope.expectedAssetCount = 121
+    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeReleasePackageNames)
+    $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+    $path = Join-Path $TestDrive 'current-47-approval.json'
+    $approval | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path -PackageName 'ATAP.Utilities.BoltOnFoundation.Interfaces' } |
+      Should -Not -Throw
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path -PackageName 'ATAP.Utilities.Collection.Extensions' } |
+      Should -Not -Throw
+    Should -Invoke Get-CSharpPackageAuthenticodeCertificate -Times 0 -Exactly
+    Should -Invoke Invoke-CSharpPackageAuthenticodeProcess -Times 0 -Exactly
+  }
+
+  It 'rejects a 47-package approval that binds only the historical 45-package/119-asset set' {
+    $approval = Get-Content -LiteralPath $script:ApprovalPath -Raw | ConvertFrom-Json -Depth 20
+    $approval.taskId = 'triple-stream-csharp-signing-contract-47'
+    $approval.scope.expectedPackageCount = 47
+    $approval.scope.expectedAssetCount = 121
+    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeContract45PackageNames)
+    $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue @(Get-CSharpPackageAuthenticodeContract45AssetIds)
+    $path = Join-Path $TestDrive 'narrowed-47-approval.json'
+    $approval | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path } |
+      Should -Throw '*does not bind the exact ATAP Foundation current 47-package/121-asset filter release slice*'
+  }
+
+  It 'rejects a 47-package approval whose exact evaluated asset set drifts' {
+    $approval = Get-Content -LiteralPath $script:ApprovalPath -Raw | ConvertFrom-Json -Depth 20
+    $approval.taskId = 'triple-stream-csharp-signing-contract-47'
+    $approval.scope.expectedPackageCount = 47
+    $approval.scope.expectedAssetCount = 121
+    $approval.scope.packageIds = @(Get-CSharpPackageAuthenticodeReleasePackageNames)
+    $assetIds = @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+    $assetIds[0] = $assetIds[0] + '|drift'
+    $approval.scope | Add-Member -NotePropertyName assetIds -NotePropertyValue $assetIds
+    $path = Join-Path $TestDrive 'drifted-47-approval.json'
+    $approval | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $path } |
+      Should -Throw '*does not bind the exact ATAP Foundation current 47-package/121-asset filter release slice*'
   }
 
   It 'keeps the historical F03 approval compatible only with its eight named packages' {

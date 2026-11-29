@@ -11,9 +11,6 @@ internal sealed class AiProxyLifecycle(
     IBoltOnHostFileConnectionFactory connectionFactory,
     TitaniumAceOutpostProxyRuntime runtime) : IBoltOnLifecycle
 {
-    private const long ApplicationId = 0x41545058;
-    private const long SchemaVersion = 1;
-
     private readonly Lock lifecycleLock = new();
     private bool startRequested;
     private bool stopRequested;
@@ -57,39 +54,8 @@ internal sealed class AiProxyLifecycle(
 
     private async Task ValidateDatabaseAsync(CancellationToken cancellationToken)
     {
+        // Schema version 3 (0.1.5): the migrator-managed history must name exactly this release's scripts.
         await using var connection = await connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-
-        var integrity = await ReadScalarAsync(command, "PRAGMA main.integrity_check(1)", cancellationToken)
-            .ConfigureAwait(false);
-        if (integrity is not string status || !string.Equals(status, "ok", StringComparison.Ordinal))
-        {
-            throw new InvalidDataException("The private AI Proxy SQLite database failed its integrity check.");
-        }
-
-        var applicationId = await ReadScalarAsync(command, "PRAGMA main.application_id", cancellationToken)
-            .ConfigureAwait(false);
-        var schemaVersion = await ReadScalarAsync(command, "PRAGMA main.user_version", cancellationToken)
-            .ConfigureAwait(false);
-        if (applicationId is not ApplicationId || schemaVersion is not SchemaVersion)
-        {
-            throw new InvalidDataException("The private AI Proxy SQLite database has an unexpected identity or schema version.");
-        }
-
-        var objectCount = await ReadScalarAsync(command, "SELECT count(*) FROM main.sqlite_schema", cancellationToken)
-            .ConfigureAwait(false);
-        if (objectCount is not 0L)
-        {
-            throw new InvalidDataException("The private AI Proxy SQLite v1 database must have an empty schema.");
-        }
-    }
-
-    private static Task<object?> ReadScalarAsync(
-        DbCommand command,
-        string sql,
-        CancellationToken cancellationToken)
-    {
-        command.CommandText = sql;
-        return command.ExecuteScalarAsync(cancellationToken);
+        await AiProxyStoreSchema.ValidateAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 }

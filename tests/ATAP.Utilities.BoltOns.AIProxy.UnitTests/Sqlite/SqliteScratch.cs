@@ -67,6 +67,32 @@ internal sealed class SqliteScratch : IDisposable
         return Path.Combine(Root, name);
     }
 
+    /// <summary>The shipped schema scripts (schema version 3), copied to the test output from the product's templates.</summary>
+    internal static string LineageScript(string name) => Path.Combine(AppContext.BaseDirectory, "templates", name);
+
+    /// <summary>
+    /// Applies the shipped scripts the way the Installer's BoltOnStoreMigrator does: each script in its own transaction,
+    /// followed in that transaction by its SchemaMigrationHistory row. The real migrator lives in Ace and is tested there;
+    /// this is a local copy of its rules so the product's validation can be tested here.
+    /// </summary>
+    internal static void ApplyLineage(SqliteConnection connection, int count = 2)
+    {
+        foreach (var name in new[] { "0001-Tables.sql", "0002-Seed.sql" }.Take(count))
+        {
+            var bytes = File.ReadAllBytes(LineageScript(name));
+            using var transaction = connection.BeginTransaction(deferred: false);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = System.Text.Encoding.UTF8.GetString(bytes);
+            command.ExecuteNonQuery();
+            command.CommandText = "INSERT INTO SchemaMigrationHistory(ScriptName,ScriptSha256,SchemaVersion,AppliedAtUtc) VALUES($name,$digest,3,'2026-11-29T00:00:00.0000000Z')";
+            command.Parameters.AddWithValue("$name", name);
+            command.Parameters.AddWithValue("$digest", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+    }
+
     internal static void ApplyV2(SqliteConnection connection, bool commit)
     {
         using var transaction = connection.BeginTransaction();

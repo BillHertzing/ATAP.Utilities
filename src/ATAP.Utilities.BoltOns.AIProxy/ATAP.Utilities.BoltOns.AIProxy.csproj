@@ -7,7 +7,7 @@
     <PackageId>ATAP.Utilities.BoltOns.AIProxy</PackageId>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>4</PatchVersion>
+    <PatchVersion>5</PatchVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ATAP.Utilities.BoltOnFoundation.Interfaces" />
@@ -17,8 +17,14 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="ATAP.ThirdParty.Titanium.Web.Proxy" />
-    <None Update="AiProxy.Host.schema.sql" Pack="true" PackagePath="templates/" TargetPath="templates/AiProxy.Host.schema.sql"
+    <!-- The private store's migrator-managed schema scripts (Option A, schema version 3). The release manifest's boltOn
+         privateData lists them in this order with these files' SHA-256s; AiProxyStoreSchema pins the same hashes.
+         AiProxy.Host.schema.sql (v1) and AiProxy.Host.v2.schema.sql are retired: kept unchanged, no longer packed. -->
+    <None Update="templates/0001-Tables.sql" Pack="true" PackagePath="templates/" TargetPath="templates/0001-Tables.sql"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="templates/0002-Seed.sql" Pack="true" PackagePath="templates/" TargetPath="templates/0002-Seed.sql"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="SanitizerV1.patterns.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.SanitizerV1.patterns.json" />
     <EmbeddedResource Include="HistoricalProxyPolicy.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.HistoricalProxyPolicy.json" />
     <AssemblyMetadata Include="AceOutpost.BoltOnReleaseVersion" Value="$(Version)" />
   </ItemGroup>

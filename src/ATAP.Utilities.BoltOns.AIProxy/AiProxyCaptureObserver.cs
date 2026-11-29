@@ -19,7 +19,8 @@ internal sealed record ProxyObservedBody(string Status, long ObservedBytes, IRea
 
 internal sealed record ProxyObservedConversation(
     string Harness, ProxyRouteMatch Route, string Protocol, int StatusCode, string? ResponseId,
-    ProxyObservedBody Request, ProxyObservedBody Response, ProxyUsageObservation? Usage);
+    ProxyObservedBody Request, ProxyObservedBody Response, ProxyUsageObservation? Usage,
+    DateTimeOffset StartedAtUtc = default, DateTimeOffset CompletedAtUtc = default);
 
 /// <summary>Bounded, optional observations of traffic already admitted by the runtime.</summary>
 internal sealed class AiProxyCaptureObserver
@@ -168,7 +169,8 @@ internal sealed class AiProxyCaptureObserver
                             (string.IsNullOrEmpty(encoding) || string.Equals(encoding, "identity", StringComparison.OrdinalIgnoreCase))
                     ? Parse(state.Route.Provider, format, received.Messages)
                     : null;
-                Publish(new(state.Harness, state.Route, state.Protocol, response.StatusCode, null, sent, received, usage));
+                Publish(new(state.Harness, state.Route, state.Protocol, response.StatusCode, null, sent, received, usage,
+                    state.StartedAtUtc, DateTimeOffset.UtcNow));
             }
             catch (Exception)
             {
@@ -246,6 +248,7 @@ internal sealed class AiProxyCaptureObserver
             }
 
             state.PendingRequest = message;
+            state.MessageStartedAtUtc = DateTimeOffset.UtcNow;
             return;
         }
 
@@ -287,8 +290,10 @@ internal sealed class AiProxyCaptureObserver
 
         var observed = new ProxyObservedBody("Stored", responseLength, messages);
         var usage = Parse(state.Route.Provider, "WebSocketMessages", messages);
-        Publish(new(state.Harness, state.Route, state.Protocol, statusCode, id, request, observed, usage));
+        Publish(new(state.Harness, state.Route, state.Protocol, statusCode, id, request, observed, usage,
+            state.MessageStartedAtUtc ?? state.StartedAtUtc, DateTimeOffset.UtcNow));
         state.PendingRequest = null;
+        state.MessageStartedAtUtc = null;
         state.PendingResponseId = null;
         state.PendingResponses.Clear();
     }
@@ -344,6 +349,8 @@ internal sealed class AiProxyCaptureObserver
         internal string Harness { get; } = harness;
         internal ProxyRouteMatch Route { get; } = route;
         internal string Protocol { get; } = protocol;
+        internal DateTimeOffset StartedAtUtc { get; } = DateTimeOffset.UtcNow;
+        internal DateTimeOffset? MessageStartedAtUtc { get; set; }
         internal bool WebSocket { get; } = websocket;
         internal Body Request { get; } = new(maximum);
         internal Body Response { get; } = new(maximum);

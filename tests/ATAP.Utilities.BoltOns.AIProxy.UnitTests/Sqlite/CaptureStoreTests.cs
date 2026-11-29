@@ -13,7 +13,7 @@ using static ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.SqliteScratch;
 namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite;
 
 /// <summary>
-/// ProxyCaptureStoreVerification converted to xUnit. Each test owns a fresh temporary v2 SQLite file.
+/// ProxyCaptureStoreVerification converted to xUnit. Each test owns a fresh temporary schema-version-3 SQLite file, built from the shipped scripts.
 /// Differences from the harness: the engine is Microsoft.Data.Sqlite's bundled SQLite rather than the signed
 /// AceOutpost 0.1.23 sqlite3mc payload, and the writer is called directly instead of by reflection.
 /// </summary>
@@ -30,7 +30,7 @@ public sealed class CaptureStoreTests : IDisposable
     public CaptureStoreTests()
     {
         db = scratch.Open("WriterCapture.sqlite");
-        ApplyV2(db, commit: true);
+        ApplyLineage(db);
     }
 
     public void Dispose()
@@ -59,7 +59,7 @@ public sealed class CaptureStoreTests : IDisposable
         Scalar(db, "SELECT SanitizedPrompt FROM AISupervisorPrompt").Should().Be(Prompt, "approved prompt");
         Hex(db, "SELECT PromptHash FROM AISupervisorPrompt").Should().Be(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Prompt))), "prompt digest");
         Scalar(db, "SELECT DeviceInstallationId FROM AISupervisorExchange").Should().Be(Key(250).ToString("D"), "device installation");
-        Scalar(db, "SELECT DeviceDatabaseFileId FROM AISupervisorExchange").Should().Be(Key(251).ToString("D"), "adopted file");
+        Scalar(db, "SELECT SourceDeviceDatabaseFileId FROM AISupervisorExchange").Should().Be(Key(251).ToString("D"), "adopted file");
         Scalar(db, "SELECT length(CanonicalEnvelopeHash) + (SELECT length(CanonicalAttemptHash) FROM AISupervisorAttempt) FROM AISupervisorExchange")
             .Should().Be(64L, "canonical digests");
         Scalar(db, """
@@ -75,6 +75,37 @@ public sealed class CaptureStoreTests : IDisposable
             .Should().Be("Partial|PartialUsage|1", "legacy availability fields");
         Scalar(db, "SELECT DirectionCode || '|' || NumericValue || '|' || SourceField || '|' || ProviderReported FROM AISupervisorMetric WHERE MetricCode = 'cache_read_tokens'")
             .Should().Be("Response|0|usage.cache|1", "legacy metric direction and source");
+        Scalar(db, "SELECT ExchangeId || '|' || IdempotencyKey || '|' || StateCode || '|' || AttemptCount || '|' || (PayloadSha256 IS NULL) FROM AISupervisorUpload")
+            .Should().Be($"{Key(1):D}|{Key(301):D}|NotEnqueued|0|1", "upload row keyed by the exchange's idempotency key");
+    }
+
+    [Fact]
+    public async Task WriteAsync_ReplayAndSecondAttempt_KeepOneUploadRowPerExchange()
+    {
+        // Arrange
+        await WriteAsync(db, Unit(1));
+
+        // Act
+        await WriteAsync(db, Unit(1));
+        await WriteAsync(db, Unit(1, ordinal: 1, opaque: true));
+
+        // Assert
+        Scalar(db, "SELECT count(*) FROM AISupervisorUpload").Should().Be(1L, "one upload row per exchange");
+    }
+
+    [Fact]
+    public async Task WriteAsync_UnknownClassificationCode_IsRefusedByTheStore()
+    {
+        // Arrange
+        var unit = Unit(20);
+        unit = unit with { Prompt = unit.Prompt! with { ClassificationCode = "fixture-class" } };
+
+        // Act
+        var write = async () => await WriteAsync(db, unit);
+
+        // Assert
+        (await write.Should().ThrowAsync<SqliteException>()).Which.SqliteErrorCode.Should().Be(19);
+        Scalar(db, "SELECT count(*) FROM AISupervisorExchange").Should().Be(0L, "no partial exchange");
     }
 
     [Fact]
@@ -189,7 +220,7 @@ public sealed class CaptureStoreTests : IDisposable
         var write = async () => await WriteAsync(bad, Unit(12));
 
         // Assert
-        (await write.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("private SQLite v2");
+        (await write.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("schema version 3");
         Scalar(bad, "SELECT count(*) FROM sqlite_schema").Should().Be(0L, "writer did not provision unknown file");
     }
 
@@ -259,7 +290,7 @@ public sealed class CaptureStoreTests : IDisposable
                 "openai", "fixture-model", "fixture-v", "medium", "fixture-conversation", "fixture-session",
                 $"fixture-{seed}", "Conversation", "fixture-policy-v1", started, started, Key(250), Key(251)),
             new ProxyCaptureAttempt(Key(attempt), ordinal, "Completed", 200, started, done, 4L, 1L),
-            new ProxyCapturePrompt(promptText, "fixture-class", started),
+            new ProxyCapturePrompt(promptText, "SanitizerV1.Clean", started),
             reverse ? tags.Reverse().ToArray() : tags,
             new ProxyCaptureRequest(
                 new ProxyCapturePayload("Http2", "{\"accept\":\"application/json\"}", "application/json",

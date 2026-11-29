@@ -14,8 +14,19 @@ internal sealed class AiProxyAdmissionLifecycle(
     AceOutpostProxyOptions options,
     AceOutpostProxyRoutePolicy policy,
     ILogger<AiProxyAdmissionLifecycle> logger,
-    string releaseVersion) : IBoltOnLifecycle, IAsyncDisposable
+    string releaseVersion,
+    AiProxyCaptureSettings? captureSettings = null) : IBoltOnLifecycle, IAsyncDisposable
 {
+    // Capture bounds: per-session body bytes, concurrent observed sessions and queued completed exchanges.
+    internal const int CaptureMaximumBytes = 1024 * 1024;
+    internal const int CaptureMaximumSessions = 64;
+    internal const int CaptureQueueCapacity = 256;
+    private static readonly TimeSpan CaptureDrainBudget = TimeSpan.FromSeconds(2);
+
+    private readonly AiProxyCaptureSettings capture = captureSettings ?? AiProxyCaptureSettings.Disabled;
+    private Task? captureLoop;
+    private CancellationTokenSource? captureStop;
+
     internal static readonly EventId GateEvent = new(42110, "AceOutpostProxyAdmission");
     internal static readonly EventId ReadyEvent = new(42111, "AceOutpostProxyListenerReady");
 
@@ -67,7 +78,15 @@ internal sealed class AiProxyAdmissionLifecycle(
                 throw new InvalidOperationException("The AI Proxy protected admission checks failed.");
             }
 
-            var runtime = new TitaniumAceOutpostProxyRuntime(options, policy, admission.Trust.Adapters);
+            var observer = capture.IsActive
+                ? new AiProxyCaptureObserver(CaptureMaximumBytes, CaptureMaximumSessions, CaptureQueueCapacity, static (_, _) => true)
+                : null;
+            if (!capture.IsActive && capture.Enabled)
+            {
+                logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is configured but inactive: {Reason}", capture.InactiveReason);
+            }
+
+            var runtime = new TitaniumAceOutpostProxyRuntime(options, policy, admission.Trust.Adapters, observer);
             candidate = new OwnedRuntime(runtime, admission.Trust);
             linked.Token.ThrowIfCancellationRequested();
             LogGate(true, "OK", admission.ClientStatus, admission.CaChallengeVerified);
@@ -80,6 +99,13 @@ internal sealed class AiProxyAdmissionLifecycle(
                 LogReady();
                 active = candidate;
                 candidate = null;
+                if (observer is not null)
+                {
+                    captureStop = new CancellationTokenSource();
+                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger);
+                    var token = captureStop.Token;
+                    captureLoop = Task.Run(() => consumer.RunAsync(token), CancellationToken.None);
+                }
             }
         }
         catch
@@ -120,11 +146,37 @@ internal sealed class AiProxyAdmissionLifecycle(
                 active = null;
                 try { await running.DisposeAsync().ConfigureAwait(false); }
                 catch { throw new InvalidOperationException("The AI Proxy resources did not close cleanly."); }
+                finally { await DrainCaptureAsync().ConfigureAwait(false); }
             }
         }
         finally
         {
             shutdown.Dispose();
+        }
+    }
+
+    // The runtime's disposal stops the observer, which completes its channel; the consumer then writes what is queued.
+    private async Task DrainCaptureAsync()
+    {
+        if (captureLoop is not { } loop || captureStop is not { } stopSource)
+        {
+            return;
+        }
+
+        try
+        {
+            stopSource.CancelAfter(CaptureDrainBudget);
+            await loop.ConfigureAwait(false);
+        }
+        catch
+        {
+            // Capture is optional; its failures never fail the stop.
+        }
+        finally
+        {
+            stopSource.Dispose();
+            captureLoop = null;
+            captureStop = null;
         }
     }
 

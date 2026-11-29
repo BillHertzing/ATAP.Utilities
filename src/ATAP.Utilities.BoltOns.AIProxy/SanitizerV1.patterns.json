@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "sanitizer": "SanitizerV1",
+  "specification": "Ace-OperationalData-Design.md revision 2, section 5.4",
+  "regexEngine": ".NET System.Text.RegularExpressions with the options listed; every pattern is valid under RegexOptions.NonBacktracking",
+  "maximumLength": 8192,
+  "replacementFormat": "[REDACTED:{kind}]",
+  "classificationCodes": {
+    "clean": "SanitizerV1.Clean",
+    "redacted": "SanitizerV1.Redacted",
+    "truncated": "SanitizerV1.Truncated",
+    "redactedTruncated": "SanitizerV1.RedactedTruncated"
+  },
+  "injectedTags": [
+    "system-reminder",
+    "command-name",
+    "command-message",
+    "command-args",
+    "local-command-stdout",
+    "local-command-stderr",
+    "user-prompt-submit-hook",
+    "ide_selection",
+    "ide_opened_file",
+    "ide_diagnostics",
+    "pasted_content",
+    "attachment",
+    "file",
+    "document",
+    "environment_context",
+    "user_instructions"
+  ],
+  "redactions": [
+    {
+      "kind": "pem",
+      "options": "CultureInvariant",
+      "pattern": "-----BEGIN [A-Z0-9 ]{1,64}-----(?:[\\s\\S]*?-----END [A-Z0-9 ]{1,64}-----|[\\s\\S]*)"
+    },
+    {
+      "kind": "connectionstring",
+      "options": "IgnoreCase, CultureInvariant",
+      "pattern": "\\b(?:server|data source|datasource|host|addr|address|network address)\\s*=\\s*[^;\\r\\n]+(?:;\\s*[a-z][a-z0-9 _-]{0,63}\\s*=\\s*[^;\\r\\n]*)+;?"
+    },
+    {
+      "kind": "jwt",
+      "options": "CultureInvariant",
+      "pattern": "\\beyJ[A-Za-z0-9_-]{5,}\\.eyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}"
+    },
+    {
+      "kind": "apikey",
+      "options": "CultureInvariant",
+      "pattern": "\\b(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|0\\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[A-Za-z0-9+/]{10,}:[A-Za-z0-9+/]{10,}={0,2})"
+    },
+    {
+      "kind": "bearer",
+      "options": "IgnoreCase, CultureInvariant",
+      "pattern": "\\bbearer\\s+[A-Za-z0-9._~+/-]{8,}=*"
+    },
+    {
+      "kind": "uriuserinfo",
+      "options": "IgnoreCase, CultureInvariant",
+      "pattern": "\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:]+:[^\\s/@]*@"
+    },
+    {
+      "kind": "secretquery",
+      "options": "IgnoreCase, CultureInvariant",
+      "pattern": "[?&](?:access_token|refresh_token|id_token|token|api_key|api-key|apikey|key|sig|signature|secret|client_secret|password|code)=[^&#\\s]+"
+    },
+    {
+      "kind": "secretassignment",
+      "options": "IgnoreCase, CultureInvariant",
+      "pattern": "\"?\\b(?:password|passwd|pwd|secret|client_secret|token|access_token|refresh_token|api_key|api-key|apikey)\"?\\s*[:=]\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s;,&\"']+)"
+    },
+    {
+      "kind": "email",
+      "options": "CultureInvariant",
+      "pattern": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}\\b"
+    },
+    {
+      "kind": "sid",
+      "options": "IgnoreCase, CultureInvariant",
+      "pattern": "\\bS-1-[0-9]{1,2}(?:-[0-9]{1,10}){1,15}\\b"
+    }
+  ],
+  "userProfilePath": {
+    "options": "IgnoreCase, CultureInvariant",
+    "pattern": "\\b[A-Z]:[\\\\/]Users[\\\\/][^\\\\/\\s\"'<>|:*?]+",
+    "replacement": "%USERPROFILE%"
+  }
+}

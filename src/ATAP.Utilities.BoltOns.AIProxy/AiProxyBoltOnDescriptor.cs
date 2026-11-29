@@ -38,6 +38,23 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
             provider.GetRequiredService<AceOutpostProxyOptions>(),
             provider.GetRequiredService<AceOutpostProxyRoutePolicy>(),
             provider.GetRequiredService<ILogger<AiProxyAdmissionLifecycle>>(),
-            Version));
+            Version,
+            CaptureSettings(provider.GetService<IBoltOnContext>())));
+    }
+
+    /// <summary>
+    /// The capture gate from the BoltOn's own configuration section and the host's device identity. Core 0.1.27
+    /// supplies <see cref="IBoltOnContext"/>; without it capture stays off. Malformed values also leave it off.
+    /// </summary>
+    internal static AiProxyCaptureSettings CaptureSettings(IBoltOnContext? context)
+    {
+        if (context is null)
+        {
+            return AiProxyCaptureSettings.Disabled;
+        }
+
+        var enabled = bool.TryParse(context.Configuration[AiProxyCaptureSettings.EnabledKey], out var value) && value;
+        return new AiProxyCaptureSettings(enabled, context.Configuration[AiProxyCaptureSettings.ConsentVersionKey],
+            context.DeviceInstallationId);
     }
 }

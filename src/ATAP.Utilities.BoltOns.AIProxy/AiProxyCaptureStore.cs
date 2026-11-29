@@ -16,7 +16,7 @@ internal sealed record ProxyCaptureExchange(
     Guid ExchangeId, Guid IdempotencyKey, string Harness, string? HarnessVersion,
     string Provider, string? Model, string? ModelVersion, string? Effort, string? ConversationId,
     string? SessionId, string CorrelationId, string EndpointClassification, string ConsentVersion,
-    DateTimeOffset StartedAtUtc, DateTimeOffset RecordedAtUtc, Guid DeviceInstallationId, Guid? DeviceDatabaseFileId);
+    DateTimeOffset StartedAtUtc, DateTimeOffset RecordedAtUtc, Guid DeviceInstallationId, Guid? SourceDeviceDatabaseFileId);
 
 internal sealed record ProxyCaptureAttempt(
     Guid AttemptId, int Ordinal, string OutcomeCode, int? ProviderStatusCode,
@@ -54,14 +54,16 @@ internal enum ProxyCaptureWriteResult
 }
 
 /// <summary>
-/// Persists one complete unit on an open, caller-admitted SQLite v2 connection.
-/// The caller owns policy, file identity, connection lifetime and any retry after a storage failure.
+/// Persists one complete unit on an open, caller-admitted SQLite connection at schema version 3.
+/// A new exchange also gets its device-only upload row (state NotEnqueued, keyed by the exchange's IdempotencyKey) in
+/// the same transaction. The caller owns policy, sanitizing, file identity, connection lifetime and any retry.
 /// </summary>
 internal static class AiProxyCaptureStore
 {
-    private const long ApplicationId = 0x41545058;
-    private const long SchemaVersion = 2;
-    private const string ClassifiedTagNamespace = "f037455a-ce98-4d9f-8f30-3d8bcc04f6cc";
+    private const long ApplicationId = AiProxyStoreSchema.ApplicationId;
+    private const long SchemaVersion = AiProxyStoreSchema.SchemaVersion;
+    internal const string ClassifiedTagNamespace = "f037455a-ce98-4d9f-8f30-3d8bcc04f6cc";
+    internal const string ClassifiedTagNamespaceCode = "aisupervisor-classified";
 
     internal static async Task<ProxyCaptureWriteResult> WriteAsync(
         DbConnection connection, ProxyCaptureUnit unit, CancellationToken cancellationToken)
@@ -115,6 +117,11 @@ internal static class AiProxyCaptureStore
             {
                 await db.InsertTagAsync(rows.ExchangeId, tag, rows.ExchangeRecordedAtUtc).ConfigureAwait(false);
             }
+
+            // Device-only upload tracking; never part of the canonical hashes.
+            await db.InsertAsync(new Row("AISupervisorUpload",
+                ("ExchangeId", rows.ExchangeId), ("IdempotencyKey", rows.IdempotencyKey), ("StateCode", "NotEnqueued"),
+                ("AttemptCount", 0), ("CreatedAtUtc", rows.ExchangeRecordedAtUtc))).ConfigureAwait(false);
         }
 
         await db.InsertAsync(rows.Attempt).ConfigureAwait(false);
@@ -139,7 +146,7 @@ internal static class AiProxyCaptureStore
                 !Equals(await ReadScalarAsync("PRAGMA main.user_version").ConfigureAwait(false), SchemaVersion) ||
                 !Equals(await ReadScalarAsync("PRAGMA foreign_keys").ConfigureAwait(false), 1L))
             {
-                throw new InvalidOperationException("Capture requires the private SQLite v2 schema and foreign keys.");
+                throw new InvalidOperationException("Capture requires the private SQLite schema version 3 and foreign keys.");
             }
         }
 
@@ -250,7 +257,7 @@ internal static class AiProxyCaptureStore
                 ("CorrelationId", exchange.CorrelationId), ("EndpointClassification", exchange.EndpointClassification),
                 ("ConsentVersion", exchange.ConsentVersion), ("StartedAtUtc", Timestamp(exchange.StartedAtUtc)),
                 ("RecordedAtUtc", exchangeTime), ("DeviceInstallationId", Id(exchange.DeviceInstallationId)),
-                ("DeviceDatabaseFileId", exchange.DeviceDatabaseFileId is { } fileId ? Id(fileId) : null));
+                ("SourceDeviceDatabaseFileId", exchange.SourceDeviceDatabaseFileId is { } fileId ? Id(fileId) : null));
             var prompt = unit.Prompt is { } p ? new Row("AISupervisorPrompt",
                 ("ExchangeId", exchangeId), ("SanitizedPrompt", p.SanitizedPrompt),
                 ("PromptHash", SHA256.HashData(Encoding.UTF8.GetBytes(p.SanitizedPrompt))),

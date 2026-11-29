@@ -27,7 +27,7 @@
     <RootNamespace>ATAP.Utilities.BoltOns.AIProxy.UnitTests</RootNamespace>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>0</PatchVersion>
+    <PatchVersion>1</PatchVersion>
     <AIProxyInternalsVisible Condition="'$(AIProxyInternalsVisible)' == ''">true</AIProxyInternalsVisible>
     <AIProxySqlitePinned Condition="'$(AIProxySqlitePinned)' == ''">true</AIProxySqlitePinned>
     <AIProxySourceDirectory Condition="'$(AIProxySourceDirectory)' == ''">$(MSBuildThisFileDirectory)..\..\src\ATAP.Utilities.BoltOns.AIProxy\</AIProxySourceDirectory>
@@ -59,6 +59,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(AIProxyInternalsVisible)' != 'true' And '$(AIProxySqlitePinned)' == 'true'">
     <Compile Include="$(AIProxySourceDirectory)AiProxyCaptureStore.cs" Link="Product\AiProxyCaptureStore.cs" />
+    <Compile Include="$(AIProxySourceDirectory)AiProxyStoreSchema.cs" Link="Product\AiProxyStoreSchema.cs" />
   </ItemGroup>
 
   <!-- After the InternalsVisibleTo seam exists: test the built product assembly. -->
@@ -88,5 +89,9 @@
     <None Include="..\..\Database\Flyway\Archive\ATAPUtilities-Legacy-0.1.26-Pre-V6\SQL\V00150__Add_AISupervisor_CacheTokens.sql"
           Link="Fixtures\V00150__Add_AISupervisor_CacheTokens.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\ArchivedEffectivePolicy.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shipped schema-version-3 scripts (0.1.5) and the SanitizerV1 pattern set, byte for byte. -->
+    <None Include="$(AIProxySourceDirectory)templates\0001-Tables.sql" Link="templates\0001-Tables.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AIProxySourceDirectory)templates\0002-Seed.sql" Link="templates\0002-Seed.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AIProxySourceDirectory)SanitizerV1.patterns.json" Link="Fixtures\SanitizerV1.patterns.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

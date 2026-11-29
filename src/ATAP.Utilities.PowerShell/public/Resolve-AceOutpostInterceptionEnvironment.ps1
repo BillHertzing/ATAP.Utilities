@@ -26,8 +26,14 @@ function Resolve-AceOutpostInterceptionEnvironment {
 
     The function fails closed when the map or the PEM is missing, is a reparse point, or can be
     written by an account other than SYSTEM, Administrators or TrustedInstaller; when the map
-    has unknown fields; when the port is outside 50000-50099; or when the PEM does not hold
-    exactly one currently valid, self-signed CA certificate whose DER SHA-256 equals the pin.
+    has unknown fields; when the port is outside 50000-50099; or when the PEM trust bundle is
+    not valid.
+
+    The PEM at rootPemPath is a trust bundle. Its first certificate is the self-signed root whose DER
+    SHA-256 equals the pin. It may be followed by CA certificates issued under that root, such as an
+    interception CA that the proxy does not send in its TLS handshake. Every certificate must be a
+    currently valid CA that chains to the pinned root; no other self-signed certificate, leaf, repeated
+    certificate or non-certificate PEM block is accepted.
     Adding a tier or rotating a CA is an edit to the map file, not a module release.
   .PARAMETER Environment
     Environment name, following the tier service names: Production, QA, Integration, or a
@@ -37,7 +43,7 @@ function Resolve-AceOutpostInterceptionEnvironment {
     Path of the environment map file. The default is the protected Public folder copy.
   .OUTPUTS
     PSCustomObject with Environment, ProxyPort, RootPemPath, RootCertificateSha256,
-    RootThumbprint, Source and MapPath.
+    RootThumbprint, IntermediateCertificateSha256, Source and MapPath.
   .EXAMPLE
     Resolve-AceOutpostInterceptionEnvironment
 
@@ -135,39 +141,58 @@ function Resolve-AceOutpostInterceptionEnvironment {
     if ($pin -notmatch '^[0-9A-Fa-f]{64}$') { throw "The '$Environment' rootCertificateSha256 in '$MapPath' is not a SHA-256 value." }
     Assert-ProtectedFile -Path $pemPath -What "interception root for $Environment"
 
-    $certificate = $chain = $null
+    $certificates = $chain = $null
     try {
       $pem = Get-Content -LiteralPath $pemPath -Raw -ErrorAction Stop
-      if (([regex]::Matches($pem, '-----BEGIN CERTIFICATE-----')).Count -ne 1) {
-        throw "The interception root at '$pemPath' must hold exactly one certificate."
-      }
-      $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($pem)
-      $sha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($certificate.RawData))
+      $labels = @([regex]::Matches($pem, '-----BEGIN ([^-\r\n]*)-----') | ForEach-Object { $_.Groups[1].Value })
+      if (@($labels | Where-Object { $_ -cne 'CERTIFICATE' }).Count) { throw "The interception trust bundle at '$pemPath' must hold only certificates." }
+      $certificates = [System.Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+      $certificates.ImportFromPem($pem)
+      if ($certificates.Count -lt 1 -or $certificates.Count -ne $labels.Count) { throw "The interception trust bundle at '$pemPath' does not hold readable certificates." }
+      # The pinned root is first: consumers that read one certificate from the file get the root.
+      $root = $certificates[0]
+      $hashes = @($certificates | ForEach-Object { [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($_.RawData)) })
+      $sha256 = $hashes[0]
       if ($sha256 -ne $pin.ToUpperInvariant()) {
-        throw "The interception root at '$pemPath' does not match the pinned SHA-256 for $Environment."
+        throw "The first certificate in '$pemPath' does not match the pinned SHA-256 for $Environment."
       }
-      $constraints = $certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' } | Select-Object -First 1
-      if ($null -eq $constraints -or -not $constraints.CertificateAuthority) { throw "The interception root at '$pemPath' is not a certificate authority." }
-      $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
-      $chain.ChainPolicy.TrustMode = [System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
-      $null = $chain.ChainPolicy.CustomTrustStore.Add($certificate)
-      $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
-      $chain.ChainPolicy.DisableCertificateDownloads = $true
-      if ($certificate.Subject -ne $certificate.Issuer -or -not $chain.Build($certificate)) {
-        throw "The interception root at '$pemPath' is not a currently valid self-signed certificate."
+      if (@($hashes | Sort-Object -Unique).Count -ne $hashes.Count) { throw "The interception trust bundle at '$pemPath' repeats a certificate." }
+      foreach ($certificate in $certificates) {
+        $constraints = $certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' } | Select-Object -First 1
+        if ($null -eq $constraints -or -not $constraints.CertificateAuthority) { throw "The interception trust bundle at '$pemPath' holds '$($certificate.Subject)', which is not a certificate authority." }
+      }
+      # Every certificate in the file becomes trust material for the client, so only the pinned root may be
+      # self-signed and everything else must chain to it.
+      if ($root.Subject -ne $root.Issuer -or @($certificates | Where-Object { $_.Subject -eq $_.Issuer }).Count -ne 1) {
+        throw "The interception trust bundle at '$pemPath' must hold only one self-signed certificate, the pinned root."
+      }
+      foreach ($certificate in $certificates) {
+        $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+        $chain.ChainPolicy.TrustMode = [System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
+        $null = $chain.ChainPolicy.CustomTrustStore.Add($root)
+        $chain.ChainPolicy.ExtraStore.AddRange($certificates)
+        $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+        $chain.ChainPolicy.DisableCertificateDownloads = $true
+        if (-not $chain.Build($certificate) -or
+            [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.RawData)) -ne $sha256) {
+          throw "The certificate '$($certificate.Subject)' in '$pemPath' is not currently valid or does not chain to the pinned root."
+        }
+        $chain.Dispose()
+        $chain = $null
       }
       $result = [pscustomobject]@{
-        Environment           = $Environment
-        ProxyPort             = [int]$port
-        RootPemPath           = $pemPath
-        RootCertificateSha256 = $sha256
-        RootThumbprint        = $certificate.Thumbprint
-        Source                = $source
-        MapPath               = $MapPath
+        Environment                   = $Environment
+        ProxyPort                     = [int]$port
+        RootPemPath                   = $pemPath
+        RootCertificateSha256         = $sha256
+        RootThumbprint                = $root.Thumbprint
+        IntermediateCertificateSha256 = [string[]]@($hashes | Select-Object -Skip 1)
+        Source                        = $source
+        MapPath                       = $MapPath
       }
     } finally {
       if ($null -ne $chain) { $chain.Dispose() }
-      if ($null -ne $certificate) { $certificate.Dispose() }
+      if ($null -ne $certificates) { foreach ($certificate in $certificates) { $certificate.Dispose() } }
     }
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "AceOutpost environment '$Environment' ($source): port $($result.ProxyPort), root $($result.RootThumbprint)."
     $result

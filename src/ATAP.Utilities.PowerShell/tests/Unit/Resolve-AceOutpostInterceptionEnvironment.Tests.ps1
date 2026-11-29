@@ -26,6 +26,35 @@ BeforeAll {
     $path
   }
 
+  # A disposable root and certificates issued under it, for PEM bundle tests. Keys stay in memory.
+  function New-TestCertificate {
+    param([string]$Name, $Issuer, [switch]$NotCa, [int]$ValidFromHours = -1, [int]$ValidToHours = 12)
+    $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
+      "CN=$Name", $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+      [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new(-not $NotCa, $false, 0, $true))
+    $from = [DateTimeOffset]::UtcNow.AddHours($ValidFromHours)
+    $to = [DateTimeOffset]::UtcNow.AddHours($ValidToHours)
+    if ($null -eq $Issuer) { return $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddHours(-48), [DateTimeOffset]::UtcNow.AddHours(48)) }
+    $issued = $request.Create($Issuer, $from, $to, [guid]::NewGuid().ToByteArray())
+    [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($issued, $rsa)
+  }
+
+  function Get-TestSha256($Certificate) { [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($Certificate.RawData)) }
+
+  function New-TestBundleMap([object[]]$Certificates, [string]$Pin, [string]$Extra) {
+    $path = Join-Path $TestDrive ('bundle-' + [guid]::NewGuid().ToString('N') + '.pem')
+    $text = (@($Certificates | ForEach-Object { $_.ExportCertificatePem() }) -join "`n") + "`n" + $Extra
+    Set-Content -LiteralPath $path -Value $text -NoNewline
+    New-TestMap @{ Production = @{ proxyPort = 50055; rootPemPath = $path; rootCertificateSha256 = $Pin } }
+  }
+
+  $script:bundleRoot = New-TestCertificate -Name 'Test Foundation Root'
+  $script:otherRoot = New-TestCertificate -Name 'Test Other Root'
+  $script:interception = New-TestCertificate -Name 'Test Interception CA' -Issuer $script:bundleRoot
+  $script:bundlePin = Get-TestSha256 $script:bundleRoot
+
   $script:pem = Join-Path $TestDrive 'root.pem'
   $script:pin = New-TestRootPem -Path $script:pem
   $script:protectedSddl = 'O:BAG:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'
@@ -118,7 +147,7 @@ Describe 'Resolve-AceOutpostInterceptionEnvironment' -Tag 'Unit' {
     $null = New-TestRootPem -Path $second
     Set-Content -LiteralPath $bundle -Value ((Get-Content $script:pem -Raw) + "`n" + (Get-Content $second -Raw))
     $map = New-TestMap @{ Production = @{ proxyPort = 50055; rootPemPath = $bundle; rootCertificateSha256 = $script:pin } }
-    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*exactly one certificate*'
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*only one self-signed certificate*'
   }
 
   It 'ResolveEnvironment_NotCertificateAuthority_Throws' {
@@ -126,6 +155,55 @@ Describe 'Resolve-AceOutpostInterceptionEnvironment' -Tag 'Unit' {
     $leafPin = New-TestRootPem -Path $leaf -NotCa
     $map = New-TestMap @{ Production = @{ proxyPort = 50055; rootPemPath = $leaf; rootCertificateSha256 = $leafPin } }
     { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*not a certificate authority*'
+  }
+
+  It 'ResolveEnvironment_BundleOfRootAndInterceptionCa_ReturnsRootIdentity' {
+    $map = New-TestBundleMap -Certificates $script:bundleRoot, $script:interception -Pin $script:bundlePin
+    $result = Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map
+    $result.RootCertificateSha256 | Should -Be $script:bundlePin
+    $result.RootThumbprint | Should -Be $script:bundleRoot.Thumbprint
+    @($result.IntermediateCertificateSha256) | Should -Be @(Get-TestSha256 $script:interception)
+    # Consumers that read only the first certificate of the file must still get the root.
+    $first = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem((Get-Content -LiteralPath $result.RootPemPath -Raw))
+    $first.Thumbprint | Should -Be $script:bundleRoot.Thumbprint
+  }
+
+  It 'ResolveEnvironment_SingleRoot_ReportsNoIntermediate' {
+    $result = Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $script:map
+    @($result.IntermediateCertificateSha256).Count | Should -Be 0
+  }
+
+  It 'ResolveEnvironment_BundleWithRootNotFirst_Throws' {
+    $map = New-TestBundleMap -Certificates $script:interception, $script:bundleRoot -Pin $script:bundlePin
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*does not match the pinned SHA-256*'
+  }
+
+  It 'ResolveEnvironment_BundleWithForeignIntermediate_Throws' {
+    $foreign = New-TestCertificate -Name 'Test Foreign CA' -Issuer $script:otherRoot
+    $map = New-TestBundleMap -Certificates $script:bundleRoot, $foreign -Pin $script:bundlePin
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*does not chain to the pinned root*'
+  }
+
+  It 'ResolveEnvironment_BundleWithLeaf_Throws' {
+    $leaf = New-TestCertificate -Name 'Test Leaf' -Issuer $script:bundleRoot -NotCa
+    $map = New-TestBundleMap -Certificates $script:bundleRoot, $leaf -Pin $script:bundlePin
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*not a certificate authority*'
+  }
+
+  It 'ResolveEnvironment_BundleWithExpiredIntermediate_Throws' {
+    $expired = New-TestCertificate -Name 'Test Expired CA' -Issuer $script:bundleRoot -ValidFromHours -24 -ValidToHours -1
+    $map = New-TestBundleMap -Certificates $script:bundleRoot, $expired -Pin $script:bundlePin
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*does not chain to the pinned root*'
+  }
+
+  It 'ResolveEnvironment_BundleWithRepeatedCertificate_Throws' {
+    $map = New-TestBundleMap -Certificates $script:bundleRoot, $script:interception, $script:interception -Pin $script:bundlePin
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*repeats a certificate*'
+  }
+
+  It 'ResolveEnvironment_BundleWithOtherPemBlock_Throws' {
+    $map = New-TestBundleMap -Certificates $script:bundleRoot -Pin $script:bundlePin -Extra "-----BEGIN PRIVATE KEY-----`nAAAA`n-----END PRIVATE KEY-----"
+    { Resolve-AceOutpostInterceptionEnvironment -Environment Production -MapPath $map } | Should -Throw '*only certificates*'
   }
 
   It 'ResolveEnvironment_UserWritableFile_Throws' {

@@ -4,6 +4,10 @@
 
 ### Changed
 
+- `Resolve-AceOutpostInterceptionEnvironment` accepts a PEM trust bundle: the pinned self-signed
+  root first, optionally followed by CA certificates issued under it (such as the interception CA).
+  It rejects another self-signed certificate, a foreign or expired CA, a leaf, a repeated certificate
+  and any non-certificate PEM block, and reports `IntermediateCertificateSha256` (0.2.21).
 - `Start-AceOutpostMeteredHarness` now appends the lowercase short host name to the child's
   `NO_PROXY` entry by default, unless `-NoProxy` already lists it in any casing, so a child's
   intranet calls to this host do not go through the metered proxy. Use

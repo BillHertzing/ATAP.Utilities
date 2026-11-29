@@ -12,7 +12,7 @@
     RootModule           = 'ATAP.Utilities.Powershell.psm1'
 
     # Version number of this module.
-    ModuleVersion        = '0.1.11'
+    ModuleVersion        = '0.2.17'
 
     # Supported PSEditions
     CompatiblePSEditions = 'Desktop', 'Core'
@@ -93,7 +93,7 @@
     'New-SymbolicLink',
     'PracticeKeyboardSkills', 'Register-ProfiledRemotingEndpoint',
     'Register-StartupScheduledTask',
-    'Resolve-ParameterValueToList', 'Search-Registry',
+    'Resolve-AceOutpostInterceptionEnvironment', 'Resolve-ParameterValueToList', 'Search-Registry',
     'Search-WindowsIndexs', 'Set-AceOutpostProxyEnvironment', 'Set-EnvVarsFromBitWarden',
     'Set-GroupEnvironmentVariables', 'Set-InedoServicesDependency',
     'Set-PerceivedTypeInRegistryForPreviewPane',

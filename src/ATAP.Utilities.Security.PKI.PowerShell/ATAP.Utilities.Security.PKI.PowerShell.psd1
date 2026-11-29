@@ -1,6 +1,6 @@
 @{
   RootModule = 'ATAP.Utilities.Security.PKI.PowerShell.psm1'
-  ModuleVersion = '0.1.5'
+  ModuleVersion = '0.1.6'
   GUID = '6529747a-4cf9-4b31-9c0e-8c9d85ab7f41'
   Author = 'Bill Hertzing for ATAP Foundation'
   CompanyName = 'ATAP Foundation'
@@ -10,13 +10,17 @@
   CompatiblePSEditions = @('Core')
   RequiredModules = @('PSFramework')
   FunctionsToExport = @(
+    'Clear-PkiCrlCache'
     'Get-DistinguishedNameQualifiedFilePath'
+    'Get-PkiCrlHealth'
+    'Get-PkiDistributionUrl'
     'Install-CACertificate'
     'Install-CodeSigningCertificate'
     'Install-DataEncryptionCertificate'
     'Install-PkiTrustCertificate'
     'Install-SSLCertificate'
     'Install-TrustedPublisherCertificate'
+    'Invoke-PkiCrlPublisher'
     'List-CodeSigningCertificates'
     'New-CACertificate'
     'New-CertificateRequest'
@@ -24,12 +28,25 @@
     'New-DistinguishedNameHash'
     'New-EncryptedPasswordFile'
     'New-EncryptedPrivateKey'
+    'New-PkiCaConfiguration'
     'New-PkiCertificatePfx'
+    'New-PkiCertificateRevocationList'
+    'New-PkiIssuingCARequest'
+    'New-PkiSubordinateCACertificate'
     'New-PkiWindowsCodeSigningCertificate'
     'New-RandomEncryptionKeyToFile'
     'New-RandomPassPhraseToFile'
     'New-SignedCertificate'
     'New-SSLCertificateRequest'
+    'Publish-PkiCertificateRevocationList'
+    'Register-PkiCrlHealthTask'
+    'Register-PkiCrlPublisher'
+    'Register-PkiCrlServer'
+    'Revoke-PkiCertificate'
+    'Start-PkiCrlServer'
+    'Test-PkiCertificateRevocationList'
+    'Uninstall-PkiTrustCertificate'
+    'Unregister-PkiCrlServer'
     'Update-KeySecurestringFile'
     'Update-MasterPasswordSecureStringFile'
   )
@@ -40,7 +57,7 @@
     PSData = @{
       Tags = @('ATAP', 'Security', 'PKI', 'Certificates', 'TLS')
       ProjectUri = 'https://github.com/whertzing/ATAP.Utilities'
-      ReleaseNotes = 'Use the first openssl and certreq on PATH when PATH holds more than one.'
+      ReleaseNotes = 'Two-tier PKI with revocation: per-CA configurations with CDP and AIA, subordinate-CA signing, client and e-mail profiles, 730-day TLS leaves. See ReleaseNotes.md.'
     }
   }
 }

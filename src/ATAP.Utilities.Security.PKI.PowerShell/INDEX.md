@@ -10,7 +10,8 @@ sibling: ATAP.Utilities.Security.Secrets.PowerShell
 - [ReadMe](ReadMe.md)
 - [PKI for a new organization](Documentation/PKIForNewOrg.md)
 - [Release notes](ReleaseNotes.md)
-- `CertificateRequestConfigurations/AUdefault.cnf`
-- `public/` - twenty-two exported commands, including PKCS#12 creation, multi-host trust, and Windows code-signing issuance
-- `private/` - OpenSSL, validity, certificate-install, restricted-ACL, and private-key ACL helpers
-- `tests/Unit/` - module, security, file, issuance, and compatibility contracts
+- `CertificateRequestConfigurations/AUdefault.cnf` - flat-root profiles, kept until the old roots retire
+- `CertificateRequestConfigurations/PkiCaTemplate.cnf` - two-tier template (root and issuing roles, CDP and AIA tokens, `crl_ext`)
+- `public/` - exported commands, including two-tier CA configuration and subordinate-CA signing, PKCS#12 creation, multi-host trust, and Windows code-signing issuance
+- `private/` - OpenSSL, validity, settings, transient-passphrase, certificate-install, restricted-ACL, and private-key ACL helpers
+- `tests/Unit/` - module, security, file, issuance, two-tier hierarchy (disposable OpenSSL CAs), and compatibility contracts

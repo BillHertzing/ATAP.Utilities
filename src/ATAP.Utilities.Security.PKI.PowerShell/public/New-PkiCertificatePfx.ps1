@@ -13,7 +13,11 @@ function New-PkiCertificatePfx {
   .PARAMETER CertificatePath
   Issued public leaf certificate path.
   .PARAMETER CACertificatePath
-  Optional public CA certificate included in the PKCS#12 chain.
+  Optional public CA certificate included in the PKCS#12 chain (flat CAs, where the issuer is the root).
+  .PARAMETER IssuingCACertificatePath
+  Two-tier PKI: the issuing CA certificate(s) included in the PKCS#12 chain. A self-signed (root)
+  certificate is refused here, because a server must send its chain without the root; the leaf must
+  be issued by the first of these certificates.
   .PARAMETER PfxPath
   New PKCS#12 output path. Existing files are never overwritten.
   .PARAMETER FriendlyName
@@ -55,6 +59,9 @@ function New-PkiCertificatePfx {
     [ValidateScript({ [string]::IsNullOrWhiteSpace($_) -or (Test-Path -LiteralPath $_ -PathType Leaf) })]
     [string] $CACertificatePath,
 
+    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
+    [string[]] $IssuingCACertificatePath,
+
     [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string] $PfxPath,
@@ -86,6 +93,29 @@ function New-PkiCertificatePfx {
       throw 'OpenSSL is required but was not found on PATH.'
     }
 
+    if ($CACertificatePath -and $IssuingCACertificatePath) {
+      throw 'Pass -CACertificatePath (flat CA) or -IssuingCACertificatePath (two-tier), not both.'
+    }
+    $chainPaths = @()
+    if ($IssuingCACertificatePath) {
+      $leafForChain = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path -LiteralPath $CertificatePath).ProviderPath)
+      $chainIndex = 0
+      foreach ($chainPath in $IssuingCACertificatePath) {
+        $resolvedChainPath = (Resolve-Path -LiteralPath $chainPath).ProviderPath
+        $chainCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($resolvedChainPath)
+        if ($chainCertificate.Subject -eq $chainCertificate.Issuer) {
+          throw "The chain certificate '$resolvedChainPath' is self-signed; leave the root out of a PKCS#12 chain."
+        }
+        if ($chainIndex -eq 0 -and $leafForChain.Issuer -ne $chainCertificate.Subject) {
+          throw "The leaf was issued by '$($leafForChain.Issuer)', not by '$($chainCertificate.Subject)'."
+        }
+        $chainPaths += $resolvedChainPath
+        $chainIndex++
+      }
+    } elseif (-not [string]::IsNullOrWhiteSpace($CACertificatePath)) {
+      $chainPaths = @((Resolve-Path -LiteralPath $CACertificatePath).ProviderPath)
+    }
+
     $resolvedPfxPath = [System.IO.Path]::GetFullPath($PfxPath)
     if (-not $PSCmdlet.ShouldProcess($resolvedPfxPath, 'Create an encrypted PKCS#12 certificate file')) {
       return [PSCustomObject]@{
@@ -99,6 +129,7 @@ function New-PkiCertificatePfx {
 
     $password = $null
     $process = $null
+    $chainFile = $null
     $succeeded = $false
     try {
       $password = Get-SecretATAP -SecretName $PasswordSecretName -SecretStoreType $SecretStoreType -ErrorAction Stop
@@ -126,8 +157,14 @@ function New-PkiCertificatePfx {
         '-passout', 'stdin',
         '-name', $FriendlyName
       )
-      if (-not [string]::IsNullOrWhiteSpace($CACertificatePath)) {
-        $arguments += @('-certfile', (Resolve-Path -LiteralPath $CACertificatePath).ProviderPath)
+      if ($chainPaths.Count -gt 0) {
+        $chainFile = Join-Path $outputDirectory ('.chain-{0}.pem' -f [guid]::NewGuid().ToString('N'))
+        $pem = foreach ($chainPath in $chainPaths) {
+          $chainCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($chainPath)
+          "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($chainCertificate.RawData, [System.Base64FormattingOptions]::InsertLineBreaks).Replace("`r`n", "`n") + "`n-----END CERTIFICATE-----`n"
+        }
+        [System.IO.File]::WriteAllText($chainFile, ($pem -join ''), [System.Text.UTF8Encoding]::new($false))
+        $arguments += @('-certfile', $chainFile)
       }
       foreach ($argument in $arguments) { $null = $startInfo.ArgumentList.Add($argument) }
 
@@ -167,6 +204,7 @@ function New-PkiCertificatePfx {
     } finally {
       $password = $null
       if ($null -ne $process) { $process.Dispose() }
+      if ($chainFile) { Remove-Item -LiteralPath $chainFile -Force -ErrorAction SilentlyContinue }
       if (-not $succeeded) {
         Remove-Item -LiteralPath $resolvedPfxPath -Force -ErrorAction SilentlyContinue
       }

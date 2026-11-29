@@ -10,25 +10,51 @@ AfterAll {
 }
 
 Describe 'ATAP.Utilities.Security.PKI.PowerShell module contract' -Tag 'Unit' {
-  It 'exports the approved twenty-two-function PKI boundary' {
+  It 'exports the approved PKI boundary' {
     $expected = @(
-      'Get-DistinguishedNameQualifiedFilePath', 'Install-CACertificate',
-      'Install-CodeSigningCertificate', 'Install-DataEncryptionCertificate',
-      'Install-PkiTrustCertificate', 'Install-SSLCertificate',
+      'Clear-PkiCrlCache',
+      'Get-DistinguishedNameQualifiedFilePath',
+      'Get-PkiCrlHealth',
+      'Get-PkiDistributionUrl',
+      'Install-CACertificate',
+      'Install-CodeSigningCertificate',
+      'Install-DataEncryptionCertificate',
+      'Install-PkiTrustCertificate',
+      'Install-SSLCertificate',
       'Install-TrustedPublisherCertificate',
-      'List-CodeSigningCertificates', 'New-CACertificate',
-      'New-CertificateRequest', 'New-DataEncryptionCertificateRequest',
-      'New-DistinguishedNameHash', 'New-EncryptedPasswordFile',
-      'New-EncryptedPrivateKey', 'New-PkiCertificatePfx',
+      'Invoke-PkiCrlPublisher',
+      'List-CodeSigningCertificates',
+      'New-CACertificate',
+      'New-CertificateRequest',
+      'New-DataEncryptionCertificateRequest',
+      'New-DistinguishedNameHash',
+      'New-EncryptedPasswordFile',
+      'New-EncryptedPrivateKey',
+      'New-PkiCaConfiguration',
+      'New-PkiCertificatePfx',
+      'New-PkiCertificateRevocationList',
+      'New-PkiIssuingCARequest',
+      'New-PkiSubordinateCACertificate',
       'New-PkiWindowsCodeSigningCertificate',
       'New-RandomEncryptionKeyToFile',
-      'New-RandomPassPhraseToFile', 'New-SignedCertificate',
-      'New-SSLCertificateRequest', 'Update-KeySecurestringFile',
+      'New-RandomPassPhraseToFile',
+      'New-SignedCertificate',
+      'New-SSLCertificateRequest',
+      'Publish-PkiCertificateRevocationList',
+      'Register-PkiCrlHealthTask',
+      'Register-PkiCrlPublisher',
+      'Register-PkiCrlServer',
+      'Revoke-PkiCertificate',
+      'Start-PkiCrlServer',
+      'Test-PkiCertificateRevocationList',
+      'Uninstall-PkiTrustCertificate',
+      'Unregister-PkiCrlServer',
+      'Update-KeySecurestringFile',
       'Update-MasterPasswordSecureStringFile'
     )
-    @($script:Manifest.FunctionsToExport).Count | Should -Be 22
+    @($script:Manifest.FunctionsToExport).Count | Should -Be $expected.Count
     @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be ($expected | Sort-Object)
-    @(Get-Command -Module 'ATAP.Utilities.Security.PKI.PowerShell').Count | Should -Be 22
+    @(Get-Command -Module 'ATAP.Utilities.Security.PKI.PowerShell').Count | Should -Be $expected.Count
   }
 
   It 'uses explicit empty cmdlet variable and alias exports' {

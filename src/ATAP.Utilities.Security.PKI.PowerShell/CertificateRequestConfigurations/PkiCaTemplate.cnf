@@ -1,0 +1,138 @@
+# ATAP PKI CA configuration template (two-tier PKI with revocation, PKI module 0.1.6).
+#
+# New-PkiCaConfiguration renders one ca.cnf per CA from this file. Never pass this template to
+# OpenSSL directly: the {Token} values are replaced, and the role blocks that do not apply to the
+# CA being rendered are removed.
+#
+# Tokens:
+#   {CaDirectory}                    CA working directory (forward slashes)
+#   {CaCertificatePath}              this CA's certificate
+#   {CaPrivateKeyPath}               this CA's encrypted private key
+#   {CrlValidityDays}                nextUpdate of this CA's CRL
+#   {CdpUrl} / {AiaUrl}              this CA's own CRL and certificate URLs. They go into every
+#                                    certificate this CA signs (Get-PkiDistributionUrl)
+#   {IssuingCaExtendedKeyUsage}      EKU upper bound placed on issuing CAs this root signs
+#   {InterceptionExcludedSubtrees}   nameConstraints excludedSubtrees for interception CAs (D-6 option C)
+#
+# Role blocks: lines between "#BEGIN-ROLE:<Role>" and "#END-ROLE:<Role>" are kept only for that
+# role. Root keeps v3_root and the subordinate-CA profiles. Issuing keeps the end-entity profiles,
+# so an issuing CA's config cannot sign a CA certificate and a root's config cannot sign a leaf.
+
+HOME = .
+
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+dir = {CaDirectory}
+database = $dir/index.txt
+new_certs_dir = $dir/newcerts
+serial = $dir/serial
+crlnumber = $dir/crlnumber
+certificate = {CaCertificatePath}
+private_key = {CaPrivateKeyPath}
+default_md = sha384
+default_crl_days = {CrlValidityDays}
+crl_extensions = crl_ext
+policy = policy_loose
+email_in_dn = no
+unique_subject = no
+# A CSR extension is copied only when the selected profile does not set it. Every profile sets
+# its CDP, AIA, basicConstraints, keyUsage and EKU, so a CSR cannot inject them (test T-2).
+copy_extensions = copy
+
+[ policy_loose ]
+commonName = supplied
+organizationName = optional
+countryName = optional
+organizationalUnitName = optional
+stateOrProvinceName = optional
+localityName = optional
+emailAddress = optional
+
+[ req ]
+prompt = no
+distinguished_name = req_distinguished_name
+string_mask = utf8only
+
+[ req_distinguished_name ]
+CN = supplied-by-command-line
+
+[ crl_ext ]
+authorityKeyIdentifier = keyid:always
+
+#BEGIN-ROLE:Root
+[ v3_root ]
+subjectKeyIdentifier = hash
+basicConstraints = critical,CA:true,pathlen:1
+keyUsage = critical,keyCertSign,cRLSign
+
+[ v3_issuing_ca ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:true,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = {IssuingCaExtendedKeyUsage}
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+
+[ v3_interception_ca ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:true,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = serverAuth
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+nameConstraints = critical,@interception_name_constraints
+
+[ interception_name_constraints ]
+{InterceptionExcludedSubtrees}
+#END-ROLE:Root
+
+#BEGIN-ROLE:Issuing
+[ server_cert ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+
+[ client_cert ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = clientAuth
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+
+[ code_signing_cert ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = codeSigning
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+
+[ data_encryption_cert ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:false
+keyUsage = critical,keyEncipherment,dataEncipherment
+extendedKeyUsage = 1.3.6.1.4.1.311.80.1
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+
+[ email_cert ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = emailProtection
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
+#END-ROLE:Issuing

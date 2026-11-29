@@ -1,5 +1,61 @@
 # Release notes
 
+## 0.1.6
+
+Two-tier PKI with revocation (Sprint 0017 PKI design). Source only; nothing is released, installed
+or issued by these changes.
+
+- New `PkiCaTemplate.cnf` and `New-PkiCaConfiguration`: each CA gets its own rendered `ca.cnf`
+  whose CDP and AIA URLs are this CA's own, checked byte for byte against
+  `Get-PkiDistributionUrl`. A root configuration holds only `v3_root`, `v3_issuing_ca` and
+  `v3_interception_ca` (with excluded name constraints); an issuing configuration holds only the
+  end-entity profiles. Every profile carries a CDP and AIA, and `crl_ext` adds the AKI to CRLs.
+- New `Get-PkiDistributionUrl`: the single source of plain-HTTP CDP and AIA URLs on the
+  `Pki.CrlAlias` alias. It fails closed when the alias or port is not configured.
+- New `New-PkiIssuingCARequest` (issuing-CA key and CSR, passphrase by SecretName through a
+  transient restricted file) and `New-PkiSubordinateCACertificate` (root signs an issuing CA, at
+  most 5 years, or an interception CA, at most 1 year; the result is checked for pathlen 0).
+- `New-CACertificate -ExtensionProfile v3_root`. Also fixes `New-CACertificate` with
+  `AUdefault.cnf`, which OpenSSL refused to load unless the `ATAP_PKI_CA_*` variables were set.
+- `New-SignedCertificate`: new `ClientAuthentication` and `EmailProtection` profiles;
+  ServerAuthentication cap raised from 397 to 730 days (design D-10); refuses a root
+  configuration and a CA database that differs from the configuration's; writes PEM without the
+  text dump (`-notext`).
+- New `Revoke-PkiCertificate`: revokes by certificate file or exact thumbprint (never a bare
+  serial) after checking that this CA issued it; `-CompromiseTime` records the invalidity date;
+  a second revocation is reported as `AlreadyRevoked`. `-Publish` signs and publishes the new CRL
+  (cadence B), and `-FlushHost` then runs `Clear-PkiCrlCache`.
+- New `New-PkiCertificateRevocationList` (DER CRL with the AKI, checked before it replaces the
+  previous CRL) and `Test-PkiCertificateRevocationList` (typed result: signature, issuer, AKI,
+  number increment, nextUpdate, revoked serials).
+- New `Publish-PkiCertificateRevocationList`: atomic writes with hash verification to the
+  publication folder and an optional mirror, rollback protection, PS7-remoting publication, and
+  `-ForwardFrom` for CRLs signed elsewhere (the interception CRL), verified against a pinned CA.
+- New `Clear-PkiCrlCache`: deletes every profile's CryptoAPI URL cache and sets
+  `ChainCacheResyncFiletime` on named hosts (default `Pki.CrlFlushHosts`), so a revocation takes
+  effect before the cached CRL's nextUpdate; optionally checks a revoked certificate afterwards.
+- New `Start-PkiCrlServer`: a static, read-only http.sys server for `/pki/<org>/<stem>.(crl|crt)`
+  (GET and HEAD only, raw-path allowlist, files re-read per request). `Register-PkiCrlServer` /
+  `Unregister-PkiCrlServer` manage its startup task, URL reservation, LocalSubnet firewall rule,
+  folder ACL and the `ATAP.PKI` event source, idempotently and with a full `-WhatIf` plan.
+- New `Invoke-PkiCrlPublisher` (cadence `Daily` or `OnRevocationPlusResign`: re-signs only when a
+  CRL is due or the CA database changed, publishes to the delivery host, forwards the interception
+  CRL) and `Register-PkiCrlPublisher` (daily and delayed-startup task).
+- New `Get-PkiCrlHealth` (fetches each CRL over HTTP through the alias; distinct events
+  4100-4106 for healthy, regeneration failed, publication failed, fetch failed, invalid, warning
+  and critical) and `Register-PkiCrlHealthTask` (daily, as LOCAL SERVICE).
+- `Install-PkiTrustCertificate -CertificateRole IntermediateCA` installs an issuing or interception
+  CA into `LocalMachine\CA` (refuses a self-signed certificate). New `Uninstall-PkiTrustCertificate`
+  removes one certificate from a named store on named hosts only when both its SHA-1 thumbprint and
+  its SHA-256 match.
+- `New-PkiWindowsCodeSigningCertificate`: `-Stage Request`, `Sign` and `Accept` (or `All`) so the
+  signing host and the issuing host can differ; `-CAConfigurationPath` for a two-tier issuing CA, or
+  `-CARootPath` with parameterized relative file names; the CA passphrase SecretName is now the
+  issuing CA's; default validity 730 days. Issuing new code-signing certificates overrides the
+  standing rule "no new code-signing certificate" (Bill, 2026-11-29, design D-11).
+- `New-PkiCertificatePfx -IssuingCACertificatePath` puts the issuing CA in the PKCS#12 chain and
+  refuses a root or a CA that did not issue the leaf.
+
 ## 0.1.5
 
 - Fix OpenSSL operations failing with "term ... is not recognized" when `PATH` holds more than one

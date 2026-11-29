@@ -1,20 +1,58 @@
 function New-PkiWindowsCodeSigningCertificate {
   <#
   .SYNOPSIS
-  Issues and installs a non-exportable Windows RSA code-signing certificate.
+  Issues and installs a non-exportable Windows RSA code-signing certificate, in one run or in three stages across hosts.
   .DESCRIPTION
-  Creates a machine-key PKCS#10 request with certreq, signs it with an ATAP OpenSSL root CA,
-  accepts the issued certificate into LocalMachine My, grants selected principals read access to
-  the private key, updates the canonical public certificate, and distributes TrustedPublisher
-  trust. Secret values are resolved by SecretName and written only to a transient restricted file.
+  The signing host creates a machine-key PKCS#10 request with certreq (non-exportable RSA-3072,
+  KeySpec Signature), an ATAP CA signs it with OpenSSL, and the signing host accepts the issued
+  certificate into LocalMachine My, grants selected principals read access to the private key,
+  updates the canonical public certificate, and distributes TrustedPublisher trust.
+
+  -Stage selects how much runs here:
+
+  - Request (signing host): writes the certreq INF and creates the request. No CA file or secret.
+  - Sign (issuing host): signs -RequestPath with the CA. The CA passphrase is resolved by
+    SecretName into a transient restricted file that is deleted afterwards.
+  - Accept (signing host): accepts -CertificatePath into the machine key, checks the key, sets
+    the ACL, copies the canonical certificate and distributes TrustedPublisher trust. No CA file
+    or secret.
+  - All (default): the three stages in one run on a host that holds both the key and the CA files.
+
+  The stages exist because a signing host no longer reads the CA files from Dropbox; only public
+  request and certificate files move between hosts.
+
+  The CA is either a two-tier issuing CA (-CAConfigurationPath, a ca.cnf rendered by
+  New-PkiCaConfiguration; the certificate then carries the CA's CDP and AIA) or a flat CA folder
+  (-CARootPath with the relative file names, defaulting to the legacy layout).
+
+  Issuing a new code-signing certificate overrides the standing rule "no new code-signing
+  certificate"; Bill authorized it for all three organizations on 2026-11-29 (design D-11). Each
+  live issuance is still a HITL step (plan S-1 to S-5).
+  .PARAMETER Stage
+  All, Request, Sign or Accept.
   .PARAMETER OrganizationName
-  Publisher organization written to the certificate subject.
+  Publisher organization written to the certificate subject (Request, All).
+  .PARAMETER CAConfigurationPath
+  Rendered issuing-CA configuration (Sign, All).
   .PARAMETER CARootPath
-  Root CA directory containing private, public, database, config, and secrets subdirectories.
+  Flat CA directory, instead of -CAConfigurationPath (Sign, All).
+  .PARAMETER CAPrivateKeyRelativePath
+  CA key path under -CARootPath.
+  .PARAMETER CACertificateRelativePath
+  CA certificate path under -CARootPath.
+  .PARAMETER CADatabaseRelativePath
+  CA database path under -CARootPath.
+  .PARAMETER CAConfigRelativePath
+  OpenSSL configuration path under -CARootPath.
   .PARAMETER CodeSigningRootPath
   Organization code-signing directory containing requests, public, secrets, and archive data.
   .PARAMETER CAPassphraseSecretName
-  SecretName resolved through Get-SecretATAP for the encrypted root CA key.
+  SecretName of the CA passphrase (Sign, All), resolved through Get-SecretATAP into a transient
+  restricted file.
+  .PARAMETER RequestPath
+  Request to sign (Sign). Default for Request and All: a timestamped file under requests\.
+  .PARAMETER CertificatePath
+  Issued certificate to accept (Accept), or the destination of Sign. Default: a timestamped file under public\.
   .PARAMETER CommonName
   Publisher common name. Defaults to '<OrganizationName> PowerShell Code Signing'.
   .PARAMETER OrganizationUnit
@@ -24,9 +62,9 @@ function New-PkiWindowsCodeSigningCertificate {
   .PARAMETER PrivateKeyReader
   Windows principals granted read access to the non-exportable machine private key.
   .PARAMETER TrustedPublisherComputerName
-  Hosts that receive the public certificate in LocalMachine TrustedPublisher.
+  Hosts that receive the public certificate in LocalMachine TrustedPublisher (Accept, All).
   .PARAMETER ValidityDays
-  Requested leaf validity in days.
+  Leaf validity in days. Default 730 (2 years, design section 4.2).
   .PARAMETER SecretStoreType
   Secret store selector passed to Get-SecretATAP.
   .PARAMETER ResumeInstalledThumbprint
@@ -35,35 +73,40 @@ function New-PkiWindowsCodeSigningCertificate {
   .OUTPUTS
   System.Management.Automation.PSCustomObject
   .EXAMPLE
-  New-PkiWindowsCodeSigningCertificate -OrganizationName 'Example Organization' `
-    -CARootPath 'C:\Security\PKI\Example Organization\RootCA' `
-    -CodeSigningRootPath 'C:\Security\PKI\Example Organization\CodeSigning' `
-    -CAPassphraseSecretName 'PKI.RootCA.Passphrase.ExampleOrganization' `
-    -PrivateKeyReader 'SvcBuild' -TrustedPublisherComputerName 'host01', 'host02' -WhatIf
+  New-PkiWindowsCodeSigningCertificate -Stage Request -OrganizationName 'Example Organization' -CodeSigningRootPath 'C:\ProgramData\ATAP\PKI\CodeSigning\example'
+  .EXAMPLE
+  New-PkiWindowsCodeSigningCertificate -Stage Sign -CAConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\example\issuing-r2-1\ca.cnf' -CAPassphraseSecretName 'PKI.IssuingCA.Passphrase.Example.R2-1' -RequestPath '.\CodeSigning.csr' -CertificatePath '.\CodeSigning.crt'
+  .EXAMPLE
+  New-PkiWindowsCodeSigningCertificate -Stage Accept -CodeSigningRootPath 'C:\ProgramData\ATAP\PKI\CodeSigning\example' -CertificatePath '.\CodeSigning.crt' -PrivateKeyReader 'SvcBuild' -TrustedPublisherComputerName 'host01', 'host02' -WhatIf
   .NOTES
-  Run elevated on the signing host. This function intentionally does not export a PFX. The
-  Windows machine key is created non-exportable with KeySpec Signature for Authenticode use.
+  Run Request and Accept elevated on the signing host. This function intentionally does not export
+  a PFX. The Windows machine key is created non-exportable with KeySpec Signature for Authenticode use.
   .LINK
   https://github.com/whertzing/ATAP.Utilities
   #>
   [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
   [OutputType([PSCustomObject])]
   param(
-    [Parameter(Mandatory)]
+    [ValidateSet('All', 'Request', 'Sign', 'Accept')]
+    [string] $Stage = 'All',
+
     [ValidatePattern('^[^"\r\n]+$')]
     [string] $OrganizationName,
 
-    [Parameter(Mandatory)]
-    [ValidateNotNullOrEmpty()]
-    [string] $CARootPath,
+    [string] $CAConfigurationPath,
 
-    [Parameter(Mandatory)]
-    [ValidateNotNullOrEmpty()]
+    [string] $CARootPath,
+    [string] $CAPrivateKeyRelativePath = 'private\root-ca.key.pem',
+    [string] $CACertificateRelativePath = 'public\root-ca.crt',
+    [string] $CADatabaseRelativePath = 'database\index.txt',
+    [string] $CAConfigRelativePath = 'config\AUdefault.cnf',
+
     [string] $CodeSigningRootPath,
 
-    [Parameter(Mandatory)]
-    [ValidateNotNullOrEmpty()]
     [string] $CAPassphraseSecretName,
+
+    [string] $RequestPath,
+    [string] $CertificatePath,
 
     [ValidatePattern('^[^"\r\n]+$')]
     [string] $CommonName,
@@ -76,12 +119,10 @@ function New-PkiWindowsCodeSigningCertificate {
 
     [string[]] $PrivateKeyReader = @(),
 
-    [Parameter(Mandatory)]
-    [ValidateNotNullOrEmpty()]
     [string[]] $TrustedPublisherComputerName,
 
     [ValidateRange(1, 825)]
-    [int] $ValidityDays = 825,
+    [int] $ValidityDays = 730,
 
     [ValidateNotNullOrEmpty()]
     [string] $SecretStoreType = 'BitwardenSecretsManager',
@@ -93,57 +134,76 @@ function New-PkiWindowsCodeSigningCertificate {
   begin {
     $fn = 'New-PkiWindowsCodeSigningCertificate'
     $mn = 'ATAP.Utilities.Security.PKI.PowerShell'
+    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering function (stage $Stage)." -Tag 'Trace'
+
+    $isResume = -not [string]::IsNullOrWhiteSpace($ResumeInstalledThumbprint)
+    $doRequest = $Stage -in @('All', 'Request') -and -not $isResume
+    $doSign = $Stage -in @('All', 'Sign') -and -not $isResume
+    $doAccept = $Stage -in @('All', 'Accept')
+    if ($isResume -and $Stage -notin @('All', 'Accept')) { throw '-ResumeInstalledThumbprint applies to the All or Accept stage.' }
+
+    $missing = [System.Collections.Generic.List[string]]::new()
+    if (($doRequest -or $doAccept) -and [string]::IsNullOrWhiteSpace($CodeSigningRootPath)) { $missing.Add('-CodeSigningRootPath') }
+    if ($doRequest -and [string]::IsNullOrWhiteSpace($OrganizationName)) { $missing.Add('-OrganizationName') }
+    if ($doSign -and [string]::IsNullOrWhiteSpace($CAPassphraseSecretName)) { $missing.Add('-CAPassphraseSecretName') }
+    if ($doSign -and [string]::IsNullOrWhiteSpace($CAConfigurationPath) -and [string]::IsNullOrWhiteSpace($CARootPath)) { $missing.Add('-CAConfigurationPath or -CARootPath') }
+    if ($doAccept -and @($TrustedPublisherComputerName | Where-Object { $_ }).Count -eq 0) { $missing.Add('-TrustedPublisherComputerName') }
+    if ($Stage -eq 'Sign' -and [string]::IsNullOrWhiteSpace($RequestPath)) { $missing.Add('-RequestPath') }
+    if ($Stage -eq 'Sign' -and [string]::IsNullOrWhiteSpace($CertificatePath) -and [string]::IsNullOrWhiteSpace($CodeSigningRootPath)) { $missing.Add('-CertificatePath') }
+    if ($Stage -eq 'Accept' -and -not $isResume -and [string]::IsNullOrWhiteSpace($CertificatePath)) { $missing.Add('-CertificatePath') }
+    if ($missing.Count -gt 0) { throw "Stage $Stage needs $($missing -join ', ')." }
+    if (-not [string]::IsNullOrWhiteSpace($CAConfigurationPath) -and -not [string]::IsNullOrWhiteSpace($CARootPath)) { throw 'Pass -CAConfigurationPath or -CARootPath, not both.' }
+
+    if ($doSign) {
+      if ($CAConfigurationPath) {
+        if (-not (Test-Path -LiteralPath $CAConfigurationPath -PathType Leaf)) { throw "The CA configuration was not found: '$CAConfigurationPath'." }
+        $caInfo = Get-PkiCaConfigurationInfo -ConfigurationPath $CAConfigurationPath
+        if ($caInfo.Role -ne 'Issuing') { throw "The CA configuration '$CAConfigurationPath' is a $($caInfo.Role) configuration; code signing certificates come from an issuing CA." }
+        $ca = [PSCustomObject]@{ Key = $caInfo.CaPrivateKeyPath; Certificate = $caInfo.CaCertificatePath; Database = $caInfo.DatabasePath; Config = $caInfo.ConfigurationPath; Secrets = $caInfo.SecretsPath }
+      } else {
+        $ca = [PSCustomObject]@{
+          Key = Join-Path $CARootPath $CAPrivateKeyRelativePath
+          Certificate = Join-Path $CARootPath $CACertificateRelativePath
+          Database = Join-Path $CARootPath $CADatabaseRelativePath
+          Config = Join-Path $CARootPath $CAConfigRelativePath
+          Secrets = Join-Path $CARootPath 'secrets'
+        }
+      }
+      foreach ($requiredPath in @($ca.Key, $ca.Certificate, $ca.Database, $ca.Config)) {
+        if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) { throw "Required CA file was not found: '$requiredPath'." }
+      }
+    }
   }
 
   process {
-    if (-not $IsWindows) {
-      throw 'Windows code-signing certificate issuance is supported only on Windows.'
+    if (-not $IsWindows -and ($doRequest -or $doAccept)) {
+      throw 'Windows code-signing certificate requests and installation are supported only on Windows.'
     }
-    if ([string]::IsNullOrWhiteSpace($CommonName)) {
+    if ([string]::IsNullOrWhiteSpace($CommonName) -and $OrganizationName) {
       $CommonName = "$OrganizationName PowerShell Code Signing"
     }
 
-    $isResume = -not [string]::IsNullOrWhiteSpace($ResumeInstalledThumbprint)
-    if (-not $isResume) {
-      $requiredPaths = @(
-        (Join-Path $CARootPath 'private\root-ca.key.pem'),
-        (Join-Path $CARootPath 'public\root-ca.crt'),
-        (Join-Path $CARootPath 'database\index.txt'),
-        (Join-Path $CARootPath 'config\AUdefault.cnf')
-      )
-      foreach ($requiredPath in $requiredPaths) {
-        if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
-          throw "Required CA file was not found: '$requiredPath'."
-        }
-      }
-      $certReqCommand = Get-Command -Name 'certreq.exe' -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-      if ($null -eq $certReqCommand) {
-        throw 'certreq.exe is required but was not found.'
-      }
-    }
-
     $timestamp = [datetime]::UtcNow.ToString('yyyyMMdd-HHmmss')
-    $requestDirectory = Join-Path $CodeSigningRootPath 'requests'
-    $publicDirectory = Join-Path $CodeSigningRootPath 'public'
-    $secretDirectory = Join-Path $CodeSigningRootPath 'secrets'
-    $archiveDirectory = Join-Path $CodeSigningRootPath 'archive'
+    $requestDirectory = if ($CodeSigningRootPath) { Join-Path $CodeSigningRootPath 'requests' } else { Split-Path -Parent ([System.IO.Path]::GetFullPath($RequestPath)) }
+    $publicDirectory = if ($CodeSigningRootPath) { Join-Path $CodeSigningRootPath 'public' } else { Split-Path -Parent ([System.IO.Path]::GetFullPath($CertificatePath)) }
+    $archiveDirectory = if ($CodeSigningRootPath) { Join-Path $CodeSigningRootPath 'archive' } else { $null }
     $requestInfPath = Join-Path $requestDirectory "CodeSigning-windows-signature-$timestamp.inf"
-    $requestPath = Join-Path $requestDirectory "CodeSigning-windows-signature-$timestamp.csr"
-    $issuedCertificatePath = Join-Path $publicDirectory "CodeSigning-windows-signature-$timestamp.crt"
-    $canonicalCertificatePath = Join-Path $publicDirectory 'CodeSigning.crt'
-    $passphrasePath = Join-Path $secretDirectory "root-ca-$timestamp.passphrase"
+    if ([string]::IsNullOrWhiteSpace($RequestPath)) { $RequestPath = Join-Path $requestDirectory "CodeSigning-windows-signature-$timestamp.csr" }
+    if ([string]::IsNullOrWhiteSpace($CertificatePath)) { $CertificatePath = Join-Path $publicDirectory "CodeSigning-windows-signature-$timestamp.crt" }
+    $canonicalCertificatePath = if ($CodeSigningRootPath) { Join-Path $publicDirectory 'CodeSigning.crt' } else { $null }
 
     $operation = if ($isResume) {
       "Resume installed Windows RSA code-signing certificate $ResumeInstalledThumbprint"
     } else {
-      'Issue and install non-exportable Windows RSA code-signing certificate'
+      "Stage $($Stage): " + (@($(if ($doRequest) { 'create a non-exportable machine-key request' }), $(if ($doSign) { 'sign it with the CA' }), $(if ($doAccept) { 'accept, restrict and distribute trust' }) | Where-Object { $_ }) -join ', ')
     }
-    if (-not $PSCmdlet.ShouldProcess($CommonName, $operation)) {
+    if (-not $PSCmdlet.ShouldProcess($(if ($CommonName) { $CommonName } else { $CertificatePath }), $operation)) {
       return [PSCustomObject]@{
+        Stage = $Stage
         OrganizationName = $OrganizationName
         CommonName = $CommonName
-        RequestPath = $requestPath
+        RequestPath = $RequestPath
+        CertificatePath = $CertificatePath
         PublicCertificatePath = $canonicalCertificatePath
         PrivateKeyReader = @($PrivateKeyReader)
         TrustedPublisherComputerName = @($TrustedPublisherComputerName)
@@ -152,27 +212,13 @@ function New-PkiWindowsCodeSigningCertificate {
       }
     }
 
-    $rootSecret = $null
+    $passphrase = $null
     try {
-      foreach ($directory in @($requestDirectory, $publicDirectory, $secretDirectory, $archiveDirectory)) {
+      foreach ($directory in @($requestDirectory, $publicDirectory, $archiveDirectory) | Where-Object { $_ }) {
         $null = New-Item -ItemType Directory -Path $directory -Force
       }
 
-      if ($isResume) {
-        $installedCertificate = Get-Item -LiteralPath "Cert:\LocalMachine\My\$ResumeInstalledThumbprint" -ErrorAction Stop
-        $issuedCertificateFile = Get-ChildItem -LiteralPath $publicDirectory `
-          -Filter 'CodeSigning-windows-signature-*.crt' -File |
-          Where-Object {
-            ([System.Security.Cryptography.X509Certificates.X509Certificate2]::new($_.FullName)).Thumbprint -eq
-              $installedCertificate.Thumbprint
-          } |
-          Select-Object -First 1
-        if ($null -eq $issuedCertificateFile) {
-          throw "Issued public certificate was not found for resume thumbprint '$ResumeInstalledThumbprint'."
-        }
-        $issuedCertificatePath = $issuedCertificateFile.FullName
-        $requestPath = $null
-      } else {
+      if ($doRequest) {
         $subjectParts = @("CN=$CommonName")
         if (-not [string]::IsNullOrWhiteSpace($OrganizationUnit)) { $subjectParts += "OU=$OrganizationUnit" }
         $subjectParts += "O=$OrganizationName"
@@ -199,39 +245,84 @@ FriendlyName="$CommonName"
 OID=1.3.6.1.5.5.7.3.3
 "@
         [System.IO.File]::WriteAllText($requestInfPath, $infContent, [System.Text.UTF8Encoding]::new($false))
-
-        $rootSecret = Get-SecretATAP -SecretName $CAPassphraseSecretName -SecretStoreType $SecretStoreType -ErrorAction Stop
-        if ([string]::IsNullOrWhiteSpace([string]$rootSecret)) {
-          throw "Secret '$CAPassphraseSecretName' resolved to an empty value."
+        $certReq = Invoke-PkiCertReq -ArgumentList @('-new', '-q', $requestInfPath, $RequestPath)
+        if ($certReq.ExitCode -ne 0) {
+          throw "certreq failed to create the machine Signature-key request: $(($certReq.Output | Select-Object -Last 5) -join [Environment]::NewLine)"
         }
-        [System.IO.File]::WriteAllText($passphrasePath, "$rootSecret`n", [System.Text.UTF8Encoding]::new($false))
-        $null = Set-PkiRestrictedFileAcl -Path $passphrasePath
-        $rootSecret = $null
-
-        $certReqOutput = @(& $certReqCommand.Source -new -q $requestInfPath $requestPath 2>&1)
-        if ($LASTEXITCODE -ne 0) {
-          throw "certreq failed to create the machine Signature-key request: $(($certReqOutput | Select-Object -Last 5) -join [Environment]::NewLine)"
+        if ($Stage -eq 'Request') {
+          return [PSCustomObject]@{
+            Stage = $Stage
+            Subject = $subject
+            RequestPath = (Get-Item -LiteralPath $RequestPath).FullName
+            RequestSha256 = (Get-FileHash -LiteralPath $RequestPath -Algorithm SHA256).Hash
+            Preview = $false
+          }
         }
+      }
 
+      if ($doSign) {
+        if (-not (Test-Path -LiteralPath $RequestPath -PathType Leaf)) { throw "The request to sign was not found: '$RequestPath'." }
+        $passphrase = Get-PkiPassphraseFile -SecretName $CAPassphraseSecretName -SecretStoreType $SecretStoreType -Directory $ca.Secrets
         New-SignedCertificate `
-          -CertificateRequestPath $requestPath `
-          -CACertificatePath (Join-Path $CARootPath 'public\root-ca.crt') `
-          -CAEncryptedPrivateKeyPath (Join-Path $CARootPath 'private\root-ca.key.pem') `
-          -CAEncryptionKeyPassPhrasePath $passphrasePath `
-          -CASigningCertificatesCertificatesIssuedDBPath (Join-Path $CARootPath 'database\index.txt') `
-          -CertificateRequestConfigPath (Join-Path $CARootPath 'config\AUdefault.cnf') `
+          -CertificateRequestPath $RequestPath `
+          -CACertificatePath $ca.Certificate `
+          -CAEncryptedPrivateKeyPath $ca.Key `
+          -CAEncryptionKeyPassPhrasePath $passphrase.Path `
+          -CASigningCertificatesCertificatesIssuedDBPath $ca.Database `
+          -CertificateRequestConfigPath $ca.Config `
           -CertificateProfile CodeSigning `
           -ValidityPeriod $ValidityDays `
           -ValidityPeriodUnits days `
-          -CertificatePath $issuedCertificatePath `
+          -CertificatePath $CertificatePath `
           -Confirm:$false | Out-Null
+        Remove-PkiTransientPassphraseFile -Path $passphrase.Path
+        $passphrase = $null
 
-        $certReqOutput = @(& $certReqCommand.Source -accept -q $issuedCertificatePath 2>&1)
-        if ($LASTEXITCODE -ne 0) {
-          throw "certreq failed to associate the issued certificate with its machine key: $(($certReqOutput | Select-Object -Last 5) -join [Environment]::NewLine)"
+        $signed = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CertificatePath)
+        $ekuOids = @($signed.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object { $_.EnhancedKeyUsages | ForEach-Object Value })
+        if ('1.3.6.1.5.5.7.3.3' -notin $ekuOids) { throw "The signed certificate '$CertificatePath' has no Code Signing EKU." }
+        if ($Stage -eq 'Sign') {
+          return [PSCustomObject]@{
+            Stage = $Stage
+            Subject = $signed.Subject
+            Issuer = $signed.Issuer
+            SerialNumber = $signed.SerialNumber
+            ThumbprintSha1 = $signed.Thumbprint
+            ThumbprintSha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($signed.RawData))
+            NotBefore = $signed.NotBefore
+            NotAfter = $signed.NotAfter
+            HasCrlDistributionPoint = [bool]($signed.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.31' })
+            CertificatePath = (Get-Item -LiteralPath $CertificatePath).FullName
+            Preview = $false
+          }
         }
+      }
 
-        $publicCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($issuedCertificatePath)
+      # Accept.
+      if ($isResume) {
+        $installedCertificate = Get-Item -LiteralPath "Cert:\LocalMachine\My\$ResumeInstalledThumbprint" -ErrorAction Stop
+        $issuedCertificateFile = Get-ChildItem -LiteralPath $publicDirectory -Filter '*.crt' -File |
+          Where-Object { $_.Name -ne 'CodeSigning.crt' -and ([System.Security.Cryptography.X509Certificates.X509Certificate2]::new($_.FullName)).Thumbprint -eq $installedCertificate.Thumbprint } |
+          Select-Object -First 1
+        if ($null -eq $issuedCertificateFile) {
+          throw "Issued public certificate was not found for resume thumbprint '$ResumeInstalledThumbprint'."
+        }
+        $CertificatePath = $issuedCertificateFile.FullName
+        $RequestPath = $null
+      } else {
+        if (-not (Test-Path -LiteralPath $CertificatePath -PathType Leaf)) { throw "The issued certificate was not found: '$CertificatePath'." }
+        $publicCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CertificatePath)
+        $ekuOids = @($publicCertificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object { $_.EnhancedKeyUsages | ForEach-Object Value })
+        if ('1.3.6.1.5.5.7.3.3' -notin $ekuOids) { throw "The certificate '$CertificatePath' has no Code Signing EKU; refusing to accept it." }
+        if ($Stage -eq 'Accept') {
+          $acceptDirectory = $publicDirectory
+          $localCopy = Join-Path $acceptDirectory (Split-Path -Leaf $CertificatePath)
+          if ([System.IO.Path]::GetFullPath($localCopy) -ne [System.IO.Path]::GetFullPath($CertificatePath)) { Copy-Item -LiteralPath $CertificatePath -Destination $localCopy -Force; $CertificatePath = $localCopy }
+        }
+        $certReq = Invoke-PkiCertReq -ArgumentList @('-accept', '-q', $CertificatePath)
+        if ($certReq.ExitCode -ne 0) {
+          throw "certreq failed to associate the issued certificate with its machine key: $(($certReq.Output | Select-Object -Last 5) -join [Environment]::NewLine)"
+        }
         $installedCertificate = Get-Item -LiteralPath "Cert:\LocalMachine\My\$($publicCertificate.Thumbprint)" -ErrorAction Stop
       }
       if (-not $installedCertificate.HasPrivateKey -or $installedCertificate.PublicKey.Oid.Value -ne '1.2.840.113549.1.1.1') {
@@ -249,7 +340,7 @@ OID=1.3.6.1.5.5.7.3.3
         $null = New-Item -ItemType Directory -Path $priorArchiveDirectory -Force
         Copy-Item -LiteralPath $canonicalCertificatePath -Destination (Join-Path $priorArchiveDirectory 'CodeSigning.crt') -Force
       }
-      Copy-Item -LiteralPath $issuedCertificatePath -Destination $canonicalCertificatePath -Force
+      Copy-Item -LiteralPath $CertificatePath -Destination $canonicalCertificatePath -Force
 
       $publisherTrust = @(Install-PkiTrustCertificate -Path $canonicalCertificatePath `
           -CertificateRole TrustedPublisher -ComputerName $TrustedPublisherComputerName -Confirm:$false)
@@ -280,6 +371,7 @@ OID=1.3.6.1.5.5.7.3.3
       }
 
       [PSCustomObject]@{
+        Stage = $Stage
         OrganizationName = $OrganizationName
         Subject = $installedCertificate.Subject
         Issuer = $installedCertificate.Issuer
@@ -295,18 +387,17 @@ OID=1.3.6.1.5.5.7.3.3
         PrivateKeyExportable = $exportable
         PrivateKeyPath = $privateKeyAcl.PrivateKeyPath
         PrivateKeyReader = @($PrivateKeyReader)
-        RequestPath = $requestPath
+        RequestPath = $RequestPath
         PublicCertificatePath = $canonicalCertificatePath
         TrustedPublisher = @($publisherTrust)
         Resumed = $isResume
         Preview = $false
       }
     } catch {
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Code-signing certificate issuance failed: $($_.Exception.Message)"
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Code-signing certificate stage $Stage failed: $($_.Exception.Message)"
       throw
     } finally {
-      $rootSecret = $null
-      Remove-Item -LiteralPath $passphrasePath -Force -ErrorAction SilentlyContinue
+      if ($passphrase -and $passphrase.IsTransient) { Remove-PkiTransientPassphraseFile -Path $passphrase.Path }
     }
   }
 

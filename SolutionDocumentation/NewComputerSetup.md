@@ -827,7 +827,7 @@ junction selects the build that callers use:
 C:\Program Files\ATAP\Tools\SignTool\
   10.0.26100.9457\x64\signtool.exe
   10.0.28000.2957\x64\signtool.exe
-  current  ->  10.0.26100.9457
+  current  ->  10.0.28000.2957
 ```
 
 Callers pass `C:\Program Files\ATAP\Tools\SignTool\current\x64\signtool.exe`
@@ -844,7 +844,7 @@ The approved source is `Microsoft.Windows.SDK.BuildTools` from the official NuGe
 feed. [Package versions](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools)
 · [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 
-| Pin | `10.0.26100.9457` (`current`) | `10.0.28000.2957` |
+| Pin | `10.0.26100.9457` | `10.0.28000.2957` (`current`) |
 | --- | --- | --- |
 | Package SHA-256 | `4C2E0D85F3490E7F7C065C35B4C47FE913B1BC9627E9711AE349B2CDC7EDC791` | `B7163FC6F636172726D0985963E4F7F11C41AFE1C7FDFE78F8051877360ED696` |
 | Package SHA-512 (nuget.org catalog, Base64) | — | `PhfL6f1d9c2CXCD2fyQkwBBFR6/csgVxWDWDj/9uIY3PU5aUR3vtoAJn7HP1d/cMrHGQhuSH1FXHvaZIjOIajw==` |
@@ -855,8 +855,14 @@ feed. [Package versions](https://www.nuget.org/packages/Microsoft.Windows.SDK.Bu
 | Executable SHA-256 | `0D0189AF3356554A462C2A60D0D59F6006B68D743F5C0CC93C530B083706F075` | `C8AC2561B1E75031EE864CCA3FB2B4CD06630E3EEA42D86AB80A573BCF8B9472` |
 | Authenticode | `Valid`, Microsoft Corporation | `Valid`, Microsoft Corporation |
 
-Bill approved 2957 on 2026-11-29 for placement beside 9457. A signing route uses
-it only after that route approves it.
+Bill approved 2957 on 2026-11-29 for placement beside 9457. On the same day,
+UTAT022's `current` moved from 9457 to 2957. 9457 stays installed so the switch
+can be undone. A signing route uses a build only after that route approves it:
+
+| Signing route | Builds it accepts | Where that is set |
+| --- | --- | --- |
+| `Ace\Deployment\BoltOnRelease\Stage-SignBoltOn.ps1` (BoltOn and Core releases) | 10.0.26100.9457 and 10.0.28000.2957 | The approved table in `Ace\Deployment\BoltOnRelease\Resolve-ApprovedSignTool.ps1`, the single shared check that Stage-SignBoltOn dot-sources (Ace-wt-49 `3976f7f`) |
+| BuildMaster `ATAP.Utilities-CSharp` (`CSharpPackageAuthenticodeSigning.ps1`) | The single build named by the F03 record's `tool.signToolSha256` and `tool.productVersion` | The F03 record at `$AuthenticodeApprovalPath` |
 
 1. Download the package from
    `https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/<version>/microsoft.windows.sdk.buildtools.<version>.nupkg`
@@ -865,9 +871,11 @@ it only after that route approves it.
    instead. In an elevated session, create
    `C:\Program Files\ATAP\Tools\SignTool\<version>\x64`, copy the file there, and,
    on a new host, create the `current` junction:
-   `New-Item -ItemType Junction -Path 'C:\Program Files\ATAP\Tools\SignTool\current' -Target 'C:\Program Files\ATAP\Tools\SignTool\10.0.26100.9457'`.
+   `New-Item -ItemType Junction -Path 'C:\Program Files\ATAP\Tools\SignTool\current' -Target 'C:\Program Files\ATAP\Tools\SignTool\10.0.28000.2957'`.
    UTAT022 was placed on 2026-11-29 (evidence:
-   `D:\ATAPArtifacts\AgentWork\Sprint0017\SignToolDurableHome-20261129\Placement-Verification.json`).
+   `D:\ATAPArtifacts\AgentWork\Sprint0017\SignToolDurableHome-20261129\Placement-Verification.json`),
+   and its `current` was switched to 2957 the same day
+   (`Switch-10.0.26100.9457-To-10.0.28000.2957-Record.json` in the same folder).
 2. At each versioned path and through `current`, use `Get-Item -LiteralPath $signToolPath` to check size and
    `VersionInfo.ProductVersion` and `VersionInfo.FileVersion`. Require
    `Get-AuthenticodeSignature -LiteralPath $signToolPath` to report `Valid` with a
@@ -883,6 +891,24 @@ it only after that route approves it.
    run `Confirm-ParityChangeApplied -PeerHostName $sourceHost -EntryId $entryId -Status Verified`
    from the peer. `Invoke-ParityAudit` currently has no direct-download SignTool
    collector, so the journal and verified peer acknowledgement record this check.
+4. To move `current` to another installed build, use an elevated session. Only
+   switch when no signing run is in progress: a switch between two signing calls
+   of one release would sign its parts with different builds.
+   - Verify the target build's hash against its pin.
+   - Remove only the junction. `[IO.Directory]::Delete('C:\Program Files\ATAP\Tools\SignTool\current', $false)`
+     deletes the link and leaves the target folder alone; never use a
+     recursive delete here.
+   - Recreate the junction with `New-Item -ItemType Junction` pointing at
+     the new versioned folder.
+   - Verify the version, signature and hash through `current`. During the
+     moment when `current` does not exist, callers fail closed rather than
+     sign.
+   - Record a parity journal entry so the peer makes the same switch.
+   - Confirm that every signing route in the table above accepts the new
+     build. The BuildMaster route needs an F03 record naming it before its
+     next signed Prepare.
+   - To undo the switch, repeat the same steps with the previous build. Both
+     builds stay installed.
 
 ### 2.3.5 Install DBeaver Community (Windows development hosts)
 

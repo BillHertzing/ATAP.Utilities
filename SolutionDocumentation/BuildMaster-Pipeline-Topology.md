@@ -740,15 +740,19 @@ a new commit), and the new artifact starts from Experimental again.
    - ~~provision SignTool from `microsoft.windows.sdk.buildtools`~~ Done on
      UTAT022 on 2026-11-29. SignTool now lives at
      `C:\Program Files\ATAP\Tools\SignTool\current\x64\signtool.exe`
-     (`NewComputerSetup.md` §2.3.4), with `current` pointing at
-     10.0.26100.9457. `$SignToolPath` was changed to that path on 2026-11-29
-     (Bill). Before that it held a Sprint 0017 AgentWork copy,
-     `BoltOnFoundationRelease-20261128\SignTool\signtool.exe`. A test signing
-     with Foundation 3B5E16C0 through `current` passed. UTAT01 placement is
-     pending (parity journal entry `1fb90976-f3a1-44a5-93c8-cc1970df77dd`);
+     (`NewComputerSetup.md` §2.3.4). `current` pointed at 10.0.26100.9457,
+     then was moved to 10.0.28000.2957 the same day. Test signings with
+     Foundation 3B5E16C0 through `current` passed with both builds.
+     `$SignToolPath` was changed to that path on 2026-11-29 (Bill). Before
+     that it held a Sprint 0017 AgentWork copy,
+     `BoltOnFoundationRelease-20261128\SignTool\signtool.exe`. UTAT01
+     placement and switch are pending (parity journal entries
+     `1fb90976-f3a1-44a5-93c8-cc1970df77dd` and
+     `c32da9ad-4e8e-4fc8-8249-c9061ff3006b`);
    - record a new F03 signing authorization that names the BoltOn packages.
-     Its `tool` block must name the build behind `current` (version and
-     executable SHA-256).
+     Its `tool` block must name the build behind `current`. Today that is
+     `Microsoft.Windows.SDK.BuildTools` 10.0.28000.2957, x64,
+     `signToolSha256` `C8AC2561B1E75031EE864CCA3FB2B4CD06630E3EEA42D86AB80A573BCF8B9472`.
 3. **The runner SecretName defaults have no host suffix.** The C#, Database,
    PowerShell and both ReleaseBundle runners default `-ProGetApiKeySecretName`
    to the suffixless `ProGet.BuildMaster.API.Key`, and they do not call

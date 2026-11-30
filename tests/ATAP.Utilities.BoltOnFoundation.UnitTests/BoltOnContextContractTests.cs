@@ -12,8 +12,8 @@ namespace ATAP.Utilities.BoltOnFoundation.UnitTests;
 
 /// <summary>
 /// Pins <see cref="IBoltOnContext"/> as of Interfaces 0.1.2. The host implements it and every BoltOn reads it, so its
-/// members are a binary contract. 0.1.2 adds the tier members of Installer plan D18 (draft 7, section 14.5); the 0.1.1
-/// members are unchanged, so a BoltOn built against 0.1.1 still binds.
+/// members are a binary contract. 0.1.2 adds the tier members of Installer plan D18 (draft 8, design section 15.4); the
+/// 0.1.1 members are unchanged, so a BoltOn built against 0.1.1 still binds.
 /// </summary>
 public class BoltOnContextContractTests
 {

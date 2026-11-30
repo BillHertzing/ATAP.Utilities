@@ -33,26 +33,38 @@ container, bound to that BoltOn's product.
 - `ReleaseAsync` tells the host the BoltOn has recorded an `Acknowledged` or
   `RefusedFinal` outcome, so the host can delete the batch.
 
-Refusals and throttling are returned as outcomes, never thrown. A BoltOn that
-uses the upload declares host range `[0.1.2,0.2.0)`.
+Refusals and throttling are returned as outcomes, never thrown.
 
 ## Tier settings (Interfaces 0.1.2)
 
-`IBoltOnContext` gains three members, filled by the host from the tier file the
-Ace Outpost Installer writes (`AceOutpost.Tier.json`):
+`IBoltOnContext` gains three members:
 
 - `TierServiceName`: the tier's Windows service name, for example
-  `AceOutpostServiceExpWhertzing`.
+  `AceOutpostServiceExpWhertzing`, from the tier file the Ace Outpost Installer
+  writes (`AceOutpost.Tier.json`).
 - `TierAccountName`: the bare SAM name of the tier's local service account, for
-  example `SvcAOExpWhertzing`. It is a name only; no password or secret name.
-- `BoltOnSettings`: only this BoltOn's entry from the tier row's
-  `boltOnSettings`, for example `Port` for the AI Proxy. It is empty, not null,
-  when the row has no entry for the product.
+  example `SvcAOExpWhertzing`, from the same tier file. It is a name only; no
+  password or secret name.
+- `BoltOnSettings`: this BoltOn's settings for the running tier, from the
+  BoltOn's own `TierSetting(TierKey, Name, Value)` table, for example `Port` for
+  the AI Proxy. The rows are seed data in the BoltOn's own migrations. The host
+  selects the rows for the tier name, or, when there are none, the rows for the
+  tier's channel.
+  - A BoltOn whose store has no `TierSetting` table gets empty settings and
+    starts.
+  - A BoltOn whose table has no row for the tier name or the channel is not
+    started, and the host logs the reason.
 
-0.1.2 only adds members, and the 0.1.1 members are unchanged, so a BoltOn that
-declares `[0.1.1,0.2.0)` still loads. A BoltOn that reads the new members
-declares `[0.1.2,0.2.0)`. The host decides compatibility from that range;
-`IBoltOnDescriptor.RequiredHostContractVersion` is not used for this and stays 1.
+## Compatibility
+
+No host-contract version number is used. A BoltOn's compatibility with the host
+comes from the exact versions the release sidecars pin, which were released and
+tested together, and the .NET loader still refuses a BoltOn built against an
+incompatible Interfaces assembly. 0.1.2 only adds members, and the 0.1.1
+members are unchanged, so a BoltOn built against 0.1.1 still loads.
+`IBoltOnDescriptor.RequiredHostContractVersion` is not used for compatibility;
+its removal is a separate change made together with every implementation and
+reader.
 
 ## What a BoltOn is
 

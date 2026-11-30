@@ -29,8 +29,7 @@ public interface IBoltOnContext
 
   /// <summary>
   /// Gets the Windows service name of the tier the host runs in, for example <c>AceOutpostServiceExpWhertzing</c>,
-  /// from the Installer-written tier file. Added in Interfaces 0.1.2; a BoltOn that reads it declares host range
-  /// <c>[0.1.2,0.2.0)</c>.
+  /// from the Installer-written tier file. Added in Interfaces 0.1.2.
   /// </summary>
   string TierServiceName { get; }
 
@@ -42,10 +41,13 @@ public interface IBoltOnContext
   string TierAccountName { get; }
 
   /// <summary>
-  /// Gets this BoltOn's tier settings: only the tier row's <c>boltOnSettings."&lt;productCode&gt;"</c> object for this
-  /// BoltOn's product, for example <c>Port</c> for the AI Proxy. Other BoltOns' settings are absent. Empty, never
-  /// null, when the tier row has no entry for this product; the BoltOn decides whether a missing value is an error.
-  /// Added in Interfaces 0.1.2.
+  /// Gets this BoltOn's settings for the running tier, as <c>Name</c>/<c>Value</c> pairs from this BoltOn's own
+  /// <c>TierSetting(TierKey, Name, Value)</c> table, for example <c>Port</c> for the AI Proxy. The rows are seed data
+  /// in the BoltOn's own migrations. The host selects the rows whose <c>TierKey</c> equals the tier name; when there are
+  /// none, it selects the rows whose <c>TierKey</c> equals the tier's channel. Other BoltOns' settings are absent.
+  /// Never null. A BoltOn whose store has no <c>TierSetting</c> table gets an empty value and starts. A BoltOn whose
+  /// table has no row for the tier name or the channel is not started, and the host logs the reason. The BoltOn
+  /// decides whether a missing name is an error. Added in Interfaces 0.1.2.
   /// </summary>
   IConfiguration BoltOnSettings { get; }
 }

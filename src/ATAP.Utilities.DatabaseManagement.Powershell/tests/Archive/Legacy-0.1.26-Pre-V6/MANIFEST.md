@@ -38,3 +38,23 @@ The `ExactTarget` contexts `UNIT1745 organization predecessor route` and `V140 b
 were removed in place from that file; they routed pre-V6 V140/V150/V170/V210 histories. Their
 V6 equivalents (admitted baselines, refused histories, Plain/BeforeAfter boundaries) are in
 `Invoke-FlywayRehearsal.ContractChain.Tests.ps1`.
+
+## Pre-V6 verifiers and LF021 release gate retired (2026-11-29)
+
+Retired on Bill's direction (2026-11-29: "retire the four pre-V6 AceCommander verifier files
+together with the old 0.1.21-only release gate"). They were deleted rather than archived here,
+because none of them is a DatabaseManagement test; git history keeps them at commit `8e81347cb`.
+
+- The `Database/Verify/AceCommander/` folder: `Verify_Login_V00160_ExactCatalog.sql`,
+  `Verify_Decrypt_V00170_ExactCatalog.sql`, `Verify_Organization_V00210.sql`,
+  `Verify_AceCommanderRole_V00220.sql`, `AceCommanderRole.Contract.json` and
+  `Read-AceCommanderTierPostState.ps1`. Every one names a pre-V6 migration, and the V6 contract
+  refuses pre-V6 histories permanently.
+- From `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/`: `DatabasePackageLFReleaseGate.ps1`,
+  `DatabaseChangePackage-LF021-Gated.pipeline.json` and the six `DatabaseLF021-*.otter` plans.
+  The stage runner `Invoke-DatabasePackageBuildMasterStage.ps1` lost its `LFReleasePhase`,
+  `LFReleaseApprovalPath` and `LFReleaseApprovalSha256` parameters and the gate calls. Its run-context
+  sweep is now always 14 days. `DatabasePackage-5Stage.Tests.ps1` replaced the `LF021NoPrune` cases
+  with `RunContextRetention` cases.
+- BuildMaster server items (the LF021 pipeline and plans registered on the server) were not changed.
+  Removing them needs Bill's separate approval.

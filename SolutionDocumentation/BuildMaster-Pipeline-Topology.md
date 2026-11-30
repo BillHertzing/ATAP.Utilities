@@ -48,7 +48,6 @@ groups the pipelines by family instead of giving a count that goes stale.
 | C# package | `CSharpPackage-5Stage` | Experimental > Development > Integration > QA > Production | C# NuGet package | `nuget-experimental`, `nuget-development`, `nuget-integration`, `nuget-qa`, `nuget-stable` |
 | PowerShell module | `PowerShellModule-5Stage` | the five tiers | PowerShellGet module | `powershellget-experimental` ... `powershellget-stable` |
 | Database change package | `DatabaseChangePackage-5Stage` | the five tiers | Database change-unit NuGet package | `database-experimental` ... `database-stable` |
-| Database change package (gated) | `DatabaseChangePackage-LF021-Gated` | CaptureArtifact, then the five tiers | Database change-unit package with an LF-021 capture gate | `database-*` |
 | Release bundle | `ReleaseBundle-6Stage` | the five tiers. The name is historical: the Distribution stage is on hold (D-06) | Release Bundle (Universal Package) | `releasebundle-experimental` ... `releasebundle-production` |
 | Application build | `ApplicationBuild-1Stage` | Build | Ace application build output | none |
 | Application release | `AceCommander-ApplicationRelease-5Stage`, `AceOutpost-ApplicationRelease-5Stage` | the five tiers | Ace Commander or Ace Outpost application release | per the application release runner |
@@ -117,7 +116,7 @@ pipelines map to canonical `.otter` files and BuildMaster Applications as:
 | C# Package        | `CSharpPackage-5Stage.otter`         | `ATAP.Utilities-CSharp`                         | `nuget-stable`             | Shared plan; package identity is supplied per build by repository monitors or manual build variables. C# pipelines run `Build\Invoke-RepoHealthGate.ps1` after restore and before pack/publish, then use stable Visual Studio Build Tools 2026 MSBuild 18.8+ with SDK-resolved NuGet Pack 7.8+, a Git-derived deterministic timestamp, and a two-pack hash gate. |
 | PowerShell Module | `PowerShellModule-5Stage.otter`      | `ATAP.Utilities-PowerShell`                     | `powershellget-stable`     | Shared application for ATAP.Utilities PowerShell modules; `$ModuleName`/`$PackageName` identify the module per build.           |
 | Release Bundle    | `ReleaseBundle-6Stage.otter`         | `AceCommander-ReleaseBundle`                    | `releasebundle-production` | Per D-06, BuildMaster Pipeline must NOT include the `Distribution` stage; terminates at Production. Chocolatey/WinGet deferred. |
-| Database Package  | `DatabaseChangePackage-5Stage.otter`, `DatabaseLF021-*.otter` | `ATAPUtilitiesDatabase`  | `database-stable`          | Shared plan per V4-E. `$DatabaseApplication` and `$DatabaseStream` Application Variables identify the app and stream.           |
+| Database Package  | `DatabaseChangePackage-5Stage.otter` | `ATAPUtilitiesDatabase`  | `database-stable`          | Shared plan per V4-E. `$DatabaseApplication` and `$DatabaseStream` Application Variables identify the app and stream.           |
 | Application Build | `ApplicationBuild-1Stage.otter`      | `AceCommander-Build`, `AceOutpost-Build`        | none                       | Builds the Ace application from the Ace sprint worktree with BuildTooling from the ATAP.Utilities sprint worktree.              |
 | Application Release | `AceCommander-ApplicationRelease.otter`, `AceOutpost-ApplicationRelease.otter` | `AceOutpost-ApplicationRelease`; `AceCommander` (presumed: it holds only `SourcePath`, and its role was not verified on 2026-11-19) | per runner | Runs `Invoke-ApplicationReleaseStage.ps1`. |
 
@@ -277,7 +276,7 @@ The live catalog on UTAT022, read through the API on 2026-11-19:
 | --- | --- | --- |
 | `ATAP.Utilities-CSharp` | `global::CSharpPackage-5Stage` | Every ATAP.Utilities NuGet package, one release per package (§1.1) |
 | `ATAP.Utilities-PowerShell` | `global::PowerShellModule-5Stage` | Every ATAP.Utilities PowerShell module. `$ModuleName` identifies the module per build |
-| `ATAPUtilitiesDatabase` | `global::DatabaseChangePackage-5Stage` or `global::DatabaseChangePackage-LF021-Gated` | ATAP.Utilities database change units |
+| `ATAPUtilitiesDatabase` | `global::DatabaseChangePackage-5Stage` or `global::DatabaseChangePackage-LF021-Gated` | ATAP.Utilities database change units. The LF021 pipeline and plans were retired from source on 2026-11-29; their server registration stays until Bill approves removing it |
 | `AceCommander-ReleaseBundle` | `global::ReleaseBundle-6Stage` | The Ace Commander installer bundle |
 | `AceCommander-Build`, `AceOutpost-Build` | `global::ApplicationBuild-1Stage` | Ace application builds |
 | `AceOutpost-ApplicationRelease`, `AceCommander` | `global::AceOutpost-ApplicationRelease-5Stage`, `global::AceCommander-ApplicationRelease-5Stage` | Ace application releases |
@@ -420,7 +419,6 @@ Plans/
 ├── CSharpPackage-5Stage.otter                       # thin runner; calls the C# stage runner
 ├── PowerShellModule-5Stage.otter
 ├── DatabaseChangePackage-5Stage.otter
-├── DatabaseLF021-*.otter                            # LF-021 gated database plans
 ├── ReleaseBundle-6Stage.otter                       # five tiers; Distribution on hold (D-06)
 ├── ApplicationBuild-1Stage.otter
 ├── AceCommander-ApplicationRelease.otter
@@ -428,7 +426,6 @@ Plans/
 └── *.pipeline.json                                  # one pipeline definition per family (see §1):
                                                      #   CSharpPackage-5Stage, PowerShellModule-5Stage,
                                                      #   DatabaseChangePackage-5Stage,
-                                                     #   DatabaseChangePackage-LF021-Gated,
                                                      #   ReleaseBundle-6Stage, ApplicationBuild-1Stage,
                                                      #   AceCommander-ApplicationRelease-5Stage,
                                                      #   AceOutpost-ApplicationRelease-5Stage

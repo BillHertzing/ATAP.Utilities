@@ -17,6 +17,9 @@ by BuildMaster or applied to any tier. Promotion past Experimental needs Bill.
   verifier `V6/Verify_V6_OperationalData_V00037.sql`), and admitted baselines `empty`, `00034` and
   `00037`.
 - No grant to `SvcAceOutpost` (Bill, 2026-11-29); the verifier asserts that principal is absent.
+- Retired the pre-V6 verifiers under `Database/Verify/AceCommander/` (V00160, V00170, V00210, V00220, the
+  AceCommander role contract and its tier post-state reader) together with the 0.1.21-only LF021 release gate
+  (Bill, 2026-11-29). They were not part of the package; git history keeps them.
 - Compile-tested on a throwaway clone of the DEVWHERTZING 00034 database (Run 07, on these exact
   bytes): migrate 00034 to 00037, the Before and After verifier phases, and every gateway outcome
   including refusals 63440-63449.

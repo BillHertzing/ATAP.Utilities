@@ -17,7 +17,8 @@ function Register-PkiCrlPublisher {
   .PARAMETER RunAsAccount
   Local account that runs the publisher.
   .PARAMETER PasswordSecretName
-  SecretName of that account's password.
+  SecretName of that account's password. Default: <account>.<host>, lower-case host, following the
+  Bitwarden service-account convention (for example SvcPkiPublisher.utat022).
   .PARAMETER SecretStoreType
   Secret store selector passed to Get-SecretATAP.
   .PARAMETER DailyAt
@@ -49,7 +50,7 @@ function Register-PkiCrlPublisher {
   [OutputType([PSCustomObject])]
   param(
     [ValidatePattern('^[A-Za-z0-9._\\-]+$')] [string] $RunAsAccount = 'SvcPkiPublisher',
-    [ValidateNotNullOrEmpty()] [string] $PasswordSecretName = 'Windows.ServiceAccount.PkiPublisher.Password',
+    [string] $PasswordSecretName,
     [ValidateNotNullOrEmpty()] [string] $SecretStoreType = 'BitwardenSecretsManager',
     [ValidatePattern('^\d{2}:\d{2}$')] [string] $DailyAt = '03:15',
     [switch] $ForwardOnly,
@@ -87,6 +88,11 @@ function Register-PkiCrlPublisher {
     $commandParts += @('-Confirm:$false', '| Out-Null')
     $command = $commandParts -join ' '
     $account = if ($RunAsAccount -match '\\') { $RunAsAccount } else { "$env:COMPUTERNAME\$RunAsAccount" }
+    if ([string]::IsNullOrWhiteSpace($PasswordSecretName)) {
+      $accountHost, $accountLeaf = $account -split '\\', 2
+      if ($accountHost -eq '.') { $accountHost = $env:COMPUTERNAME }
+      $PasswordSecretName = "$accountLeaf.$($accountHost.ToLowerInvariant())"
+    }
   }
   process {
     Initialize-PkiEventSource

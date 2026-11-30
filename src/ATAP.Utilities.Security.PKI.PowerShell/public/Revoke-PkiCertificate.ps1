@@ -44,7 +44,7 @@ function Revoke-PkiCertificate {
   .OUTPUTS
   System.Management.Automation.PSCustomObject
   .EXAMPLE
-  Revoke-PkiCertificate -ConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\ca.cnf' -CertificatePath '.\old-server.crt' -Reason superseded -PassPhraseSecretName 'PKI.IssuingCA.Passphrase.ATAPFoundation.R2-1' -Publish -FlushHost 'utat022', 'utat01'
+  Revoke-PkiCertificate -ConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\ca.cnf' -CertificatePath '.\old-server.crt' -Reason superseded -PassPhraseSecretName 'PKI.IssuingCA.Passphrase.ATAPFoundation.A' -Publish -FlushHost 'utat022', 'utat01'
   .NOTES
   Revoking a live certificate is a HITL step.
   .LINK

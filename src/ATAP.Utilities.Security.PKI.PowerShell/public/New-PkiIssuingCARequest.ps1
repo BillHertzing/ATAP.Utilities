@@ -17,7 +17,7 @@ function New-PkiIssuingCARequest {
   .PARAMETER CertificateRequestPath
   Destination of the CSR.
   .PARAMETER PassPhraseSecretName
-  SecretName of the issuing-CA passphrase (for example PKI.IssuingCA.Passphrase.ATAPFoundation.R2-1).
+  SecretName of the issuing-CA passphrase (for example PKI.IssuingCA.Passphrase.ATAPFoundation.A).
   .PARAMETER SecretStoreType
   Secret store selector passed to Get-SecretATAP.
   .PARAMETER EncryptionKeyPassPhrasePath
@@ -31,7 +31,7 @@ function New-PkiIssuingCARequest {
   .OUTPUTS
   System.Management.Automation.PSCustomObject with the key and CSR paths and the CSR SHA-256.
   .EXAMPLE
-  New-PkiIssuingCARequest -DistinguishedNameHash (New-DistinguishedNameHash -CN 'ATAP Foundation Issuing CA R2-1' -O 'ATAP Foundation' -C 'US') -EncryptedPrivateKeyPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\private\issuing-r2-1.key.pem' -CertificateRequestPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\issuing-r2-1.csr' -PassPhraseSecretName 'PKI.IssuingCA.Passphrase.ATAPFoundation.R2-1'
+  New-PkiIssuingCARequest -DistinguishedNameHash (New-DistinguishedNameHash -CN 'ATAP Foundation Issuing CA R2-1' -O 'ATAP Foundation' -C 'US') -EncryptedPrivateKeyPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\private\issuing-r2-1.key.pem' -CertificateRequestPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\issuing-r2-1.csr' -PassPhraseSecretName 'PKI.IssuingCA.Passphrase.ATAPFoundation.A'
   .NOTES
   Creating a live issuing-CA key is a HITL step (implementation plan L-4).
   .LINK

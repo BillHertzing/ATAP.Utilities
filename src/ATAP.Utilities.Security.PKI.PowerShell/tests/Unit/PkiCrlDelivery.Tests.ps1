@@ -338,7 +338,7 @@ Describe 'Registration functions (WhatIf and mocks only)' -Tag 'Unit' {
     Mock -ModuleName $script:ModuleName Remove-NetFirewallRule { }
     Mock -ModuleName $script:ModuleName Invoke-PkiNetsh { [PSCustomObject]@{ ExitCode = 0; Output = @() } }
     Mock -ModuleName $script:ModuleName Set-Acl { }
-    Mock -ModuleName $script:ModuleName Get-SecretATAP { 'synthetic-account-password' }
+    Mock -ModuleName $script:ModuleName Get-SecretATAP { if ($SecretField -eq 'username') { $env:USERNAME } else { 'synthetic-account-password' } }
   }
 
   It 'Register-PkiCrlServer -WhatIf shows the whole plan and changes nothing' {
@@ -366,7 +366,7 @@ Describe 'Registration functions (WhatIf and mocks only)' -Tag 'Unit' {
       $TaskPath -eq '\ATAP\PKI\' -and $TaskName -eq 'CrlServer' -and $User -eq "$env:COMPUTERNAME\$env:USERNAME" -and $Password -eq 'synthetic-account-password' -and
       $Action.Arguments -match 'Start-PkiCrlServer' -and $Action.Arguments -notmatch '-NoProfile' -and @($Trigger).Count -eq 1
     }
-    Should -Invoke -ModuleName $script:ModuleName Get-SecretATAP -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'Windows.ServiceAccount.PkiCrlServer.Password' }
+    Should -Invoke -ModuleName $script:ModuleName Get-SecretATAP -Times 2 -Exactly -ParameterFilter { $SecretName -eq "$env:USERNAME.$($env:COMPUTERNAME.ToLowerInvariant())" }
   }
 
   It 'Register-PkiCrlServer leaves a matching task unchanged' {
@@ -380,6 +380,34 @@ Describe 'Registration functions (WhatIf and mocks only)' -Tag 'Unit' {
     }
     $task = Register-PkiCrlServer -Port 80 -PublishPath (Join-Path $TestDrive 'reg-same') -RunAsAccount $env:USERNAME -Confirm:$false | Where-Object Item -eq 'ScheduledTask'
     $task.Status | Should -Be 'Unchanged'
+    Should -Invoke -ModuleName $script:ModuleName Register-ScheduledTask -Times 0
+  }
+
+  It 'Register-PkiCrlServer registers nothing when the service-login secret names another account' {
+    Mock -ModuleName $script:ModuleName Get-SecretATAP { if ($SecretField -eq 'username') { 'SvcSomeoneElse' } else { 'synthetic-account-password' } }
+    { Register-PkiCrlServer -Port 80 -PublishPath (Join-Path $TestDrive 'reg-wronguser') -RunAsAccount $env:USERNAME -Confirm:$false } |
+      Should -Throw '*names a different account*'
+    $err = $null; try { Register-PkiCrlServer -Port 80 -PublishPath (Join-Path $TestDrive 'reg-wronguser2') -RunAsAccount $env:USERNAME -Confirm:$false } catch { $err = $_.Exception.Message }
+    $err | Should -Not -BeLike '*SvcSomeoneElse*'
+    Should -Invoke -ModuleName $script:ModuleName Register-ScheduledTask -Times 0
+  }
+
+  It 'Register-PkiCrlServer registers nothing and does not echo a secret that is not service-login JSON' {
+    Mock -ModuleName $script:ModuleName Get-SecretATAP { 'synthetic-plain-value' }
+    $failure = $null
+    try { Register-PkiCrlServer -Port 80 -PublishPath (Join-Path $TestDrive 'reg-plain') -RunAsAccount $env:USERNAME -Confirm:$false } catch { $failure = $_.Exception.Message }
+    $failure | Should -BeLike '*is not a service-login JSON object*'
+    $failure | Should -Not -BeLike '*synthetic-plain-value*'
+    Should -Invoke -ModuleName $script:ModuleName Register-ScheduledTask -Times 0
+  }
+
+  It 'Register-PkiCrlServer registers nothing when the service-login JSON lacks a username' {
+    # Get-SecretATAP returns the raw value when the requested field is missing.
+    Mock -ModuleName $script:ModuleName Get-SecretATAP { if ($SecretField -eq 'username') { '{"password":"synthetic-account-password"}' } else { 'synthetic-account-password' } }
+    $failure = $null
+    try { Register-PkiCrlServer -Port 80 -PublishPath (Join-Path $TestDrive 'reg-nouser') -RunAsAccount $env:USERNAME -Confirm:$false } catch { $failure = $_.Exception.Message }
+    $failure | Should -BeLike '*is not a service-login JSON object*'
+    $failure | Should -Not -BeLike '*synthetic-account-password*'
     Should -Invoke -ModuleName $script:ModuleName Register-ScheduledTask -Times 0
   }
 
@@ -410,6 +438,15 @@ Describe 'Registration functions (WhatIf and mocks only)' -Tag 'Unit' {
     Should -Invoke -ModuleName $script:ModuleName Register-ScheduledTask -Times 0
   }
 
+  It 'Register-PkiCrlServer uses an explicit -PasswordSecretName unchanged' {
+    $null = @(Register-PkiCrlServer -Port 80 -PublishPath (Join-Path $TestDrive 'reg-explicit') -RunAsAccount $env:USERNAME -PasswordSecretName 'SvcPkiCrlServer.otherhost' -Confirm:$false)
+    Should -Invoke -ModuleName $script:ModuleName Get-SecretATAP -Times 2 -Exactly -ParameterFilter { $SecretName -eq 'SvcPkiCrlServer.otherhost' }
+  }
+
+  It 'Register-PkiCrlPublisher defaults the password SecretName to the account name dot the lower-case host name' {
+    $null = @(Register-PkiCrlPublisher -RunAsAccount ".\$env:USERNAME" -Confirm:$false)
+    Should -Invoke -ModuleName $script:ModuleName Get-SecretATAP -Times 2 -Exactly -ParameterFilter { $SecretName -eq "$env:USERNAME.$($env:COMPUTERNAME.ToLowerInvariant())" }
+  }
   It 'Register-PkiCrlPublisher refuses a path with a quote' {
     { Register-PkiCrlPublisher -MirrorPath "C:\bad'path" -WhatIf } | Should -Throw '*quote*'
   }

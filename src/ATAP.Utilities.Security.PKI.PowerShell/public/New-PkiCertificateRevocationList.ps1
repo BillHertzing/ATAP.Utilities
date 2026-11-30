@@ -23,7 +23,7 @@ function New-PkiCertificateRevocationList {
   .OUTPUTS
   System.Management.Automation.PSCustomObject (the Test-PkiCertificateRevocationList result plus OrganizationToken and CaFileStem).
   .EXAMPLE
-  New-PkiCertificateRevocationList -ConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\ca.cnf' -PassPhraseSecretName 'PKI.IssuingCA.Passphrase.ATAPFoundation.R2-1'
+  New-PkiCertificateRevocationList -ConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\foundation\issuing-r2-1\ca.cnf' -PassPhraseSecretName 'PKI.IssuingCA.Passphrase.ATAPFoundation.A'
   .NOTES
   Signing a live CA's CRL is part of the publisher's scheduled work or a HITL step (plan L-7).
   .LINK

@@ -12,7 +12,9 @@ function Set-PkiScheduledTask {
   Unchanged and is not touched. Otherwise it is replaced.
 
   A password-logon principal needs the account password, resolved by SecretName through
-  Get-SecretATAP at the point of registration and never stored or logged. Built-in service
+  Get-SecretATAP at the point of registration and never stored or logged. The secret value is
+  the service-login JSON {"username":"<account>","password":"<password>"}; its username must
+  match the run-as account (any DOMAIN\ or HOST\ prefix is ignored), or nothing is registered. Built-in service
   accounts (NT AUTHORITY\...) need none.
   .OUTPUTS
   System.Management.Automation.PSCustomObject with TaskPath, TaskName, Status and Definition.
@@ -93,12 +95,27 @@ function Set-PkiScheduledTask {
       $register.Principal = New-ScheduledTaskPrincipal -UserId $RunAsAccount -LogonType ServiceAccount -RunLevel Limited
       $null = Register-ScheduledTask @register
     } else {
-      $password = Get-SecretATAP -SecretName $PasswordSecretName -SecretStoreType $SecretStoreType -ErrorAction Stop
+      # Service-login secrets hold {"username":"<account>","password":"<password>"}. Get-SecretATAP
+      # returns one JSON field per call and the raw value when the field is missing, so a value that
+      # is not that JSON comes back identical (or as raw JSON) from both calls. Errors never include
+      # anything read from the secret.
+      $secretUser = $null
+      $secretPassword = $null
       try {
-        if ([string]::IsNullOrWhiteSpace([string]$password)) { throw "Secret '$PasswordSecretName' resolved to an empty value." }
-        $null = Register-ScheduledTask @register -User $RunAsAccount -Password ([string]$password) -RunLevel Limited
+        $secretUser = [string](Get-SecretATAP -SecretName $PasswordSecretName -SecretField 'username' -SecretStoreType $SecretStoreType -ErrorAction Stop)
+        $secretPassword = [string](Get-SecretATAP -SecretName $PasswordSecretName -SecretField 'password' -SecretStoreType $SecretStoreType -ErrorAction Stop)
+        if ([string]::IsNullOrWhiteSpace($secretUser) -or [string]::IsNullOrWhiteSpace($secretPassword) -or
+          $secretUser -ceq $secretPassword -or $secretUser.TrimStart().StartsWith('{') -or $secretPassword.TrimStart().StartsWith('{')) {
+          throw "Secret '$PasswordSecretName' is not a service-login JSON object with non-empty 'username' and 'password'; nothing was registered."
+        }
+        $accountLeaf = ($RunAsAccount -split '\\')[-1]
+        if (($secretUser -split '\\')[-1] -ne $accountLeaf) {
+          throw "Secret '$PasswordSecretName' names a different account than '$accountLeaf'; nothing was registered."
+        }
+        $null = Register-ScheduledTask @register -User $RunAsAccount -Password $secretPassword -RunLevel Limited
       } finally {
-        $password = $null
+        $secretUser = $null
+        $secretPassword = $null
       }
     }
     $result.Status = if ($existing) { 'Replaced' } else { 'Created' }

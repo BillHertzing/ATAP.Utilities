@@ -19,7 +19,8 @@ function Register-PkiCrlServer {
   .PARAMETER RunAsAccount
   Local account that runs the server.
   .PARAMETER PasswordSecretName
-  SecretName of that account's password.
+  SecretName of that account's password. Default: <account>.<host>, lower-case host, following the
+  Bitwarden service-account convention (for example SvcPkiCrlServer.utat022).
   .PARAMETER SecretStoreType
   Secret store selector passed to Get-SecretATAP.
   .PARAMETER Port
@@ -47,7 +48,7 @@ function Register-PkiCrlServer {
   [OutputType([PSCustomObject])]
   param(
     [ValidatePattern('^[A-Za-z0-9._\\-]+$')] [string] $RunAsAccount = 'SvcPkiCrlServer',
-    [ValidateNotNullOrEmpty()] [string] $PasswordSecretName = 'Windows.ServiceAccount.PkiCrlServer.Password',
+    [string] $PasswordSecretName,
     [ValidateNotNullOrEmpty()] [string] $SecretStoreType = 'BitwardenSecretsManager',
     [ValidateRange(1, 65535)] [int] $Port,
     [string] $PublishPath,
@@ -74,6 +75,11 @@ function Register-PkiCrlServer {
     }
     $url = "http://+:$listenPort/pki/"
     $account = if ($RunAsAccount -match '\\') { $RunAsAccount } else { "$env:COMPUTERNAME\$RunAsAccount" }
+    if ([string]::IsNullOrWhiteSpace($PasswordSecretName)) {
+      $accountHost, $accountLeaf = $account -split '\\', 2
+      if ($accountHost -eq '.') { $accountHost = $env:COMPUTERNAME }
+      $PasswordSecretName = "$accountLeaf.$($accountHost.ToLowerInvariant())"
+    }
     $record = { param([string] $Item, [string] $Status, [string] $Detail) [PSCustomObject]@{ Item = $Item; Status = $Status; Detail = $Detail } }
     if (-not $WhatIfPreference) {
       try {

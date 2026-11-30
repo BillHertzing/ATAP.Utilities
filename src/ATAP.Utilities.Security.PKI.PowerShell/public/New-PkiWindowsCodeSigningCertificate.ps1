@@ -75,7 +75,7 @@ function New-PkiWindowsCodeSigningCertificate {
   .EXAMPLE
   New-PkiWindowsCodeSigningCertificate -Stage Request -OrganizationName 'Example Organization' -CodeSigningRootPath 'C:\ProgramData\ATAP\PKI\CodeSigning\example'
   .EXAMPLE
-  New-PkiWindowsCodeSigningCertificate -Stage Sign -CAConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\example\issuing-r2-1\ca.cnf' -CAPassphraseSecretName 'PKI.IssuingCA.Passphrase.Example.R2-1' -RequestPath '.\CodeSigning.csr' -CertificatePath '.\CodeSigning.crt'
+  New-PkiWindowsCodeSigningCertificate -Stage Sign -CAConfigurationPath 'C:\ProgramData\ATAP\PKI\CA\example\issuing-r2-1\ca.cnf' -CAPassphraseSecretName 'PKI.IssuingCA.Passphrase.Example.A' -RequestPath '.\CodeSigning.csr' -CertificatePath '.\CodeSigning.crt'
   .EXAMPLE
   New-PkiWindowsCodeSigningCertificate -Stage Accept -CodeSigningRootPath 'C:\ProgramData\ATAP\PKI\CodeSigning\example' -CertificatePath '.\CodeSigning.crt' -PrivateKeyReader 'SvcBuild' -TrustedPublisherComputerName 'host01', 'host02' -WhatIf
   .NOTES

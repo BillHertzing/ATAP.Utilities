@@ -2,6 +2,40 @@
 
 ## sprint-0017
 
+- **0.1.29** — Seedless packages deploy; `DatabaseProvisioning -Force` honors `-WhatIf`;
+  package rehearsal works from source and from the installed module.
+  - **Empty seeds folder** (`b45476efd`). A zip cannot hold an empty folder, so a database
+    package with no seed files (the V6 ATAPUtilities.Database 0.1.29 package) expands without
+    `db\seeds`. `Invoke-DatabasePackageRehearsal` refused it, and `Invoke-Flyway` refused the
+    missing data path, which failed Experimental deployment 23092 before any change. When the
+    manifest lists no seed files, the rehearsal (in a folder it expanded itself) and the
+    BuildMaster apply helper now create an empty `db\seeds` in the disposable expanded folder. A
+    manifest that lists seeds, or a caller-supplied package folder, still fails. Deployment 23094
+    then succeeded with the same package bytes.
+  - **AUTO_CLOSE off** (`bf10c83f1`). Created and restored databases, including rehearsal clones,
+    are set to `AUTO_CLOSE OFF` and read back.
+  - **`DatabaseProvisioning -Force`** (`d9d75e9c8`). BEGIN dropped the database and recursively
+    deleted the data and log folders outside ShouldProcess, so `-WhatIf -Force` destroyed them.
+    BEGIN now only validates. The drop, folder removal and folder creation run once in PROCESS,
+    each behind ShouldProcess; if any is skipped, no provisioning script runs
+    (`PreparationSkipped`). Even with `-Force`, a drive root or a folder holding another
+    database's `.mdf`/`.ndf`/`.ldf` files is refused. The DROP escapes `]` in the name.
+  - **Rehearsal usability** (`8e81347cb`).
+    - Dependencies bind to the sibling source when run from source, and to the same module
+      build (name, version and ModuleBase) when run from an installed module, which ships no
+      `.ps1` files. Any other copy is refused, so contract mode never runs a stale
+      `Invoke-Flyway`. Before, an `Import-Module` of the source module was refused, and an
+      installed copy failed looking for `private\*.ps1` files it does not ship.
+    - `Invoke-DatabasePackageRehearsal` binds its sibling commands, so an installed module cannot
+      auto-import over a dot-sourced source tree.
+    - A contract inside a git worktree must be rehearsed by code from that worktree;
+      `-AllowCodeOutsideContractWorktree` overrides.
+    - `-LogPath` may name a directory: the summary is written as
+      `FlywayRehearsal-<RehearsalDb>.json` inside it.
+    - New `-StagingRoot` on both rehearsal commands. Resolution: `-StagingRoot`, then
+      `ATAP_DATABASE_PACKAGE_STAGING_ROOT` (BuildMaster, unchanged), then the provisioned
+      `C:\ProgramData\ATAP\DatabasePackageStaging`. New private
+      `Resolve-DatabasePackageStagingRoot`.
 - **0.1.28** — A full database reset now re-grants the BuildMaster deployment principal.
   `DatabaseProvisioning -Force` drops and recreates the database, which removes every
   database user, and `CreateLoginAndUser.sql` recreates only the connection's own login.

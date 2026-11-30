@@ -141,6 +141,7 @@ Describe 'New-PkiCaConfiguration (T-1)' -Tag 'Unit' -Skip:$script:openSslMissing
     $text | Should -Match '(?m)^\[ v3_root \]$'
     $text | Should -Match '(?m)^\[ v3_issuing_ca \]$'
     $text | Should -Match '(?m)^\[ v3_interception_ca \]$'
+    $text | Should -Match '(?m)^\[ v3_device_ca \]$'
     $text | Should -Not -Match '(?m)^\[ server_cert \]$'
     $text | Should -Not -Match '(?m)^\[ code_signing_cert \]$'
   }
@@ -285,6 +286,41 @@ Describe 'Two-tier hierarchy (T-3)' -Tag 'Unit' -Skip:$script:openSslMissing {
     $text | Should -Match 'pathlen:0'
   }
 
+  It 'signs a device issuing CA with clientAuth only, pathlen 0, capped at two years' {
+    $request = New-TestLeafRequest -Directory $script:Work -Name 'device-ca'
+    { New-PkiSubordinateCACertificate -CertificateRequestPath $request.RequestPath -RootConfigurationPath $script:RootConfig.ConfigurationPath `
+        -CaProfile DeviceIssuingCA -ValidityPeriod 3 -ValidityPeriodUnits years -CertificatePath (Join-Path $script:Work 'device-ca.crt') `
+        -EncryptionKeyPassPhrasePath $script:Pass -Confirm:$false } | Should -Throw '*730-day*'
+    $result = New-PkiSubordinateCACertificate -CertificateRequestPath $request.RequestPath -RootConfigurationPath $script:RootConfig.ConfigurationPath `
+      -CaProfile DeviceIssuingCA -ValidityPeriod 2 -ValidityPeriodUnits years -CertificatePath (Join-Path $script:Work 'device-ca.crt') `
+      -EncryptionKeyPassPhrasePath $script:Pass -Confirm:$false
+    $result.Profile | Should -Be 'DeviceIssuingCA'
+    $text = Get-TestExtensionText -Path $result.CertificatePath -Extensions 'extendedKeyUsage,basicConstraints,keyUsage,crlDistributionPoints,authorityInfoAccess'
+    $text | Should -Match 'TLS Web Client Authentication'
+    $text | Should -Not -Match 'TLS Web Server Authentication'
+    $text | Should -Not -Match 'Code Signing'
+    $text | Should -Match 'pathlen:0'
+    $text | Should -Match 'Certificate Sign, CRL Sign'
+    $text | Should -Match 'URI:http'
+    $script:DeviceCa = @{ CertificatePath = $result.CertificatePath; KeyPath = $request.KeyPath }
+  }
+
+  It 'lets the device issuing CA chain a clientAuth leaf but not a serverAuth leaf' {
+    $untrusted = $script:DeviceCa.CertificatePath
+    $leaves = foreach ($case in @(@{ Name = 'device-client'; Eku = 'clientAuth' }, @{ Name = 'device-server'; Eku = 'serverAuth' })) {
+      $leafRequest = New-TestLeafRequest -Directory $script:Work -Name $case.Name
+      $extFile = Join-Path $script:Work "$($case.Name).ext"
+      [System.IO.File]::WriteAllText($extFile, "basicConstraints=critical,CA:false`nkeyUsage=critical,digitalSignature`nextendedKeyUsage=$($case.Eku)`n")
+      $leafPath = Join-Path $script:Work "$($case.Name).crt"
+      (Invoke-TestOpenSsl -ArgumentList @('x509', '-req', '-in', $leafRequest.RequestPath, '-CA', $script:DeviceCa.CertificatePath, '-CAkey', $script:DeviceCa.KeyPath,
+          '-CAcreateserial', '-days', '30', '-extfile', $extFile, '-out', $leafPath)).ExitCode | Should -Be 0
+      $leafPath
+    }
+    $client = Invoke-TestOpenSsl -ArgumentList @('verify', '-purpose', 'sslclient', '-CAfile', $script:RootCertificatePath, '-untrusted', $untrusted, $leaves[0])
+    $client.ExitCode | Should -Be 0
+    $server = Invoke-TestOpenSsl -ArgumentList @('verify', '-purpose', 'sslserver', '-CAfile', $script:RootCertificatePath, '-untrusted', $untrusted, $leaves[1])
+    $server.ExitCode | Should -Not -Be 0
+  }
   It 'refuses an issuing CA longer than five years' {
     { New-PkiSubordinateCACertificate -CertificateRequestPath $script:IssuingRequest.CertificateRequestPath -RootConfigurationPath $script:RootConfig.ConfigurationPath `
         -CaProfile IssuingCA -ValidityPeriod 6 -ValidityPeriodUnits years -CertificatePath (Join-Path $script:Work 'too-long.crt') `

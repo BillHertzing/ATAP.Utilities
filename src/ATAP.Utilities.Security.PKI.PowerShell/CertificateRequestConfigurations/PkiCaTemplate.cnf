@@ -88,6 +88,18 @@ nameConstraints = critical,@interception_name_constraints
 
 [ interception_name_constraints ]
 {InterceptionExcludedSubtrees}
+
+# Device issuing CA (design D-17 to D-19, R-PKI-1). AceCommander holds its key online and signs
+# AceOutpost device client certificates in-process. The clientAuth-only EKU bound means a stolen
+# key cannot mint server, code-signing or e-mail certificates.
+[ v3_device_ca ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:true,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = clientAuth
+crlDistributionPoints = URI:{CdpUrl}
+authorityInfoAccess = caIssuers;URI:{AiaUrl}
 #END-ROLE:Root
 
 #BEGIN-ROLE:Issuing

@@ -15,6 +15,15 @@ or issued by these changes.
 - New `New-PkiIssuingCARequest` (issuing-CA key and CSR, passphrase by SecretName through a
   transient restricted file) and `New-PkiSubordinateCACertificate` (root signs an issuing CA, at
   most 5 years, or an interception CA, at most 1 year; the result is checked for pathlen 0).
+- Device issuing CA (design D-17 to D-20, R-PKI-1): a new `v3_device_ca` root profile (pathlen 0,
+  EKU clientAuth only, the root's CDP and AIA) and `New-PkiSubordinateCACertificate -CaProfile
+  DeviceIssuingCA`, capped at 2 years and checked for exactly the clientAuth EKU. AceCommander will
+  hold the key online and sign device certificates in-process; the module never handles device leaves.
+- Service logins: `Register-PkiCrlServer` and `Register-PkiCrlPublisher` default the password
+  SecretName to `<account>.<lower-case host>`. The scheduled-task helper reads the secret's
+  `username` and `password` fields and registers nothing if the username is not the run-as account.
+- Help examples name CA passphrases by slot (`PKI.<Root|Issuing>CA.Passphrase.<Org>.A` or `.B`),
+  not by CA generation.
 - `New-CACertificate -ExtensionProfile v3_root`. Also fixes `New-CACertificate` with
   `AUdefault.cnf`, which OpenSSL refused to load unless the `ATAP_PKI_CA_*` variables were set.
 - `New-SignedCertificate`: new `ClientAuthentication` and `EmailProtection` profiles;

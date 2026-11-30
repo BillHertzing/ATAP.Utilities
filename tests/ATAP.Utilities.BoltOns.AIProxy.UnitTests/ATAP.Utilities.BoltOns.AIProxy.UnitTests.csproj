@@ -27,7 +27,7 @@
     <RootNamespace>ATAP.Utilities.BoltOns.AIProxy.UnitTests</RootNamespace>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>1</PatchVersion>
+    <PatchVersion>2</PatchVersion>
     <AIProxyInternalsVisible Condition="'$(AIProxyInternalsVisible)' == ''">true</AIProxyInternalsVisible>
     <AIProxySqlitePinned Condition="'$(AIProxySqlitePinned)' == ''">true</AIProxySqlitePinned>
     <AIProxySourceDirectory Condition="'$(AIProxySourceDirectory)' == ''">$(MSBuildThisFileDirectory)..\..\src\ATAP.Utilities.BoltOns.AIProxy\</AIProxySourceDirectory>
@@ -93,5 +93,7 @@
     <None Include="$(AIProxySourceDirectory)templates\0001-Tables.sql" Link="templates\0001-Tables.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(AIProxySourceDirectory)templates\0002-Seed.sql" Link="templates\0002-Seed.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(AIProxySourceDirectory)SanitizerV1.patterns.json" Link="Fixtures\SanitizerV1.patterns.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Pinned copies of three exchange cases from Ace tests/Fixtures/DeviceIngest/v1 (Ace 0437fe7), marked -text. -->
+    <None Update="Fixtures\DeviceIngest\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

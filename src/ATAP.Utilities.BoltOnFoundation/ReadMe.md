@@ -33,8 +33,26 @@ container, bound to that BoltOn's product.
 - `ReleaseAsync` tells the host the BoltOn has recorded an `Acknowledged` or
   `RefusedFinal` outcome, so the host can delete the batch.
 
-Refusals and throttling are returned as outcomes, never thrown. 0.1.2 only adds
-types; a BoltOn that uses the upload declares host range `[0.1.2,0.2.0)`.
+Refusals and throttling are returned as outcomes, never thrown. A BoltOn that
+uses the upload declares host range `[0.1.2,0.2.0)`.
+
+## Tier settings (Interfaces 0.1.2)
+
+`IBoltOnContext` gains three members, filled by the host from the tier file the
+Ace Outpost Installer writes (`AceOutpost.Tier.json`):
+
+- `TierServiceName`: the tier's Windows service name, for example
+  `AceOutpostServiceExpWhertzing`.
+- `TierAccountName`: the bare SAM name of the tier's local service account, for
+  example `SvcAOExpWhertzing`. It is a name only; no password or secret name.
+- `BoltOnSettings`: only this BoltOn's entry from the tier row's
+  `boltOnSettings`, for example `Port` for the AI Proxy. It is empty, not null,
+  when the row has no entry for the product.
+
+0.1.2 only adds members, and the 0.1.1 members are unchanged, so a BoltOn that
+declares `[0.1.1,0.2.0)` still loads. A BoltOn that reads the new members
+declares `[0.1.2,0.2.0)`. The host decides compatibility from that range;
+`IBoltOnDescriptor.RequiredHostContractVersion` is not used for this and stays 1.
 
 ## What a BoltOn is
 

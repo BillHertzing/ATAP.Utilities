@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.Security.Powershell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.5'
+ModuleVersion = '0.1.6'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -54,9 +54,10 @@ PowerShellVersion = '7.0'
 # The umbrella re-exports the six Bitwarden functions and their three aliases from the Secrets
 # child (Sprint 0012 Task 12.55.b), so the child must be present. 0.1.1 is the first version whose
 # aliases actually survive the module build -- 0.1.0 declared three that nothing defined (SC-0254).
+# Both children are pinned to an exact version; module.preamble.ps1 imports the same versions.
 RequiredModules = @(
-    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.6' }
-    @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; ModuleVersion = '0.1.1' }
+    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; RequiredVersion = '0.1.6' }
+    @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; RequiredVersion = '0.1.5' }
   )
 
 # Assemblies that must be loaded prior to importing this module

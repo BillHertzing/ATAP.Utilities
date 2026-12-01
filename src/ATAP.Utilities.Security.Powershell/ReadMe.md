@@ -45,6 +45,10 @@ Powershell scripts for managing an organization's computer systems' security
 > requires PKI 0.1.6). A contract test fails when the child exports a function that the umbrella does
 > not declare.
 >
+> The manifest pins each child to an exact version (`RequiredVersion`; umbrella 0.1.6 pins PKI 0.1.6
+> and Secrets 0.1.5), and the module imports those versions even when an older copy is earlier on
+> `PSModulePath`. A new child release reaches umbrella users only through a new umbrella release.
+>
 > **Git SSL status (Sprint 9, Task 9.16):** Remote Git over HTTPS is restored for
 > this workstation by setting user/global `http.sslBackend=schannel`, overriding
 > the system Git for Windows `openssl` backend that could not validate the remote

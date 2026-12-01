@@ -41,4 +41,12 @@ Describe 'BuildTooling Secrets child module contract' {
     $manifest.FunctionsToExport | Should -Contain 'Get-SecretATAP'
     $manifest.FunctionsToExport | Should -Contain 'Initialize-BWSAccessToken'
   }
+
+  It 'keeps the manifest ModuleVersion equal to version.json' {
+    $manifest = Import-PowerShellDataFile -Path $script:modulePath
+    $versionJsonPath = Join-Path $PSScriptRoot '..\..\version.json'
+    $versionJson = Get-Content -LiteralPath $versionJsonPath -Raw | ConvertFrom-Json
+
+    $manifest.ModuleVersion | Should -BeExactly $versionJson.version
+  }
 }

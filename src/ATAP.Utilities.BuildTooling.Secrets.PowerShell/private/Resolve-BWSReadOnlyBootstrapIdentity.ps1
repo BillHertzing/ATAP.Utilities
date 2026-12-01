@@ -17,6 +17,9 @@ function Resolve-BWSReadOnlyBootstrapIdentity {
       'svcproget' = @{ SamAccountName = 'SvcProGet'; ProjectName = 'CI-Shared'; ApplicationId = $null }
       'svcsqlserver' = @{ SamAccountName = 'SvcSQLServer'; ProjectName = 'CI-Shared'; ApplicationId = $null }
       'svcaceoutpost' = @{ SamAccountName = 'SvcAceOutpost'; ProjectName = 'AceOutpost'; ApplicationId = 'AceOutpost' }
+      # PKI CRL publisher (PKI L-3 d.1, V-8). Reads the issuing-CA passphrases in CI-Shared through
+      # its own SvcInfraShared access token, stored in the legacy common-CI ReadOnly slot.
+      'svcpkipublisher' = @{ SamAccountName = 'SvcPkiPublisher'; ProjectName = 'CI-Shared'; ApplicationId = $null }
     }
   }
 

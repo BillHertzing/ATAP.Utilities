@@ -4,10 +4,13 @@ function New-BWSReadOnlyBootstrapEnvelope {
     Creates an account-specific CMS envelope for BWS ReadOnly bootstrap.
   .DESCRIPTION
     Protects a SecureString with a caller-supplied public document-encryption
-    certificate whose simple name exactly matches one of the three approved
-    service accounts. Project and purpose are fixed to CI-Shared and ReadOnly.
+    certificate whose simple name exactly matches one of the approved service
+    accounts. Purpose is fixed to ReadOnly, and the project is fixed by the
+    approved account (never by caller input).
   .PARAMETER AccountName
-    Local service account. Only SvcBuildMaster, SvcProGet, and SvcSQLServer are accepted.
+    Local service account. Only SvcBuildMaster, SvcProGet, SvcSQLServer and
+    SvcPkiPublisher (project CI-Shared) and SvcAceOutpost (project AceOutpost)
+    are accepted.
   .PARAMETER AccessToken
     BWS access token as SecureString. Raw string token parameters are not supported.
   .PARAMETER RecipientCertificatePath

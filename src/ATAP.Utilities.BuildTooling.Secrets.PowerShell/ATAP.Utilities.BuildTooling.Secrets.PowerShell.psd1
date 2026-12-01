@@ -1,6 +1,6 @@
 @{
   RootModule = 'ATAP.Utilities.BuildTooling.Secrets.PowerShell.psm1'
-  ModuleVersion = '0.1.0'
+  ModuleVersion = '0.1.4'
   GUID = 'FC569DA2-E693-4E23-946E-2EE9F82BA43E'
   Author = 'Bill Hertzing for ATAPUtilities.org'
   CompanyName = 'ATAPUtilities.org'

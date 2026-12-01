@@ -1,5 +1,20 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.32 (2026-12-01)
+
+V00040, organization roles and the device-administration page (Bill's approval of 2026-12-01). A forward migration on
+draft 12; V00031-V00039 are unchanged.
+- V6-R1: Ace.OrganizationRoleState (append-only role history: Member, Developer, Administrator, Owner),
+  Ace.OrganizationRolesAt and Ace.SetOrganizationRole. The last Owner cannot be revoked; roles need membership.
+- V6-R2 and V6-R3: Ace.ReadHostDevelopmentHostHistory and Ace.ReadOrganizationDeviceInventory, for AceCommander's
+  device-administration page; Ace.ReadUserOrganizations for its organization picker.
+- Defence in depth: SetHostDevelopmentHost, SetDeviceInstallationStatus and a person-approved certificate re-issue
+  (RecordDeviceCertificate) check in SQL that the acting user is an Owner or Administrator of the owning organization.
+  These three are redefined (CREATE OR ALTER). Breaking: SetHostDevelopmentHost and SetDeviceInstallationStatus take
+  @ActingUserId in place of @RecordedByUserId.
+- New refusal block 63600-63619: 63600 precondition, 63601 last Owner, 63602 not a member, 63603 not an Owner or
+  Administrator of the owning organization, 63604 role history is append-only, 63605 only an Owner may grant or revoke
+  Owner or Administrator. 63606-63619 are free.
 ## 0.1.31 (2026-12-01)
 
 The V6 rebaseline, draft 12 (Bill's decisions of 2026-11-30 and 2026-12-01). V00031, V00032 and V00034-V00037 are

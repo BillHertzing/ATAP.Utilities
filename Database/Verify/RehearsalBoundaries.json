@@ -80,6 +80,12 @@
       "script": "V00039__V6_Ace_Organization_Onboarding.sql",
       "description": "V6 Ace Organization Onboarding",
       "checksum": 1752665001
+    },
+    {
+      "version": "00040",
+      "script": "V00040__V6_Ace_Organization_Roles_And_Device_Administration.sql",
+      "description": "V6 Ace Organization Roles And Device Administration",
+      "checksum": -2109531708
     }
   ],
   "boundaries": [
@@ -113,6 +119,11 @@
       "version": "00039",
       "kind": "Plain",
       "phaseTag": "V6A39"
+    },
+    {
+      "version": "00040",
+      "kind": "Plain",
+      "phaseTag": "V6R40"
     }
   ],
   "admittedBaselines": [

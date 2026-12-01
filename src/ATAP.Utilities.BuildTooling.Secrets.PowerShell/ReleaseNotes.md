@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.1.5 — source candidate (unpublished)
+
+- Approve the four AceCommander non-Production tier service accounts for the BWS
+  ReadOnly token bootstrap (A5): `SvcAceCExperimental`, `SvcAceCDevelopment`,
+  `SvcAceCIntegration` and `SvcAceCQA`. Each is fixed to project Ace, purpose ReadOnly
+  and the AceCommander application token slot. Production `SvcAceCommander` stays
+  unlisted, and no existing allowlist entry changed.
+- Includes the unreleased 0.1.4 changes below.
+
 ## 0.1.4 — source candidate (unpublished)
 
 - Approve `SvcPkiPublisher` for the BWS ReadOnly token bootstrap (PKI L-3 d.1, V-8):

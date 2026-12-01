@@ -106,6 +106,90 @@ Describe 'BWS ReadOnly bootstrap allowlist entry for SvcPkiPublisher (PKI L-3 d.
   }
 }
 
+Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander non-Production tiers (A5)' -Tag 'Unit', 'BWS', 'Policy' {
+  It 'admits <InputName> as the local <ExpectedSam>, project Ace, ReadOnly, AceCommander slot' -ForEach @(
+    @{ InputName = 'SvcAceCExperimental'; ExpectedSam = 'SvcAceCExperimental' }
+    @{ InputName = 'svcacecexperimental'; ExpectedSam = 'SvcAceCExperimental' }
+    @{ InputName = '.\SvcAceCExperimental'; ExpectedSam = 'SvcAceCExperimental' }
+    @{ InputName = "$env:COMPUTERNAME\SVCACECEXPERIMENTAL"; ExpectedSam = 'SvcAceCExperimental' }
+    @{ InputName = '  SvcAceCExperimental  '; ExpectedSam = 'SvcAceCExperimental' }
+    @{ InputName = 'SvcAceCDevelopment'; ExpectedSam = 'SvcAceCDevelopment' }
+    @{ InputName = '.\svcacecdevelopment'; ExpectedSam = 'SvcAceCDevelopment' }
+    @{ InputName = 'SvcAceCIntegration'; ExpectedSam = 'SvcAceCIntegration' }
+    @{ InputName = "$env:COMPUTERNAME\svcacecintegration"; ExpectedSam = 'SvcAceCIntegration' }
+    @{ InputName = 'SvcAceCQA'; ExpectedSam = 'SvcAceCQA' }
+    @{ InputName = 'svcacecqa'; ExpectedSam = 'SvcAceCQA' }
+  ) {
+    $result = Resolve-BWSReadOnlyBootstrapIdentity -AccountName $InputName
+
+    $result.AccountName | Should -BeExactly "$script:localHostName\$ExpectedSam"
+    $result.SamAccountName | Should -BeExactly $ExpectedSam
+    $result.ProjectName | Should -BeExactly 'Ace'
+    $result.ApplicationId | Should -BeExactly 'AceCommander'
+    $result.TokenPurpose | Should -BeExactly 'ReadOnly'
+  }
+
+  It 'targets the AceCommander ReadOnly application token file for <Sam>' -ForEach @(
+    @{ Sam = 'SvcAceCExperimental' }
+    @{ Sam = 'SvcAceCDevelopment' }
+    @{ Sam = 'SvcAceCIntegration' }
+    @{ Sam = 'SvcAceCQA' }
+  ) {
+    $identity = Resolve-BWSReadOnlyBootstrapIdentity -AccountName $Sam
+
+    Get-BWSReadOnlyBootstrapTokenFileName -Identity $identity |
+      Should -BeExactly ('{0}_{1}_BWS_AceCommander_ReadOnly_AccessToken.xml' -f
+        $env:COMPUTERNAME.ToUpperInvariant(), $Sam.ToLowerInvariant())
+  }
+
+  It 'cannot steer <Sam> to another project, ReadWrite or another application' -ForEach @(
+    @{ Sam = 'SvcAceCExperimental' }
+    @{ Sam = 'SvcAceCQA' }
+  ) {
+    { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $Sam -ProjectName 'CI-Shared' } |
+      Should -Throw '*ProjectName*'
+    { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $Sam -TokenPurpose 'ReadWrite' } |
+      Should -Throw '*TokenPurpose*'
+    { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $Sam -ApplicationId 'AceOutpost' } |
+      Should -Throw '*ApplicationId*'
+  }
+
+  It 'refuses the near variant <_>' -ForEach @(
+    'SvcAceCommander'
+    'SvcAceCommanderExperimental'
+    'SvcAceCommanderExp'
+    'SvcAceCommanderQA'
+    'SvcAceCommanderIntegration'
+    'SvcAceCommanderDevelopment'
+    'SvcAceCExpWHertzing'
+    'SvcAceCDevWHertzing'
+    'SvcAceCommanderExpWHertzing'
+    'SvcAceCommanderDevWHertzing'
+    'SvcAceCExp'
+    'SvcAceCDev'
+    'SvcAceCProduction'
+    'SvcAceC'
+    'SvcAceCQA2'
+    'SvcAceCQA-Backup'
+    'SvcAceCExperimental$'
+    'SvcAceCExperimental.utat022'
+    'SvcAceCTesting'
+  ) {
+    { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $_ } |
+      Should -Throw '*not approved*'
+  }
+
+  It 'refuses foreign or malformed forms of the tier account <_>' -ForEach @(
+    'UTAT999\SvcAceCExperimental'
+    'ATAP\SvcAceCQA'
+    '.\nested\SvcAceCDevelopment'
+    'SvcAceCIntegration@ATAP'
+  ) {
+    { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $_ } |
+      Should -Throw
+  }
+}
+
 Describe 'BWS ReadOnly bootstrap allowlist is exactly the approved table' -Tag 'Unit', 'BWS', 'Policy' {
   BeforeAll {
     # Read the policy table from source so that any added, removed or widened entry fails here.
@@ -139,9 +223,12 @@ Describe 'BWS ReadOnly bootstrap allowlist is exactly the approved table' -Tag '
     $script:assignmentCount | Should -Be 1
   }
 
-  It 'contains exactly the five approved accounts' {
+  It 'contains exactly the nine approved accounts' {
     @($script:policyTable.Keys | Sort-Object) |
-      Should -Be @('svcaceoutpost', 'svcbuildmaster', 'svcpkipublisher', 'svcproget', 'svcsqlserver')
+      Should -Be @(
+        'svcacecdevelopment', 'svcacecexperimental', 'svcacecintegration', 'svcacecqa',
+        'svcaceoutpost', 'svcbuildmaster', 'svcpkipublisher', 'svcproget', 'svcsqlserver'
+      )
   }
 
   It 'keeps <Key> at its approved project and slot' -ForEach @(
@@ -150,6 +237,10 @@ Describe 'BWS ReadOnly bootstrap allowlist is exactly the approved table' -Tag '
     @{ Key = 'svcsqlserver'; Sam = "'SvcSQLServer'"; Project = "'CI-Shared'"; ApplicationId = '$null' }
     @{ Key = 'svcaceoutpost'; Sam = "'SvcAceOutpost'"; Project = "'AceOutpost'"; ApplicationId = "'AceOutpost'" }
     @{ Key = 'svcpkipublisher'; Sam = "'SvcPkiPublisher'"; Project = "'CI-Shared'"; ApplicationId = '$null' }
+    @{ Key = 'svcacecexperimental'; Sam = "'SvcAceCExperimental'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
+    @{ Key = 'svcacecdevelopment'; Sam = "'SvcAceCDevelopment'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
+    @{ Key = 'svcacecintegration'; Sam = "'SvcAceCIntegration'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
+    @{ Key = 'svcacecqa'; Sam = "'SvcAceCQA'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
   ) {
     $entry = $script:policyTable[$Key]
     @($entry.Keys | Sort-Object) | Should -Be @('ApplicationId', 'ProjectName', 'SamAccountName')

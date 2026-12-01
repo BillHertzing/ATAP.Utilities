@@ -239,8 +239,8 @@ and what it must never do.
 ### O3 — BWS ReadOnly identity approvals
 
 - **Entry:** O5.
-- **Execute:** the allowlist is exact — `SvcBuildMaster`, `SvcProGet`, `SvcSQLServer`, each
-  scoped to project `CI-Shared`, purpose `ReadOnly`. `SvcSeq`, `SvcParityAudit`, and
+- **Execute:** the allowlist is exact — `SvcBuildMaster`, `SvcProGet`, `SvcSQLServer` and `SvcPkiPublisher` (project `CI-Shared`) and `SvcAceOutpost` (project `AceOutpost`), each
+  with purpose `ReadOnly`. `SvcSeq`, `SvcParityAudit`, and
   `ansibleAdmin` receive no BWS token.
 - **Exit:** approval recorded under Tasks 13.40–13.43. **This is a HITL gate; an agent may
   not create accounts, certificates, grants, tokens, logon rights, or scheduled tasks here.**

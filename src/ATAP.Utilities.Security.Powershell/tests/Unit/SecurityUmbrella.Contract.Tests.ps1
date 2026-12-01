@@ -17,10 +17,11 @@ Describe 'ATAP.Utilities.Security.Powershell umbrella contract' -Tag 'Unit' {
     $requiredNames | Should -Contain 'ATAP.Utilities.Security.Secrets.PowerShell'
   }
 
-  It 'requires a PKI child that has the revocation functions' {
+  It 'requires a PKI child that has the revocation functions and the installed-layout template fix' {
     $pki = @($script:Manifest.RequiredModules | Where-Object { $_ -isnot [string] -and $_.ModuleName -eq 'ATAP.Utilities.Security.PKI.PowerShell' })
     $pki.Count | Should -Be 1
-    [version]$pki[0].RequiredVersion | Should -BeGreaterOrEqual ([version]'0.1.6')
+    # 0.1.6 added revocation; 0.1.7 fixed New-PkiCaConfiguration's default template path in the installed layout.
+    [version]$pki[0].RequiredVersion | Should -BeGreaterOrEqual ([version]'0.1.7')
   }
 
   It 'pins every child module to an exact version' {

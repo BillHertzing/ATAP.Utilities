@@ -56,7 +56,7 @@ PowerShellVersion = '7.0'
 # aliases actually survive the module build -- 0.1.0 declared three that nothing defined (SC-0254).
 # Both children are pinned to an exact version; module.preamble.ps1 imports the same versions.
 RequiredModules = @(
-    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; RequiredVersion = '0.1.6' }
+    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; RequiredVersion = '0.1.7' }
     @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; RequiredVersion = '0.1.5' }
   )
 

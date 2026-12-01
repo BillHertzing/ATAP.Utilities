@@ -1,5 +1,12 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.31 (2026-12-01)
+
+The V6 rebaseline, draft 12 (Bill's decisions of 2026-11-30 and 2026-12-01). V00031, V00032 and V00034-V00037 are
+rebaselined at the source, and V00038 (device activation: registration, claim, enrolment, certificates, licenses) and
+V00039 (organization onboarding: join codes, provisional organizations and hosts from templates) are new. The 0.1.30
+text is archived under Archive\ATAPUtilities-V6-Pre-Rebaseline-0.1.30 and refused by the contract. Databases that ran
+0.1.30 are dropped and recreated (EXPWHERTZING, DEVWHERTZING). Proven by the draft 12 empty-database test (112 of 112).
 ## 0.1.30
 
 Status: source prepared on 2026-11-29 in the `ATAP.Utilities-wt-150` sprint worktree; not yet built

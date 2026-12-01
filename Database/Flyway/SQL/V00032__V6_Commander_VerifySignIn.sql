@@ -163,14 +163,12 @@ RETURNS TABLE AS RETURN (
             AND NOT EXISTS (SELECT 1 FROM Ace.UserIdentityBindingState other WHERE other.BindingId=b.BindingId
                 AND other.BindingStateId<>s.BindingStateId AND other.ValidFromUtc<=@AtUtc AND (other.ValidToUtc IS NULL OR @AtUtc<other.ValidToUtc)))
       AND EXISTS (SELECT 1 FROM Ace.Membership m JOIN Ace.Organization o ON o.OrganizationId=m.OrganizationId
-          JOIN Ace.HostAffiliation hfa ON hfa.OrganizationId=o.OrganizationId AND hfa.HostId=@HostId
+          JOIN Ace.ActiveHostOrganizationLink(@HostId,@AtUtc) hfa ON hfa.OrganizationId=o.OrganizationId
           JOIN ATAPUtilities.PhiloteValidityPeriod mp ON mp.PhiloteId=m.MembershipId
           JOIN ATAPUtilities.PhiloteValidityPeriod op ON op.PhiloteId=o.OrganizationId
-          JOIN ATAPUtilities.PhiloteValidityPeriod ap ON ap.PhiloteId=hfa.HostAffiliationId
-          WHERE m.PersonId=a.PersonId AND hfa.AffiliationKindCode IN ('Owner','SharedWith')
+          WHERE m.PersonId=a.PersonId AND hfa.LinkKindCode IN ('Owner','SharedWith')
             AND mp.ValidFromUtc<=@AtUtc AND (mp.ValidToUtc IS NULL OR @AtUtc<mp.ValidToUtc)
-            AND op.ValidFromUtc<=@AtUtc AND (op.ValidToUtc IS NULL OR @AtUtc<op.ValidToUtc)
-            AND ap.ValidFromUtc<=@AtUtc AND (ap.ValidToUtc IS NULL OR @AtUtc<ap.ValidToUtc))
+            AND op.ValidFromUtc<=@AtUtc AND (op.ValidToUtc IS NULL OR @AtUtc<op.ValidToUtc))
 );
 GO
 -- Transactional business operation. Only the outer procedure has an application grant.
@@ -399,24 +397,23 @@ BEGIN
           b.[SecurityIdentifier] = @SecurityIdentifier COLLATE Latin1_General_100_BIN2);
 
     -- 4. Membership/affiliation union, with no role or project grant implied.
-    SELECT p.[PersonId], a.[HostId], o.[OrganizationId], a.[AffiliationKindCode],
+    SELECT p.[PersonId], a.[HostId], o.[OrganizationId], a.[LinkKindCode] AS [AffiliationKindCode],
            mp.[ValidFromUtc] AS [MembershipFromUtc], mp.[ValidToUtc] AS [MembershipToUtc],
            op.[ValidFromUtc] AS [OrganizationFromUtc], op.[ValidToUtc] AS [OrganizationToUtc],
-           ap.[ValidFromUtc] AS [AffiliationFromUtc], ap.[ValidToUtc] AS [AffiliationToUtc]
+           a.[ValidFromUtc] AS [AffiliationFromUtc], a.[ValidToUtc] AS [AffiliationToUtc]
     FROM [Ace].[User] AS u WITH (HOLDLOCK)
     JOIN [Ace].[Person] AS p WITH (HOLDLOCK) ON p.[PersonId] = u.[PersonId]
     JOIN [Ace].[Membership] AS m WITH (HOLDLOCK) ON m.[PersonId] = p.[PersonId]
     JOIN [Ace].[Organization] AS o WITH (HOLDLOCK) ON o.[OrganizationId] = m.[OrganizationId]
-    JOIN [Ace].[HostAffiliation] AS a WITH (HOLDLOCK)
+    JOIN [Ace].[HostOrganizationLink] AS a WITH (HOLDLOCK)
       ON a.[OrganizationId] = o.[OrganizationId] AND a.[HostId] = @HostId
+    JOIN [Ace].[ActiveHostOrganizationLink](@HostId, @EffectiveAtUtc) AS aa
+      ON aa.[HostOrganizationLinkId] = a.[HostOrganizationLinkId]
     JOIN [ATAPUtilities].[PhiloteValidityPeriod] AS mp WITH (HOLDLOCK)
       ON mp.[PhiloteId] = m.[MembershipId] AND mp.[ValidFromUtc] <= @EffectiveAtUtc
      AND (mp.[ValidToUtc] IS NULL OR @EffectiveAtUtc < mp.[ValidToUtc])
     JOIN [ATAPUtilities].[PhiloteValidityPeriod] AS op WITH (HOLDLOCK)
       ON op.[PhiloteId] = o.[OrganizationId] AND op.[ValidFromUtc] <= @EffectiveAtUtc
      AND (op.[ValidToUtc] IS NULL OR @EffectiveAtUtc < op.[ValidToUtc])
-    JOIN [ATAPUtilities].[PhiloteValidityPeriod] AS ap WITH (HOLDLOCK)
-      ON ap.[PhiloteId] = a.[HostAffiliationId] AND ap.[ValidFromUtc] <= @EffectiveAtUtc
-     AND (ap.[ValidToUtc] IS NULL OR @EffectiveAtUtc < ap.[ValidToUtc])
     WHERE u.[UserId] = @UserId;
 END;

@@ -113,13 +113,11 @@ BEGIN
             JOIN ATAPUtilities.PhiloteValidityPeriod v ON v.PhiloteValidityPeriodId=s.PhiloteValidityPeriodId AND v.PhiloteId=s.BindingId
             WHERE s.BindingStateId=@bindingState AND s.ValidFromUtc<=@now AND (s.ValidToUtc IS NULL OR s.ValidToUtc>@now)
               AND v.ValidFromUtc<=@now AND (v.ValidToUtc IS NULL OR v.ValidToUtc>@now))
-          OR NOT EXISTS (SELECT 1 FROM Ace.Membership m JOIN Ace.HostAffiliation f ON f.OrganizationId=m.OrganizationId
+          OR NOT EXISTS (SELECT 1 FROM Ace.Membership m JOIN Ace.ActiveHostOrganizationLink(@host,@now) f ON f.OrganizationId=m.OrganizationId
             JOIN ATAPUtilities.PhiloteValidityPeriod mv ON mv.PhiloteId=m.MembershipId
-            JOIN ATAPUtilities.PhiloteValidityPeriod fv ON fv.PhiloteId=f.HostAffiliationId
             JOIN ATAPUtilities.PhiloteValidityPeriod ov ON ov.PhiloteId=m.OrganizationId
-            WHERE m.PersonId=@person AND f.HostId=@host AND m.OrganizationId=@organization AND f.AffiliationKindCode IN ('Owner','SharedWith')
+            WHERE m.PersonId=@person AND f.HostId=@host AND m.OrganizationId=@organization AND f.LinkKindCode IN ('Owner','SharedWith')
               AND mv.ValidFromUtc<=@now AND (mv.ValidToUtc IS NULL OR mv.ValidToUtc>@now)
-              AND fv.ValidFromUtc<=@now AND (fv.ValidToUtc IS NULL OR fv.ValidToUtc>@now)
               AND ov.ValidFromUtc<=@now AND (ov.ValidToUtc IS NULL OR ov.ValidToUtc>@now))
             THROW 51634,'Enrollment refused.',1;
         SET @pass+=1;

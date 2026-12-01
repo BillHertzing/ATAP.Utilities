@@ -21,13 +21,13 @@ INSERT @History VALUES
       (N'00010',N'V00010__V6_Identity_And_Rule_Core.sql',1773073811),
       (N'00020',N'V00020__V6_ExpertSystem_Workflow_And_Materialization.sql',1668672970),
       (N'00030',N'V00030__V6_Tags_And_Dictionary.sql',-348804069),
-      (N'00031',N'V00031__V6_Commander_Identity.sql',-1902623865),
-      (N'00032',N'V00032__V6_Commander_VerifySignIn.sql',-659800506),
+      (N'00031',N'V00031__V6_Commander_Identity.sql',-1223118622),
+      (N'00032',N'V00032__V6_Commander_VerifySignIn.sql',1478705407),
       (N'00033',N'V00033__V6_Commander_Procedure_Access.sql',-707619085),
-      (N'00034',N'V00034__V6_Active_Account_Enrollment.sql',-1520201582),
-      (N'00035',N'V00035__V6_Ace_Device_Registry.sql',532952976),
-      (N'00036',N'V00036__V6_Ace_Device_Gateway.sql',1218818682),
-      (N'00037',N'V00037__V6_Ace_AISupervisor_Operational_Data.sql',390470663);
+      (N'00034',N'V00034__V6_Active_Account_Enrollment.sql',1271854570),
+      (N'00035',N'V00035__V6_Ace_Device_Registry.sql',2066613905),
+      (N'00036',N'V00036__V6_Ace_Device_Gateway.sql',393683781),
+      (N'00037',N'V00037__V6_Ace_AISupervisor_Operational_Data.sql',-1947173913);
 DECLARE @Actual TABLE ([version] nvarchar(50) NOT NULL, [script] nvarchar(1000) NOT NULL, [checksum] int NOT NULL);
 IF OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL
    OR EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [success] IS NULL OR [success] <> 1 OR [type] <> N'SQL' OR [checksum] IS NULL)
@@ -74,8 +74,6 @@ INSERT @Grants VALUES
       (N'AceCommanderAuthentication', 1, N'Ace', N'ReadOrganizationEligibility'),
       (N'AceActiveAccountEnrollment', 1, N'AceAuth', N'SetPassword'),
       (N'AceDeviceGateway', 1, N'Ace', N'ResolveDeviceCaller'),
-      (N'AceDeviceGateway', 1, N'Ace', N'RegisterDeviceInstallation'),
-      (N'AceDeviceGateway', 1, N'Ace', N'SetDeviceInstallationStatus'),
       (N'AceDeviceGateway', 1, N'Ace', N'RegisterDeviceDatabaseFile'),
       (N'AceDeviceGateway', 1, N'Ace', N'RecordRuntimeSession'),
       (N'AceDeviceGateway', 1, N'Ace', N'IngestAISupervisorExchange'),
@@ -95,11 +93,11 @@ SELECT gp.[name], dp.[class],
 FROM sys.database_permissions AS dp
 JOIN sys.database_principals AS gp ON gp.[principal_id] = dp.[grantee_principal_id]
 JOIN @Roles AS r ON r.[name] = gp.[name];
-IF (SELECT COUNT_BIG(*) FROM @ActualRoleGrants) <> 17
+IF (SELECT COUNT_BIG(*) FROM @ActualRoleGrants) <> 15
    OR EXISTS (SELECT 1 FROM @ActualRoleGrants WHERE [class] NOT IN (1, 6) OR [minor_id] <> 0 OR [type] <> 'EX' OR [state] <> 'G')
    OR EXISTS (SELECT [role],[class],[schema],[object] FROM @Grants EXCEPT SELECT [role],[class],[schema],[object] FROM @ActualRoleGrants)
    OR EXISTS (SELECT [role],[class],[schema],[object] FROM @ActualRoleGrants EXCEPT SELECT [role],[class],[schema],[object] FROM @Grants)
-    THROW 63427, N'The roles must hold exactly the seventeen pinned EXECUTE grants.', 1;
+    THROW 63427, N'The roles must hold exactly the fifteen pinned EXECUTE grants.', 1;
 
 -- No other permission on the Ace/AceAuth schemas, their objects or their types.
 IF EXISTS (SELECT 1 FROM sys.database_permissions AS dp
@@ -119,7 +117,9 @@ INSERT @Objects VALUES
       (N'Ace', N'UserPreferences', 'U'), (N'Ace', N'UserState', 'U'), (N'Ace', N'UserIdentityBinding', 'U'),
       (N'Ace', N'UserIdentityBindingState', 'U'), (N'Ace', N'OrganizationFactProvenance', 'U'),
       (N'Ace', N'OrganizationEntity', 'U'), (N'Ace', N'Person', 'U'), (N'Ace', N'Organization', 'U'),
-      (N'Ace', N'Host', 'U'), (N'Ace', N'Membership', 'U'), (N'Ace', N'HostAffiliation', 'U'),
+      (N'Ace', N'Host', 'U'), (N'Ace', N'Membership', 'U'), (N'Ace', N'OrganizationLinkStatus', 'U'),
+      (N'Ace', N'HostOrganizationLink', 'U'), (N'Ace', N'HostOrganizationLinkState', 'U'), (N'Ace', N'ActiveHostOrganizationLink', 'IF'),
+      (N'Ace', N'TR_HostOrganizationLink_AppendOnly', 'TR'), (N'Ace', N'TR_HostOrganizationLinkState_AppendOnly', 'TR'),
       (N'Ace', N'Household', 'U'), (N'Ace', N'CombinedHouseholdLink', 'U'), (N'Ace', N'RoleScopeKind', 'U'),
       (N'Ace', N'Role', 'U'),
       (N'Ace', N'usp_GetDecryptedUserInformation', 'P'), (N'Ace', N'ReadOrganizationEligibility', 'P'),
@@ -131,12 +131,14 @@ INSERT @Objects VALUES
       (N'AceAuth', N'TR_SignInEvent_AppendOnly', 'TR'),
       (N'AceAuth', N'ConsumeActiveEnrollment', 'P'), (N'AceAuth', N'SetPassword', 'P'),
       -- V00035
-      (N'Ace', N'HostService', 'U'), (N'Ace', N'DeviceInstallationStatus', 'U'), (N'Ace', N'DeviceInstallation', 'U'),
+      (N'Ace', N'DeploymentTier', 'U'), (N'Ace', N'HostService', 'U'), (N'Ace', N'DeviceInstallationStatus', 'U'), (N'Ace', N'DeviceInstallation', 'U'),
       (N'Ace', N'DeviceInstallationState', 'U'), (N'Ace', N'DeviceDatabaseFile', 'U'), (N'Ace', N'RuntimeSession', 'U'),
       -- V00036
+      (N'Ace', N'DeviceInstallationCertificate', 'U'), (N'Ace', N'DeviceInstallationCertificateRevocation', 'U'),
+      (N'Ace', N'TR_DeviceInstallationCertificate_AppendOnly', 'TR'), (N'Ace', N'TR_DeviceInstallationCertificateRevocation_AppendOnly', 'TR'),
+      (N'Ace', N'RaiseDeviceCallerRefusal', 'P'),
       (N'Ace', N'DeviceIngestReceipt', 'U'), (N'Ace', N'TR_DeviceIngestReceipt_AppendOnly', 'TR'),
       (N'Ace', N'DeviceCallerBinding', 'IF'), (N'Ace', N'ResolveDeviceCaller', 'P'),
-      (N'Ace', N'RegisterDeviceInstallation', 'P'), (N'Ace', N'SetDeviceInstallationStatus', 'P'),
       (N'Ace', N'RegisterDeviceDatabaseFile', 'P'), (N'Ace', N'RecordRuntimeSession', 'P'),
       -- V00037
       (N'Ace', N'GatherContentTagNamespace', 'U'), (N'Ace', N'GatherContentSubmittedTag', 'U'),
@@ -168,11 +170,10 @@ IF EXISTS (SELECT 1 FROM sys.sql_modules AS m
 -- Gateway signatures: parameter names and order of the device-facing procedures.
 DECLARE @Signature TABLE ([object] sysname NOT NULL, [names] nvarchar(max) NOT NULL);
 INSERT @Signature VALUES
-  (N'ResolveDeviceCaller', N'@HostId,@CallerPrincipalSid'),
-  (N'RegisterDeviceInstallation', N'@DeviceInstallationId,@HostId,@HostServiceId,@InstanceName,@ServiceAccountSid,@OwnerOrganizationId,@EnrolledByUserId,@AceOutpostVersionText,@EnrolledAtUtc'),
-  (N'RegisterDeviceDatabaseFile', N'@HostId,@CallerPrincipalSid,@DeviceInstallationId,@DeviceDatabaseFileId,@FileKindCode,@SoftwareProductCode,@SchemaVersionText'),
-  (N'RecordRuntimeSession', N'@HostId,@CallerPrincipalSid,@DeviceInstallationId,@IdempotencyKey,@PayloadSha256,@RuntimeSessionId,@StartedAtUtc,@EndObservedAtUtc,@EndReasonCode'),
-  (N'IngestAISupervisorExchange', N'@HostId,@CallerPrincipalSid,@DeviceInstallationId,@IdempotencyKey,@PayloadSha256,@SourceDeviceDatabaseFileId,@ExchangeId,@ExchangeIdempotencyKey,@CanonicalEnvelopeHash,@Harness,@HarnessVersion,@Provider,@Model,@ModelVersion,@Effort,@ConversationId,@SessionId,@CorrelationId,@EndpointClassification,@ConsentVersion,@StartedAtUtc,@RecordedAtUtc,@SanitizedPrompt,@PromptHash,@PromptClassificationCode,@PromptRecordedAtUtc,@Tags,@Attempts,@Usage,@Metrics');
+  (N'ResolveDeviceCaller', N'@CertificateSha256'),
+  (N'RegisterDeviceDatabaseFile', N'@CertificateSha256,@DeviceInstallationId,@DeviceDatabaseFileId,@FileKindCode,@SoftwareProductCode,@SchemaVersionText'),
+  (N'RecordRuntimeSession', N'@CertificateSha256,@DeviceInstallationId,@IdempotencyKey,@PayloadSha256,@RuntimeSessionId,@StartedAtUtc,@EndObservedAtUtc,@EndReasonCode'),
+  (N'IngestAISupervisorExchange', N'@CertificateSha256,@DeviceInstallationId,@IdempotencyKey,@PayloadSha256,@SourceDeviceDatabaseFileId,@ExchangeId,@ExchangeIdempotencyKey,@CanonicalEnvelopeHash,@Harness,@HarnessVersion,@Provider,@Model,@ModelVersion,@Effort,@ConversationId,@SessionId,@CorrelationId,@EndpointClassification,@ConsentVersion,@StartedAtUtc,@RecordedAtUtc,@SanitizedPrompt,@PromptHash,@PromptClassificationCode,@PromptRecordedAtUtc,@Tags,@Attempts,@Usage,@Metrics');
 IF EXISTS (SELECT 1 FROM @Signature AS s
            WHERE s.[names] <> ISNULL((SELECT STRING_AGG(pr.[name], N',') WITHIN GROUP (ORDER BY pr.[parameter_id])
                                       FROM sys.parameters AS pr WHERE pr.[object_id] = OBJECT_ID(N'[Ace].' + QUOTENAME(s.[object]))), N''))
@@ -181,17 +182,27 @@ IF EXISTS (SELECT 1 FROM @Signature AS s
 -- Triggers.
 IF EXISTS (SELECT 1 FROM sys.triggers WHERE OBJECT_SCHEMA_NAME([object_id]) = N'Ace' AND ([is_disabled] = 1 OR [is_instead_of_trigger] = 1))
    OR (SELECT COUNT_BIG(*) FROM sys.trigger_events AS te JOIN sys.triggers AS t ON t.[object_id] = te.[object_id]
-       WHERE OBJECT_SCHEMA_NAME(t.[object_id]) = N'Ace' AND te.[type_desc] = N'UPDATE') <> 7
+       WHERE OBJECT_SCHEMA_NAME(t.[object_id]) = N'Ace' AND te.[type_desc] = N'UPDATE') <> 11
+   OR (SELECT COUNT_BIG(*) FROM sys.trigger_events AS te JOIN sys.triggers AS t ON t.[object_id] = te.[object_id]
+       WHERE OBJECT_SCHEMA_NAME(t.[object_id]) = N'Ace' AND te.[type_desc] = N'DELETE'
+         AND t.[parent_id] IN (OBJECT_ID(N'[Ace].[HostOrganizationLink]'), OBJECT_ID(N'[Ace].[HostOrganizationLinkState]'),
+                               OBJECT_ID(N'[Ace].[DeviceInstallationCertificate]'), OBJECT_ID(N'[Ace].[DeviceInstallationCertificateRevocation]'))) <> 4
    OR EXISTS (SELECT 1 FROM sys.trigger_events AS te JOIN sys.triggers AS t ON t.[object_id] = te.[object_id]
-              WHERE OBJECT_SCHEMA_NAME(t.[object_id]) = N'Ace' AND te.[type_desc] <> N'UPDATE')
-    THROW 63432, N'The seven Ace immutability triggers must be enabled AFTER UPDATE only.', 1;
+              WHERE OBJECT_SCHEMA_NAME(t.[object_id]) = N'Ace' AND te.[type_desc] NOT IN (N'UPDATE', N'DELETE'))
+   OR EXISTS (SELECT 1 FROM sys.trigger_events AS te JOIN sys.triggers AS t ON t.[object_id] = te.[object_id]
+              WHERE OBJECT_SCHEMA_NAME(t.[object_id]) = N'Ace' AND te.[type_desc] = N'DELETE'
+                AND t.[parent_id] NOT IN (OBJECT_ID(N'[Ace].[HostOrganizationLink]'), OBJECT_ID(N'[Ace].[HostOrganizationLinkState]'),
+                                          OBJECT_ID(N'[Ace].[DeviceInstallationCertificate]'), OBJECT_ID(N'[Ace].[DeviceInstallationCertificateRevocation]')))
+    THROW 63432, N'The eleven Ace triggers must be enabled AFTER UPDATE (and DELETE for the two host-link and two certificate triggers) only.', 1;
 
 -- Seeds.
 IF (SELECT COUNT_BIG(*) FROM [Ace].[AISupervisorMetricCatalog]) <> 12
    OR NOT EXISTS (SELECT 1 FROM [Ace].[GatherContentTagNamespace] WHERE [TagNamespaceId] = 'f037455a-ce98-4d9f-8f30-3d8bcc04f6cc' AND [NamespaceCode] = N'aisupervisor-classified' AND [AcceptsDeviceUpload] = 1)
    OR (SELECT COUNT_BIG(*) FROM [Ace].[GatherContentTagNamespace]) <> 1
-   OR (SELECT COUNT_BIG(*) FROM [Ace].[DeviceInstallationStatus]) <> 6
+   OR (SELECT COUNT_BIG(*) FROM [Ace].[DeviceInstallationStatus]) <> 7
    OR (SELECT COUNT_BIG(*) FROM [Ace].[DeviceInstallationStatus] WHERE [AcceptsUploads] = 1) <> 1
+   OR (SELECT COUNT_BIG(*) FROM [Ace].[DeploymentTier]) <> 5
+   OR (SELECT COUNT_BIG(*) FROM [Ace].[OrganizationLinkStatus]) <> 3
    OR (SELECT COUNT_BIG(*) FROM [ATAPUtilities].[EntityType] WHERE [EntityTypeId] IN ('548e06d9-4619-46d6-8729-281b0bffe7d3',
         'e63c1ba9-0e34-425f-9a63-f78316987137', 'b1c7040c-0e48-4fe0-ad7a-169cf7a73192', 'c086a319-9bd5-43fe-9f53-175e42b8d22d')) <> 4
     THROW 63433, N'The 00037 seed rows differ.', 1;

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.30",
+  "sourceVersion": "0.1.31",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
@@ -21,12 +21,12 @@
     {
       "path": "SQL/V00031__V6_Commander_Identity.sql",
       "kind": "migration",
-      "sha256": "364DECDA19FDB33179CD1F242BB548F12F4B855BE24C95142ADDAB8AF76BEA34"
+      "sha256": "54FE404176C5E53411D5999AB322B91695373F2A5E90199EDFABCF5C7983A21D"
     },
     {
       "path": "SQL/V00032__V6_Commander_VerifySignIn.sql",
       "kind": "migration",
-      "sha256": "E7E3B0C4920A70990D1EAD29C2A02AF599AF6C66BD95AE7A10F7587249D85148"
+      "sha256": "9EBF2C3950964B01D87A1507B37C68B10C9DA19D64954B2E62B07DE1F6A40DF7"
     },
     {
       "path": "SQL/V00033__V6_Commander_Procedure_Access.sql",
@@ -36,22 +36,32 @@
     {
       "path": "SQL/V00034__V6_Active_Account_Enrollment.sql",
       "kind": "migration",
-      "sha256": "D3DCFD8DE9844D3A6A6FA881A0B56303CEEA97AB617297339A067B683204BB18"
+      "sha256": "9E618EE94B6E93376F01E5260A742710B2F0036D2E2490F3D95774A35C248838"
     },
     {
       "path": "SQL/V00035__V6_Ace_Device_Registry.sql",
       "kind": "migration",
-      "sha256": "517CCC1688EB3666C430C2BCBA9C626B5833098A614270E44AD010E9405C1B3E"
+      "sha256": "0FA25176AA9137B9149F930327B797374B23261B447E8F018E1772E03B07131B"
     },
     {
       "path": "SQL/V00036__V6_Ace_Device_Gateway.sql",
       "kind": "migration",
-      "sha256": "BC1397640FC145AD37A207B25A1056A86E932C98FCFE4185C36AE8661C565894"
+      "sha256": "93D6E0DDE20F20DA3E66EFD1FD0965E7EC11D1C71A6EE929131C9795946B2C66"
     },
     {
       "path": "SQL/V00037__V6_Ace_AISupervisor_Operational_Data.sql",
       "kind": "migration",
-      "sha256": "8E73355CA2C993DC9D4B50D9E17C05C1967593B08CE4C072CC11A97A3D8B793B"
+      "sha256": "BBA925C3E88F6827B8246A44306022B107BA6D4CE9B2F9B0DB6E7918F7A0E5CE"
+    },
+    {
+      "path": "SQL/V00038__V6_Ace_Device_Activation.sql",
+      "kind": "migration",
+      "sha256": "3CC57BBC8246D3C44FB8A7E07E2D5215937B492981EE05D115446889112FBFE4"
+    },
+    {
+      "path": "SQL/V00039__V6_Ace_Organization_Onboarding.sql",
+      "kind": "migration",
+      "sha256": "F757BEB988DDF83B5CC00104960FFC2F7A32CC2FFF1FBF0E9882987D2AD3D262"
     }
   ]
 }

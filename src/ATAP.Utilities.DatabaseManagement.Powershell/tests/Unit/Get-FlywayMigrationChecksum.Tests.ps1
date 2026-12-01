@@ -14,14 +14,14 @@ BeforeAll {
 Describe 'Get-FlywayMigrationChecksum' -Tag 'Unit' {
   BeforeEach { Mock Write-PSFMessage {} }
 
-  It 'matches the checksum Flyway recorded on Experimental for <Script>' -ForEach @(
+  It 'matches the checksum Flyway recorded for the V6 rebaseline (draft 12, empty-database test 2026-12-01) for <Script>' -ForEach @(
     @{ Script = 'V00010__V6_Identity_And_Rule_Core.sql'; Expected = 1773073811 }
     @{ Script = 'V00020__V6_ExpertSystem_Workflow_And_Materialization.sql'; Expected = 1668672970 }
     @{ Script = 'V00030__V6_Tags_And_Dictionary.sql'; Expected = -348804069 }
-    @{ Script = 'V00031__V6_Commander_Identity.sql'; Expected = -1902623865 }
-    @{ Script = 'V00032__V6_Commander_VerifySignIn.sql'; Expected = -659800506 }
+    @{ Script = 'V00031__V6_Commander_Identity.sql'; Expected = -1223118622 }
+    @{ Script = 'V00032__V6_Commander_VerifySignIn.sql'; Expected = 1478705407 }
     @{ Script = 'V00033__V6_Commander_Procedure_Access.sql'; Expected = -707619085 }
-    @{ Script = 'V00034__V6_Active_Account_Enrollment.sql'; Expected = -1520201582 }
+    @{ Script = 'V00034__V6_Active_Account_Enrollment.sql'; Expected = 1271854570 }
   ) {
     Get-FlywayMigrationChecksum -Path ([IO.Path]::GetFullPath((Join-Path $script:repoRoot "Database/Flyway/SQL/$Script"))) | Should -Be $Expected
   }

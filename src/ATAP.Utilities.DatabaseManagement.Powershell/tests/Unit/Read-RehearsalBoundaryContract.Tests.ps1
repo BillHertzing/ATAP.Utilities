@@ -19,14 +19,14 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   BeforeEach { Mock Write-PSFMessage {} }
 
   Context 'the committed contract' {
-    It 'is the V6 schemaVersion 2 contract and resolves the repository package head 00037 with checksums' {
+    It 'is the V6 schemaVersion 2 contract and resolves the repository package head 00039 with checksums' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql
       $result.PackageId | Should -BeExactly 'ATAPUtilities.Database'
       $result.SourceDatabaseName | Should -BeExactly 'ATAPUtilities'
       $result.Lineage.Name | Should -BeExactly 'V6'
       $result.Lineage.AdmitEmptyDatabase | Should -BeTrue
-      $result.TargetVersion | Should -BeExactly '00037'
-      ($result.Boundaries.Version -join ',') | Should -BeExactly '00034,00037'
+      $result.TargetVersion | Should -BeExactly '00039'
+      ($result.Boundaries.Version -join ',') | Should -BeExactly '00034,00037,00039'
       $result.Boundaries[0].Kind | Should -BeExactly 'Baseline'
       $result.Boundaries[0].NewMigrations.Count | Should -Be 7
       $result.Boundaries[1].Kind | Should -BeExactly 'BeforeAfter'
@@ -45,16 +45,16 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
         Get-FlywayMigrationChecksum -Path ([IO.Path]::GetFullPath((Join-Path $script:realSql $migration.Script))) | Should -Be $migration.Checksum
       }
     }
-    It 'pins the Experimental flyway_schema_history checksums verified on 2026-11-28' {
-      $expected = @{ '00010' = 1773073811; '00020' = 1668672970; '00030' = -348804069; '00031' = -1902623865
-        '00032' = -659800506; '00033' = -707619085; '00034' = -1520201582 }
+    It 'pins the V6 rebaseline checksums proven by the draft 12 empty-database test (2026-12-01)' {
+      $expected = @{ '00010' = 1773073811; '00020' = 1668672970; '00030' = -348804069; '00031' = -1223118622
+        '00032' = 1478705407; '00033' = -707619085; '00034' = 1271854570 }
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
       $baseline = @($result.Migrations | Where-Object { $expected.ContainsKey($_.Version) })
       $baseline.Count | Should -Be 7
       foreach ($migration in $baseline) { $migration.Checksum | Should -Be $expected[$migration.Version] }
     }
-    It 'pins the V00035-V00037 checksums proven by the 2026-11-29 compile test (Run 07)' {
-      $expected = [ordered]@{ '00035' = 532952976; '00036' = 1218818682; '00037' = 390470663 }
+    It 'pins the V00035-V00037 checksums proven by the draft 12 empty-database test (2026-12-01)' {
+      $expected = [ordered]@{ '00035' = 2066613905; '00036' = 393683781; '00037' = -1947173913 }
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
       $operational = @($result.Migrations | Where-Object { $expected.Contains($_.Version) })
       ($operational.Version -join ',') | Should -BeExactly '00035,00036,00037'
@@ -62,9 +62,21 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
     }
     It 'refuses the pre-V6 lineage by the archived V00010 and V00030 checksums' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
-      $result.RefusedLineages.Count | Should -Be 1
+      $result.RefusedLineages.Count | Should -Be 2
       $result.RefusedLineages[0].Name | Should -BeExactly 'ATAPUtilities-Legacy-0.1.26-Pre-V6'
       (($result.RefusedLineages[0].Fingerprints | ForEach-Object { "$($_.Version)=$($_.Checksum)" }) -join ',') | Should -BeExactly '00010=1708932941,00030=-2126084359'
+    }
+    It 'refuses the pre-rebaseline 0.1.30 lineage by its archived V00031 and V00035 checksums' {
+      $result = Read-RehearsalBoundaryContract -Path $script:realContract
+      $result.RefusedLineages[1].Name | Should -BeExactly 'ATAPUtilities-V6-Pre-Rebaseline-0.1.30'
+      (($result.RefusedLineages[1].Fingerprints | ForEach-Object { "$($_.Version)=$($_.Checksum)" }) -join ',') | Should -BeExactly '00031=-1902623865,00035=532952976'
+    }
+    It 'pins V00038 and V00039 and ends on a Plain boundary at 00039' {
+      $result = Read-RehearsalBoundaryContract -Path $script:realContract
+      ($result.Migrations | Where-Object Version -eq '00038').Checksum | Should -Be 1391833724
+      ($result.Migrations | Where-Object Version -eq '00039').Checksum | Should -Be 1752665001
+      $result.Boundaries[-1].Version | Should -BeExactly '00039'
+      $result.Boundaries[-1].Kind | Should -BeExactly 'Plain'
     }
     It 'binds the V6 baseline verifier to its session key, After marker and the pinned history' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
@@ -89,7 +101,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
       $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("N'Before$($boundary.PhaseTag)'"))
       $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("N'After$($boundary.PhaseTag)'"))
       $boundary.Verifiers[0].Text | Should -Not -Match '@@CHECKSUM_V\d{5}@@'
-      foreach ($migration in $result.Migrations) {
+      foreach ($migration in @($result.Migrations | Where-Object { [string]::CompareOrdinal($_.Version, $boundary.Version) -le 0 })) {
         $boundary.Verifiers[0].Text | Should -Match ([regex]::Escape("(N'$($migration.Version)',N'$($migration.Script)',$($migration.Checksum))"))
       }
     }
@@ -101,7 +113,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   Context 'strict mode (BuildMaster runs the stage under Set-StrictMode -Version Latest)' {
     It 'reads the committed contract under strict mode' {
       Set-StrictMode -Version Latest
-      (Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql).TargetVersion | Should -BeExactly '00037'
+      (Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql).TargetVersion | Should -BeExactly '00039'
     }
     It 'reads a synthetic contract with a verifier-less Plain boundary under strict mode' {
       Set-StrictMode -Version Latest

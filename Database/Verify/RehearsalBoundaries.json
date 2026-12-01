@@ -5,20 +5,82 @@
   "sourceDatabaseName": "ATAPUtilities",
   "lineage": {
     "name": "V6",
-    "baselineCommit": "218fd4c2d991e3f78a14734d9792be5c0e2f45dd",
+    "baselineCommit": "ef0cf1e69bd4f9b88c0ac18202b9b14c184f4a18",
     "admitEmptyDatabase": true
   },
   "migrations": [
-    { "version": "00010", "script": "V00010__V6_Identity_And_Rule_Core.sql", "description": "V6 Identity And Rule Core", "checksum": 1773073811 },
-    { "version": "00020", "script": "V00020__V6_ExpertSystem_Workflow_And_Materialization.sql", "description": "V6 ExpertSystem Workflow And Materialization", "checksum": 1668672970 },
-    { "version": "00030", "script": "V00030__V6_Tags_And_Dictionary.sql", "description": "V6 Tags And Dictionary", "checksum": -348804069 },
-    { "version": "00031", "script": "V00031__V6_Commander_Identity.sql", "description": "V6 Commander Identity", "checksum": -1902623865 },
-    { "version": "00032", "script": "V00032__V6_Commander_VerifySignIn.sql", "description": "V6 Commander VerifySignIn", "checksum": -659800506 },
-    { "version": "00033", "script": "V00033__V6_Commander_Procedure_Access.sql", "description": "V6 Commander Procedure Access", "checksum": -707619085 },
-    { "version": "00034", "script": "V00034__V6_Active_Account_Enrollment.sql", "description": "V6 Active Account Enrollment", "checksum": -1520201582 },
-    { "version": "00035", "script": "V00035__V6_Ace_Device_Registry.sql", "description": "V6 Ace Device Registry", "checksum": 532952976 },
-    { "version": "00036", "script": "V00036__V6_Ace_Device_Gateway.sql", "description": "V6 Ace Device Gateway", "checksum": 1218818682 },
-    { "version": "00037", "script": "V00037__V6_Ace_AISupervisor_Operational_Data.sql", "description": "V6 Ace AISupervisor Operational Data", "checksum": 390470663 }
+    {
+      "version": "00010",
+      "script": "V00010__V6_Identity_And_Rule_Core.sql",
+      "description": "V6 Identity And Rule Core",
+      "checksum": 1773073811
+    },
+    {
+      "version": "00020",
+      "script": "V00020__V6_ExpertSystem_Workflow_And_Materialization.sql",
+      "description": "V6 ExpertSystem Workflow And Materialization",
+      "checksum": 1668672970
+    },
+    {
+      "version": "00030",
+      "script": "V00030__V6_Tags_And_Dictionary.sql",
+      "description": "V6 Tags And Dictionary",
+      "checksum": -348804069
+    },
+    {
+      "version": "00031",
+      "script": "V00031__V6_Commander_Identity.sql",
+      "description": "V6 Commander Identity",
+      "checksum": -1223118622
+    },
+    {
+      "version": "00032",
+      "script": "V00032__V6_Commander_VerifySignIn.sql",
+      "description": "V6 Commander VerifySignIn",
+      "checksum": 1478705407
+    },
+    {
+      "version": "00033",
+      "script": "V00033__V6_Commander_Procedure_Access.sql",
+      "description": "V6 Commander Procedure Access",
+      "checksum": -707619085
+    },
+    {
+      "version": "00034",
+      "script": "V00034__V6_Active_Account_Enrollment.sql",
+      "description": "V6 Active Account Enrollment",
+      "checksum": 1271854570
+    },
+    {
+      "version": "00035",
+      "script": "V00035__V6_Ace_Device_Registry.sql",
+      "description": "V6 Ace Device Registry",
+      "checksum": 2066613905
+    },
+    {
+      "version": "00036",
+      "script": "V00036__V6_Ace_Device_Gateway.sql",
+      "description": "V6 Ace Device Gateway",
+      "checksum": 393683781
+    },
+    {
+      "version": "00037",
+      "script": "V00037__V6_Ace_AISupervisor_Operational_Data.sql",
+      "description": "V6 Ace AISupervisor Operational Data",
+      "checksum": -1947173913
+    },
+    {
+      "version": "00038",
+      "script": "V00038__V6_Ace_Device_Activation.sql",
+      "description": "V6 Ace Device Activation",
+      "checksum": 1391833724
+    },
+    {
+      "version": "00039",
+      "script": "V00039__V6_Ace_Organization_Onboarding.sql",
+      "description": "V6 Ace Organization Onboarding",
+      "checksum": 1752665001
+    }
   ],
   "boundaries": [
     {
@@ -30,7 +92,7 @@
         {
           "role": "After",
           "path": "V6/Verify_V6_Baseline_V00034.sql",
-          "sha256": "968E1952F1A3EA77EC413620722ED2F41E806CE0429FABFD4F294F21213660AF"
+          "sha256": "F8DA39D8F2188BAD81008A078A74DE65CCD7094BEB8C29B9E3DE1C60C2C46275"
         }
       ]
     },
@@ -43,9 +105,14 @@
         {
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_OperationalData_V00037.sql",
-          "sha256": "A1640B8C90B354BA76543D577A06D738D0E6B0028CBE8F2C76B9FE7A45B2F625"
+          "sha256": "5F3D97B62C499C7470080788B314B6AF84311954593226DC1C99EEF903114E83"
         }
       ]
+    },
+    {
+      "version": "00039",
+      "kind": "Plain",
+      "phaseTag": "V6A39"
     }
   ],
   "admittedBaselines": [
@@ -58,8 +125,28 @@
       "name": "ATAPUtilities-Legacy-0.1.26-Pre-V6",
       "archive": "../Flyway/Archive/ATAPUtilities-Legacy-0.1.26-Pre-V6/SQL",
       "fingerprints": [
-        { "version": "00010", "checksum": 1708932941 },
-        { "version": "00030", "checksum": -2126084359 }
+        {
+          "version": "00010",
+          "checksum": 1708932941
+        },
+        {
+          "version": "00030",
+          "checksum": -2126084359
+        }
+      ]
+    },
+    {
+      "name": "ATAPUtilities-V6-Pre-Rebaseline-0.1.30",
+      "archive": "../Flyway/Archive/ATAPUtilities-V6-Pre-Rebaseline-0.1.30/SQL",
+      "fingerprints": [
+        {
+          "version": "00031",
+          "checksum": -1902623865
+        },
+        {
+          "version": "00035",
+          "checksum": 532952976
+        }
       ]
     }
   ]

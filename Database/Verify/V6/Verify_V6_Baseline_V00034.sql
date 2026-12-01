@@ -32,10 +32,10 @@ INSERT @History VALUES
       (N'00010',N'V00010__V6_Identity_And_Rule_Core.sql',1773073811),
       (N'00020',N'V00020__V6_ExpertSystem_Workflow_And_Materialization.sql',1668672970),
       (N'00030',N'V00030__V6_Tags_And_Dictionary.sql',-348804069),
-      (N'00031',N'V00031__V6_Commander_Identity.sql',-1902623865),
-      (N'00032',N'V00032__V6_Commander_VerifySignIn.sql',-659800506),
+      (N'00031',N'V00031__V6_Commander_Identity.sql',-1223118622),
+      (N'00032',N'V00032__V6_Commander_VerifySignIn.sql',1478705407),
       (N'00033',N'V00033__V6_Commander_Procedure_Access.sql',-707619085),
-      (N'00034',N'V00034__V6_Active_Account_Enrollment.sql',-1520201582);
+      (N'00034',N'V00034__V6_Active_Account_Enrollment.sql',1271854570);
 IF OBJECT_ID(N'dbo.flyway_schema_history', N'U') IS NULL
    OR (SELECT COUNT_BIG(*) FROM dbo.flyway_schema_history) <> 7
    OR EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [success] IS NULL OR [success] <> 1 OR [type] <> N'SQL')
@@ -95,7 +95,9 @@ INSERT @Objects VALUES
       (N'Ace', N'UserPreferences', 'U'), (N'Ace', N'UserState', 'U'), (N'Ace', N'UserIdentityBinding', 'U'),
       (N'Ace', N'UserIdentityBindingState', 'U'), (N'Ace', N'OrganizationFactProvenance', 'U'),
       (N'Ace', N'OrganizationEntity', 'U'), (N'Ace', N'Person', 'U'), (N'Ace', N'Organization', 'U'),
-      (N'Ace', N'Host', 'U'), (N'Ace', N'Membership', 'U'), (N'Ace', N'HostAffiliation', 'U'),
+      (N'Ace', N'Host', 'U'), (N'Ace', N'Membership', 'U'), (N'Ace', N'OrganizationLinkStatus', 'U'),
+      (N'Ace', N'HostOrganizationLink', 'U'), (N'Ace', N'HostOrganizationLinkState', 'U'), (N'Ace', N'ActiveHostOrganizationLink', 'IF'),
+      (N'Ace', N'TR_HostOrganizationLink_AppendOnly', 'TR'), (N'Ace', N'TR_HostOrganizationLinkState_AppendOnly', 'TR'),
       (N'Ace', N'Household', 'U'), (N'Ace', N'CombinedHouseholdLink', 'U'), (N'Ace', N'RoleScopeKind', 'U'),
       (N'Ace', N'Role', 'U'),
       (N'Ace', N'usp_GetDecryptedUserInformation', 'P'), (N'Ace', N'ReadOrganizationEligibility', 'P'),
@@ -176,5 +178,13 @@ IF NOT EXISTS (SELECT 1 FROM sys.triggers
        WHERE [object_id] = OBJECT_ID(N'[AceAuth].[TR_SignInEvent_AppendOnly]')
          AND [type_desc] IN (N'DELETE', N'UPDATE') AND [is_first] = 0 AND [is_last] = 0) <> 2
     THROW 63419, N'The append-only sign-in trigger must be enabled AFTER DELETE, UPDATE.', 1;
+
+-- 8. V6 rebaseline (2026-11-30): the host-organization link's status seed and its two append-only triggers.
+IF (SELECT COUNT_BIG(*) FROM [Ace].[OrganizationLinkStatus]) <> 3
+   OR (SELECT COUNT_BIG(*) FROM [Ace].[OrganizationLinkStatus] WHERE [StatusCode] IN ('Planned', 'Active', 'Retired')) <> 3
+   OR (SELECT COUNT_BIG(*) FROM sys.trigger_events AS te JOIN sys.triggers AS t ON t.[object_id] = te.[object_id]
+       WHERE t.[parent_id] IN (OBJECT_ID(N'[Ace].[HostOrganizationLink]'), OBJECT_ID(N'[Ace].[HostOrganizationLinkState]'))
+         AND t.[is_disabled] = 0 AND t.[is_instead_of_trigger] = 0 AND te.[type_desc] IN (N'DELETE', N'UPDATE')) <> 4
+    THROW 63435, N'The host-organization link seed or its append-only triggers differ from the V6 baseline.', 1;
 
 SELECT N'AfterV6B' AS FixturePhase;

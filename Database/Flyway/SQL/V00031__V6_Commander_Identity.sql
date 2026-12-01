@@ -79,14 +79,6 @@ CREATE TABLE [ATAPUtilities].[Membership] (
         CONSTRAINT [Shared_CK_Membership_Kind] CHECK ([MembershipKindCode] = 'Unspecified')
     );
 
-CREATE TABLE [ATAPUtilities].[HostAffiliation] (
-        [HostAffiliationId] uniqueidentifier NOT NULL PRIMARY KEY
-            REFERENCES [ATAPUtilities].[OrganizationFactProvenance] ([PhiloteId]),
-        [HostId] uniqueidentifier NOT NULL REFERENCES [ATAPUtilities].[Host] ([HostId]),
-        [OrganizationId] uniqueidentifier NOT NULL REFERENCES [ATAPUtilities].[Organization] ([OrganizationId]),
-        [AffiliationKindCode] varchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
-        CONSTRAINT [Shared_CK_HostAffiliation_Kind] CHECK ([AffiliationKindCode] IN ('Owner','SharedWith'))
-    );
 
 CREATE TABLE [ATAPUtilities].[Household] (
         [HouseholdId] uniqueidentifier NOT NULL PRIMARY KEY REFERENCES [ATAPUtilities].[Organization] ([OrganizationId]),
@@ -468,6 +460,8 @@ CREATE TABLE [Ace].[Host] (
         [HostId] uniqueidentifier NOT NULL PRIMARY KEY,
         [EntityTypeCode] AS (CAST('Host' AS varchar(32)) COLLATE Latin1_General_100_BIN2) PERSISTED,
         [DisplayName] nvarchar(256) NOT NULL,
+        /* T4 (Bill, 2026-12-01): the development-host marker is a dated, append-only history
+           (Ace.HostDevelopmentHostState, V00038), not a column here. A host with no history row is not a development host. */
         CONSTRAINT [Ace_FK_Host_Entity] FOREIGN KEY ([HostId], [EntityTypeCode])
             REFERENCES [Ace].[OrganizationEntity] ([EntityId], [EntityTypeCode]),
         CONSTRAINT [Ace_CK_Host_Name] CHECK (LEN([DisplayName]) > 0)
@@ -484,16 +478,51 @@ CREATE TABLE [Ace].[Membership] (
         [MembershipKindCode] varchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
         CONSTRAINT [Ace_CK_Membership_Kind] CHECK ([MembershipKindCode] = 'Unspecified')
     );
+/* D25 (Bill, 2026-12-01): a person belongs to an organization at most once, so joining by a join code (V00039) is
+   idempotent. */
+CREATE UNIQUE INDEX [UX_Ace_Membership_PersonOrganization] ON [Ace].[Membership] ([PersonId], [OrganizationId]);
 
-CREATE TABLE [Ace].[HostAffiliation] (
-    [OwnerUserId] uniqueidentifier NULL, [OwnerOrganizationId] uniqueidentifier NULL, [CreatedByUserId] uniqueidentifier NOT NULL,
-    CONSTRAINT [CK_Ace_HostAffiliation_SourceOwner] CHECK ((OwnerUserId IS NOT NULL AND OwnerOrganizationId IS NULL) OR (OwnerUserId IS NULL AND OwnerOrganizationId IS NOT NULL)),
-        [HostAffiliationId] uniqueidentifier NOT NULL PRIMARY KEY
+/* V6 rebaseline (Bill, 2026-11-30): the host-to-organization link replaces HostAffiliation. A link is a Philote with a
+   provenance row (Ace.OrganizationFactProvenance). Its validity dates are on the row; its status (Planned / Active /
+   Retired) is a dated, append-only history in Ace.HostOrganizationLinkState. A link is Active at @At when its latest
+   state with EffectiveFromUtc <= @At is Active and @At is inside its dates (Ace.ActiveHostOrganizationLink). Several
+   organizations may be Active on one host. Both tables are append-only (triggers at the end of this script). */
+CREATE TABLE [Ace].[OrganizationLinkStatus] (
+        [StatusCode] varchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT [PK_Ace_OrganizationLinkStatus] PRIMARY KEY,
+        [Ordinal] tinyint NOT NULL CONSTRAINT [UQ_Ace_OrganizationLinkStatus_Ordinal] UNIQUE
+    );
+INSERT INTO [Ace].[OrganizationLinkStatus] ([StatusCode], [Ordinal]) VALUES ('Planned', 1), ('Active', 2), ('Retired', 3);
+
+CREATE TABLE [Ace].[HostOrganizationLink] (
+    [OwnerUserId] uniqueidentifier NULL REFERENCES [Ace].[User] ([UserId]),
+    [OwnerOrganizationId] uniqueidentifier NULL REFERENCES [Ace].[Organization] ([OrganizationId]),
+    [CreatedByUserId] uniqueidentifier NOT NULL REFERENCES [Ace].[User] ([UserId]),
+    CONSTRAINT [CK_Ace_HostOrganizationLink_Owner] CHECK ([OwnerUserId] IS NULL AND [OwnerOrganizationId] = [OrganizationId]),
+        [HostOrganizationLinkId] uniqueidentifier NOT NULL PRIMARY KEY
             REFERENCES [Ace].[OrganizationFactProvenance] ([PhiloteId]),
         [HostId] uniqueidentifier NOT NULL REFERENCES [Ace].[Host] ([HostId]),
         [OrganizationId] uniqueidentifier NOT NULL REFERENCES [Ace].[Organization] ([OrganizationId]),
-        [AffiliationKindCode] varchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
-        CONSTRAINT [Ace_CK_HostAffiliation_Kind] CHECK ([AffiliationKindCode] IN ('Owner','SharedWith'))
+        [LinkKindCode] varchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
+        [ValidFromUtc] datetime2(7) NOT NULL,
+        [ValidToUtc] datetime2(7) NULL,
+        [CreatedAtUtc] datetime2(7) NOT NULL,
+        CONSTRAINT [CK_Ace_HostOrganizationLink_Kind] CHECK ([LinkKindCode] IN ('Owner','SharedWith')),
+        CONSTRAINT [CK_Ace_HostOrganizationLink_Dates] CHECK ([ValidToUtc] IS NULL OR [ValidToUtc] > [ValidFromUtc])
+    );
+CREATE INDEX [IX_Ace_HostOrganizationLink_Pair] ON [Ace].[HostOrganizationLink] ([HostId], [OrganizationId]);
+
+CREATE TABLE [Ace].[HostOrganizationLinkState] (
+    [OwnerUserId] uniqueidentifier NULL REFERENCES [Ace].[User] ([UserId]),
+    [OwnerOrganizationId] uniqueidentifier NULL REFERENCES [Ace].[Organization] ([OrganizationId]),
+    [CreatedByUserId] uniqueidentifier NOT NULL REFERENCES [Ace].[User] ([UserId]),
+    CONSTRAINT [CK_Ace_HostOrganizationLinkState_Owner] CHECK ([OwnerUserId] IS NULL AND [OwnerOrganizationId] IS NOT NULL),
+        [HostOrganizationLinkStateId] uniqueidentifier NOT NULL PRIMARY KEY,
+        [HostOrganizationLinkId] uniqueidentifier NOT NULL REFERENCES [Ace].[HostOrganizationLink] ([HostOrganizationLinkId]),
+        [StatusCode] varchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL REFERENCES [Ace].[OrganizationLinkStatus] ([StatusCode]),
+        [EffectiveFromUtc] datetime2(7) NOT NULL,
+        [RecordedAtUtc] datetime2(7) NOT NULL,
+        CONSTRAINT [UQ_Ace_HostOrganizationLinkState_Effective] UNIQUE ([HostOrganizationLinkId], [EffectiveFromUtc]),
+        CONSTRAINT [CK_Ace_HostOrganizationLinkState_Times] CHECK ([EffectiveFromUtc] >= [RecordedAtUtc])
     );
 
 CREATE TABLE [Ace].[Household] (
@@ -564,7 +593,6 @@ ALTER TABLE Ace.[Person] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace
 ALTER TABLE Ace.[Organization] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace.[User](UserId), FOREIGN KEY (OwnerOrganizationId) REFERENCES Ace.Organization(OrganizationId), FOREIGN KEY(CreatedByUserId) REFERENCES Ace.[User](UserId);
 ALTER TABLE Ace.[Host] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace.[User](UserId), FOREIGN KEY (OwnerOrganizationId) REFERENCES Ace.Organization(OrganizationId), FOREIGN KEY(CreatedByUserId) REFERENCES Ace.[User](UserId);
 ALTER TABLE Ace.[Membership] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace.[User](UserId), FOREIGN KEY (OwnerOrganizationId) REFERENCES Ace.Organization(OrganizationId), FOREIGN KEY(CreatedByUserId) REFERENCES Ace.[User](UserId);
-ALTER TABLE Ace.[HostAffiliation] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace.[User](UserId), FOREIGN KEY (OwnerOrganizationId) REFERENCES Ace.Organization(OrganizationId), FOREIGN KEY(CreatedByUserId) REFERENCES Ace.[User](UserId);
 ALTER TABLE Ace.[Household] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace.[User](UserId), FOREIGN KEY (OwnerOrganizationId) REFERENCES Ace.Organization(OrganizationId), FOREIGN KEY(CreatedByUserId) REFERENCES Ace.[User](UserId);
 ALTER TABLE Ace.[CombinedHouseholdLink] WITH CHECK ADD FOREIGN KEY (OwnerUserId) REFERENCES Ace.[User](UserId), FOREIGN KEY (OwnerOrganizationId) REFERENCES Ace.Organization(OrganizationId), FOREIGN KEY(CreatedByUserId) REFERENCES Ace.[User](UserId);
 GO
@@ -603,3 +631,23 @@ ALTER TABLE [Ace].[UserIdentityBinding] WITH CHECK ADD CONSTRAINT [FK_Ace_UserId
     FOREIGN KEY (BindingId) REFERENCES [Ace].[OrganizationFactProvenance](PhiloteId);
 ALTER TABLE [Ace].[UserIdentityBindingState] WITH CHECK ADD CONSTRAINT [FK_Ace_UserIdentityBindingState_Provenance]
     FOREIGN KEY (BindingStateId) REFERENCES [Ace].[OrganizationFactProvenance](PhiloteId);
+GO
+/* ---------- V6 rebaseline: the host-to-organization link's read and append-only guards ---------- */
+/* The host's links that are Active at @At, one row per link (several organizations may be Active on one host). */
+CREATE FUNCTION [Ace].[ActiveHostOrganizationLink] (@HostId uniqueidentifier, @At datetime2(7))
+RETURNS TABLE
+AS RETURN
+    SELECT l.HostOrganizationLinkId, l.HostId, l.OrganizationId, l.LinkKindCode, l.ValidFromUtc, l.ValidToUtc
+    FROM Ace.HostOrganizationLink AS l
+    CROSS APPLY (SELECT TOP (1) s.StatusCode FROM Ace.HostOrganizationLinkState AS s
+                 WHERE s.HostOrganizationLinkId = l.HostOrganizationLinkId AND s.EffectiveFromUtc <= @At
+                 ORDER BY s.EffectiveFromUtc DESC) AS cs
+    WHERE l.HostId = @HostId AND cs.StatusCode = 'Active'
+      AND l.ValidFromUtc <= @At AND (l.ValidToUtc IS NULL OR @At < l.ValidToUtc);
+GO
+CREATE TRIGGER [Ace].[TR_HostOrganizationLink_AppendOnly] ON [Ace].[HostOrganizationLink] AFTER UPDATE, DELETE
+AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM deleted) THROW 61814, N'Host-organization links and their states are append-only.', 1; END;
+GO
+CREATE TRIGGER [Ace].[TR_HostOrganizationLinkState_AppendOnly] ON [Ace].[HostOrganizationLinkState] AFTER UPDATE, DELETE
+AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM deleted) THROW 61814, N'Host-organization links and their states are append-only.', 1; END;
+GO

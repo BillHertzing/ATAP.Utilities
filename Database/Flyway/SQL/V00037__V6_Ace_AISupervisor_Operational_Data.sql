@@ -7,6 +7,8 @@
     length, hash and classification code here. Raw request/response bodies have no table (D9).
   - Rows are immutable once written (UPDATE refused); only Ace.AgeOutOperationalData deletes (D7 retention).
   Gateway THROW numbers 63440-63449 (shared with V00036, mapped to the ingest API's reason codes); guards 63550-63599.
+  V6 rebaseline (Bill, 2026-11-30): the device caller is its client certificate's SHA-256 (V00036); D28 is withdrawn, so no
+  Windows account or SID identifies a device. AgeOutRun.RunByPrincipalSid is the SQL login that ran the age-out, not a device.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -321,7 +323,7 @@ CREATE TYPE [Ace].[MetricRow] AS TABLE
 GO
 
 CREATE PROCEDURE [Ace].[IngestAISupervisorExchange]
-    @HostId uniqueidentifier, @CallerPrincipalSid varbinary(85), @DeviceInstallationId uniqueidentifier,
+    @CertificateSha256 binary(32), @DeviceInstallationId uniqueidentifier,
     @IdempotencyKey uniqueidentifier, @PayloadSha256 binary(32), @SourceDeviceDatabaseFileId uniqueidentifier,
     @ExchangeId uniqueidentifier, @ExchangeIdempotencyKey uniqueidentifier, @CanonicalEnvelopeHash binary(32),
     @Harness nvarchar(64), @HarnessVersion nvarchar(64), @Provider nvarchar(64), @Model nvarchar(128), @ModelVersion nvarchar(128),
@@ -340,12 +342,12 @@ BEGIN
 
     /* 1. Caller binding (C1): the caller must be bound to this installation, and it must be Active (D6).
           Organization and host come from the registry, never from the payload. */
-    IF NOT EXISTS (SELECT 1 FROM Ace.DeviceCallerBinding(@HostId, @CallerPrincipalSid)) THROW 63440, N'Caller is not bound to an AceOutpost host service.', 1;
+    IF NOT EXISTS (SELECT 1 FROM Ace.DeviceCallerBinding(@CertificateSha256)) EXEC Ace.RaiseDeviceCallerRefusal @CertificateSha256;
     DECLARE @organization uniqueidentifier, @creator uniqueidentifier, @host uniqueidentifier, @status varchar(16);
     SELECT @organization = OwnerOrganizationId, @creator = EnrolledByUserId, @host = HostId, @status = DeviceInstallationStatusCode
-    FROM Ace.DeviceCallerBinding(@HostId, @CallerPrincipalSid) WHERE DeviceInstallationId = @DeviceInstallationId;
+    FROM Ace.DeviceCallerBinding(@CertificateSha256) WHERE DeviceInstallationId = @DeviceInstallationId;
     IF @status IS NULL OR @status = 'Replaced' THROW 63447, N'The installation is replaced or is not the caller''s.', 1;
-    IF @status = 'Enrolled' THROW 63441, N'The installation is not active yet.', 1;
+    IF @status IN ('Enrolled', 'Reactivating') THROW 63441, N'The installation is not active yet.', 1;
     IF @status <> 'Active' THROW 63448, N'The installation is revoked, lost or retired.', 1;
 
     IF @IdempotencyKey IS NULL OR @PayloadSha256 IS NULL OR @ExchangeId IS NULL OR @ExchangeIdempotencyKey IS NULL
@@ -398,8 +400,8 @@ BEGIN
                                 AND r.EntityId = @ExchangeId AND r.PayloadSha256 = @PayloadSha256)
                 THROW 63444, N'Exchange refused: this exchange was already uploaded with other content.', 1;
             DECLARE @replayAt datetime2(7) = SYSUTCDATETIME();
-            INSERT INTO Ace.DeviceIngestReceipt (IdempotencyKey, DeviceInstallationId, DeviceDatabaseFileId, EntityTypeId, EntityId, PayloadSha256, ReceivedAtUtc, ReceivedByPrincipalSid)
-            VALUES (@IdempotencyKey, @DeviceInstallationId, @SourceDeviceDatabaseFileId, @entityType, @ExchangeId, @PayloadSha256, @replayAt, @CallerPrincipalSid);
+            INSERT INTO Ace.DeviceIngestReceipt (IdempotencyKey, DeviceInstallationId, DeviceDatabaseFileId, EntityTypeId, EntityId, PayloadSha256, ReceivedAtUtc, ReceivedByCertificateSha256)
+            VALUES (@IdempotencyKey, @DeviceInstallationId, @SourceDeviceDatabaseFileId, @entityType, @ExchangeId, @PayloadSha256, @replayAt, @CertificateSha256);
             COMMIT TRANSACTION;
             SELECT N'Duplicate' AS Disposition, @replayAt AS ReceivedAtUtc;
             RETURN;
@@ -450,8 +452,8 @@ BEGIN
         SELECT NULL, @organization, @creator, m.MetricId, m.AttemptId, m.MetricOrdinal, m.DirectionCode, m.MetricCode,
             m.NumericValue, m.SourceField, m.ProviderReported, m.RecordedAtUtc
         FROM @Metrics AS m;
-        INSERT INTO Ace.DeviceIngestReceipt (IdempotencyKey, DeviceInstallationId, DeviceDatabaseFileId, EntityTypeId, EntityId, PayloadSha256, ReceivedAtUtc, ReceivedByPrincipalSid)
-        VALUES (@IdempotencyKey, @DeviceInstallationId, @SourceDeviceDatabaseFileId, @entityType, @ExchangeId, @PayloadSha256, @now, @CallerPrincipalSid);
+        INSERT INTO Ace.DeviceIngestReceipt (IdempotencyKey, DeviceInstallationId, DeviceDatabaseFileId, EntityTypeId, EntityId, PayloadSha256, ReceivedAtUtc, ReceivedByCertificateSha256)
+        VALUES (@IdempotencyKey, @DeviceInstallationId, @SourceDeviceDatabaseFileId, @entityType, @ExchangeId, @PayloadSha256, @now, @CertificateSha256);
     COMMIT TRANSACTION;
     SELECT N'Accepted' AS Disposition, @now AS ReceivedAtUtc, @session AS RuntimeSessionId;
 END;

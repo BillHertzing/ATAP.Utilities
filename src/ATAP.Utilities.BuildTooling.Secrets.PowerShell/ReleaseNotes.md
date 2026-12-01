@@ -5,8 +5,10 @@
 - Approve the four AceCommander non-Production tier service accounts for the BWS
   ReadOnly token bootstrap (A5): `SvcAceCExperimental`, `SvcAceCDevelopment`,
   `SvcAceCIntegration` and `SvcAceCQA`. Each is fixed to project Ace, purpose ReadOnly
-  and the AceCommander application token slot. Production `SvcAceCommander` stays
-  unlisted, and no existing allowlist entry changed.
+  and the AceCommander application token slot.
+- Approve Production `SvcAceCommander` on the same terms (decision 5), so the
+  AceCommander group is five accounts, all on project Ace. `SvcAceOutpost` stays
+  separate on project AceOutpost, and no existing allowlist entry changed.
 - Includes the unreleased 0.1.4 changes below.
 
 ## 0.1.4 — source candidate (unpublished)

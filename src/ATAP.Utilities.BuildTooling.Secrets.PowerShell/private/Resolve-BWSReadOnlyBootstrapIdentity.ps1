@@ -20,9 +20,10 @@ function Resolve-BWSReadOnlyBootstrapIdentity {
       # PKI CRL publisher (PKI L-3 d.1, V-8). Reads the issuing-CA passphrases in CI-Shared through
       # its own SvcInfraShared access token, stored in the legacy common-CI ReadOnly slot.
       'svcpkipublisher' = @{ SamAccountName = 'SvcPkiPublisher'; ProjectName = 'CI-Shared'; ApplicationId = $null }
-      # AceCommander non-Production tier service accounts (A5): one per tier, development hosts only.
-      # Project Ace, application slot AceCommander (the acecommander-application token slot).
-      # Production SvcAceCommander is deliberately not listed.
+      # AceCommander group (A5, decision 5): Production SvcAceCommander and the four non-Production
+      # tier service accounts. All read project Ace through the AceCommander application slot (the
+      # acecommander-application token slot). Kept separate from the AceOutpost entry above.
+      'svcacecommander' = @{ SamAccountName = 'SvcAceCommander'; ProjectName = 'Ace'; ApplicationId = 'AceCommander' }
       'svcacecexperimental' = @{ SamAccountName = 'SvcAceCExperimental'; ProjectName = 'Ace'; ApplicationId = 'AceCommander' }
       'svcacecdevelopment' = @{ SamAccountName = 'SvcAceCDevelopment'; ProjectName = 'Ace'; ApplicationId = 'AceCommander' }
       'svcacecintegration' = @{ SamAccountName = 'SvcAceCIntegration'; ProjectName = 'Ace'; ApplicationId = 'AceCommander' }

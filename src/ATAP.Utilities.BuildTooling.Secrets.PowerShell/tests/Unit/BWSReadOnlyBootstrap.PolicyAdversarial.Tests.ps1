@@ -106,8 +106,13 @@ Describe 'BWS ReadOnly bootstrap allowlist entry for SvcPkiPublisher (PKI L-3 d.
   }
 }
 
-Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander non-Production tiers (A5)' -Tag 'Unit', 'BWS', 'Policy' {
+Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander group (A5, decision 5)' -Tag 'Unit', 'BWS', 'Policy' {
   It 'admits <InputName> as the local <ExpectedSam>, project Ace, ReadOnly, AceCommander slot' -ForEach @(
+    @{ InputName = 'SvcAceCommander'; ExpectedSam = 'SvcAceCommander' }
+    @{ InputName = 'svcacecommander'; ExpectedSam = 'SvcAceCommander' }
+    @{ InputName = '.\SvcAceCommander'; ExpectedSam = 'SvcAceCommander' }
+    @{ InputName = "$env:COMPUTERNAME\SVCACECOMMANDER"; ExpectedSam = 'SvcAceCommander' }
+    @{ InputName = '  SvcAceCommander  '; ExpectedSam = 'SvcAceCommander' }
     @{ InputName = 'SvcAceCExperimental'; ExpectedSam = 'SvcAceCExperimental' }
     @{ InputName = 'svcacecexperimental'; ExpectedSam = 'SvcAceCExperimental' }
     @{ InputName = '.\SvcAceCExperimental'; ExpectedSam = 'SvcAceCExperimental' }
@@ -130,6 +135,7 @@ Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander non-Prod
   }
 
   It 'targets the AceCommander ReadOnly application token file for <Sam>' -ForEach @(
+    @{ Sam = 'SvcAceCommander' }
     @{ Sam = 'SvcAceCExperimental' }
     @{ Sam = 'SvcAceCDevelopment' }
     @{ Sam = 'SvcAceCIntegration' }
@@ -145,6 +151,7 @@ Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander non-Prod
   It 'cannot steer <Sam> to another project, ReadWrite or another application' -ForEach @(
     @{ Sam = 'SvcAceCExperimental' }
     @{ Sam = 'SvcAceCQA' }
+    @{ Sam = 'SvcAceCommander' }
   ) {
     { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $Sam -ProjectName 'CI-Shared' } |
       Should -Throw '*ProjectName*'
@@ -155,7 +162,10 @@ Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander non-Prod
   }
 
   It 'refuses the near variant <_>' -ForEach @(
-    'SvcAceCommander'
+    'SvcAceCommander2'
+    'SvcAceCommander-Backup'
+    'SvcAceCommander$'
+    'SvcAceCommanderProduction'
     'SvcAceCommanderExperimental'
     'SvcAceCommanderExp'
     'SvcAceCommanderQA'
@@ -184,6 +194,8 @@ Describe 'BWS ReadOnly bootstrap allowlist entries for the AceCommander non-Prod
     'ATAP\SvcAceCQA'
     '.\nested\SvcAceCDevelopment'
     'SvcAceCIntegration@ATAP'
+    'UTAT999\SvcAceCommander'
+    'ATAP\SvcAceCommander'
   ) {
     { Resolve-BWSReadOnlyBootstrapIdentity -AccountName $_ } |
       Should -Throw
@@ -223,10 +235,10 @@ Describe 'BWS ReadOnly bootstrap allowlist is exactly the approved table' -Tag '
     $script:assignmentCount | Should -Be 1
   }
 
-  It 'contains exactly the nine approved accounts' {
+  It 'contains exactly the ten approved accounts' {
     @($script:policyTable.Keys | Sort-Object) |
       Should -Be @(
-        'svcacecdevelopment', 'svcacecexperimental', 'svcacecintegration', 'svcacecqa',
+        'svcacecdevelopment', 'svcacecexperimental', 'svcacecintegration', 'svcacecommander', 'svcacecqa',
         'svcaceoutpost', 'svcbuildmaster', 'svcpkipublisher', 'svcproget', 'svcsqlserver'
       )
   }
@@ -237,6 +249,7 @@ Describe 'BWS ReadOnly bootstrap allowlist is exactly the approved table' -Tag '
     @{ Key = 'svcsqlserver'; Sam = "'SvcSQLServer'"; Project = "'CI-Shared'"; ApplicationId = '$null' }
     @{ Key = 'svcaceoutpost'; Sam = "'SvcAceOutpost'"; Project = "'AceOutpost'"; ApplicationId = "'AceOutpost'" }
     @{ Key = 'svcpkipublisher'; Sam = "'SvcPkiPublisher'"; Project = "'CI-Shared'"; ApplicationId = '$null' }
+    @{ Key = 'svcacecommander'; Sam = "'SvcAceCommander'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
     @{ Key = 'svcacecexperimental'; Sam = "'SvcAceCExperimental'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
     @{ Key = 'svcacecdevelopment'; Sam = "'SvcAceCDevelopment'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }
     @{ Key = 'svcacecintegration'; Sam = "'SvcAceCIntegration'"; Project = "'Ace'"; ApplicationId = "'AceCommander'" }

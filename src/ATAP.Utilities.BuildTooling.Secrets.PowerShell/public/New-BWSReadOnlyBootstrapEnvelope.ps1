@@ -10,8 +10,8 @@ function New-BWSReadOnlyBootstrapEnvelope {
   .PARAMETER AccountName
     Local service account. Only SvcBuildMaster, SvcProGet, SvcSQLServer and
     SvcPkiPublisher (project CI-Shared), SvcAceOutpost (project AceOutpost), and
-    SvcAceCExperimental, SvcAceCDevelopment, SvcAceCIntegration and SvcAceCQA
-    (project Ace, application AceCommander) are accepted.
+    SvcAceCommander, SvcAceCExperimental, SvcAceCDevelopment, SvcAceCIntegration
+    and SvcAceCQA (project Ace, application AceCommander) are accepted.
   .PARAMETER AccessToken
     BWS access token as SecureString. Raw string token parameters are not supported.
   .PARAMETER RecipientCertificatePath

@@ -16,7 +16,7 @@ interactive users. The supported runtime pattern is:
 5. Read secrets at runtime through `Get-SecretATAP` with the `BitwardenSecretsManager` provider.
 
 This pattern applies only to identities whose workload actually requires secrets.
-The approved current allowlist is `SvcBuildMaster`, `SvcProGet`, `SvcSQLServer` and `SvcPkiPublisher` (project `CI-Shared`) and `SvcAceOutpost` (project `AceOutpost`),
+The approved current allowlist is `SvcBuildMaster`, `SvcProGet`, `SvcSQLServer` and `SvcPkiPublisher` (project `CI-Shared`), `SvcAceOutpost` (project `AceOutpost`), and `SvcAceCExperimental`, `SvcAceCDevelopment`, `SvcAceCIntegration` and `SvcAceCQA` (project `Ace`),
 plus explicitly authorized interactive maintainers. `SvcSeq` and `SvcParityAudit` are
 managed-profile-only identities: do not create a BWS credential directory, provision a
 ReadOnly token, or add a `bws`/`BW_SESSION` dependency for either one. The deployed

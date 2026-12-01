@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ATAP.Utilities.BoltOnFoundation;
@@ -17,10 +19,11 @@ public interface IBoltOnDescriptor
   string Version { get; }
 
   /// <summary>
-  /// Gets the integer host contract level this BoltOn was built for. Hosts that read the release manifest's
-  /// <c>boltOn.hostContract.range</c> (Ace Outpost Core with the BoltOn service-sharing mechanism) decide compatibility from that range and ignore this value.
+  /// Gets the SecretNames this BoltOn reads through <see cref="IBoltOnContext.Secrets"/>. The host refuses every other
+  /// name, and does not start a BoltOn whose declared names it cannot serve. A BoltOn that does not override this
+  /// declares none. Added in Interfaces 0.1.2.
   /// </summary>
-  int RequiredHostContractVersion { get; }
+  IReadOnlyCollection<string> SecretNames => Array.Empty<string>();
 
   /// <summary>Registers services in the collection that belongs to this BoltOn.</summary>
   void ConfigureServices(IServiceCollection services);

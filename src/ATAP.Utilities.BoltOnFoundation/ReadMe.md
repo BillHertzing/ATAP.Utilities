@@ -47,24 +47,42 @@ Refusals and throttling are returned as outcomes, never thrown.
   password or secret name.
 - `BoltOnSettings`: this BoltOn's settings for the running tier, from the
   BoltOn's own `TierSetting(TierKey, Name, Value)` table, for example `Port` for
-  the AI Proxy. The rows are seed data in the BoltOn's own migrations. The host
-  selects the rows for the tier name, or, when there are none, the rows for the
-  tier's channel.
+  the AI Proxy. The rows are seed data in the BoltOn's own migrations.
+  `TierKey` holds a tier level (`Experimental`, `Development`, `Integration`,
+  `QA` or `Production`), and the host selects the rows for the running tier's
+  level only.
   - A BoltOn whose store has no `TierSetting` table gets empty settings and
     starts.
-  - A BoltOn whose table has no row for the tier name or the channel is not
-    started, and the host logs the reason.
+  - A BoltOn whose table has no row for the level is not started, and the host
+    logs the reason.
+
+## Secrets (Interfaces 0.1.2)
+
+A BoltOn reads secrets only through `IBoltOnContext.Secrets`, an
+`IBoltOnSecrets`.
+
+- The BoltOn declares the SecretNames it reads in
+  `IBoltOnDescriptor.SecretNames`. A BoltOn that does not override it declares
+  none.
+- The host serves only declared names. An undeclared, missing or unavailable
+  name throws `InvalidOperationException`, whose message names the SecretName and
+  the reason, never a value.
+- The host chooses the secret store from its own configuration, so the same
+  BoltOn works with whichever store a host uses. A BoltOn whose declared names
+  the host cannot serve is not started, and the host logs the reason.
 
 ## Compatibility
 
 No host-contract version number is used. A BoltOn's compatibility with the host
 comes from the exact versions the release sidecars pin, which were released and
 tested together, and the .NET loader still refuses a BoltOn built against an
-incompatible Interfaces assembly. 0.1.2 only adds members, and the 0.1.1
-members are unchanged, so a BoltOn built against 0.1.1 still loads.
-`IBoltOnDescriptor.RequiredHostContractVersion` is not used for compatibility;
-its removal is a separate change made together with every implementation and
-reader.
+incompatible Interfaces assembly.
+
+- 0.1.2 removes `IBoltOnDescriptor.RequiredHostContractVersion`. A descriptor
+  built against 0.1.1 still loads; its own property is no longer read.
+- `IBoltOnDescriptor.SecretNames` has a default, so a descriptor built against
+  0.1.1 declares no secrets.
+- The other 0.1.1 members are unchanged.
 
 ## What a BoltOn is
 

@@ -43,6 +43,8 @@ public class UploadOutboxContractTests
       "ATAP.Utilities.BoltOnFoundation.BoltOnUploadState",
       "ATAP.Utilities.BoltOnFoundation.BoltOnUploadStatus",
       "ATAP.Utilities.BoltOnFoundation.IBoltOnUploadOutbox",
+      // 0.1.2 secrets reader (D36, C-10).
+      "ATAP.Utilities.BoltOnFoundation.IBoltOnSecrets",
     ];
 
     // Act

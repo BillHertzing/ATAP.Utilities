@@ -43,11 +43,19 @@ public interface IBoltOnContext
   /// <summary>
   /// Gets this BoltOn's settings for the running tier, as <c>Name</c>/<c>Value</c> pairs from this BoltOn's own
   /// <c>TierSetting(TierKey, Name, Value)</c> table, for example <c>Port</c> for the AI Proxy. The rows are seed data
-  /// in the BoltOn's own migrations. The host selects the rows whose <c>TierKey</c> equals the tier name; when there are
-  /// none, it selects the rows whose <c>TierKey</c> equals the tier's channel. Other BoltOns' settings are absent.
-  /// Never null. A BoltOn whose store has no <c>TierSetting</c> table gets an empty value and starts. A BoltOn whose
-  /// table has no row for the tier name or the channel is not started, and the host logs the reason. The BoltOn
-  /// decides whether a missing name is an error. Added in Interfaces 0.1.2.
+  /// in the BoltOn's own migrations. <c>TierKey</c> holds a tier level (<c>Experimental</c>, <c>Development</c>,
+  /// <c>Integration</c>, <c>QA</c> or <c>Production</c>), and the host selects the rows for the running tier's level
+  /// only; there is no tier-name match. Other BoltOns' settings are absent. Never null. A BoltOn whose store has no
+  /// <c>TierSetting</c> table gets an empty value and starts. A BoltOn whose table has no row for the level is not
+  /// started, and the host logs the reason. The BoltOn decides whether a missing name is an error. Added in
+  /// Interfaces 0.1.2.
   /// </summary>
   IConfiguration BoltOnSettings { get; }
+
+  /// <summary>
+  /// Gets the host's secret reader for this BoltOn. It serves only the SecretNames this BoltOn declares in
+  /// <see cref="IBoltOnDescriptor.SecretNames"/>; the host chooses the secret store from its own configuration. This is
+  /// the only way a BoltOn reads a secret. Added in Interfaces 0.1.2.
+  /// </summary>
+  IBoltOnSecrets Secrets { get; }
 }

@@ -34,6 +34,8 @@ public class BoltOnContextContractTests
       ("TierServiceName", typeof(string)),
       ("TierAccountName", typeof(string)),
       ("BoltOnSettings", typeof(IConfiguration)),
+      // 0.1.2 addition (D36, C-10).
+      ("Secrets", typeof(IBoltOnSecrets)),
     ];
 
     // Act
@@ -59,17 +61,40 @@ public class BoltOnContextContractTests
     otherMethods.Should().BeEmpty();
   }
 
-  /// <summary>Tier settings are names and this BoltOn's settings only; the host never hands a BoltOn a secret.</summary>
+  /// <summary>
+  /// No context member carries a secret value: tier settings are names and this BoltOn's settings only, and secrets are
+  /// read only through <see cref="IBoltOnSecrets"/>, which serves declared names on request.
+  /// </summary>
   [Fact]
-  public void Members_CarryNoSecretOrPasswordMember()
+  public void Members_CarryNoSecretValue_SecretsComeOnlyThroughIBoltOnSecrets()
   {
     // Arrange
     string[] forbidden = ["Password", "Secret", "Credential", "Token", "Key"];
 
     // Act
-    var names = typeof(IBoltOnContext).GetProperties().Select(static property => property.Name).ToArray();
+    var properties = typeof(IBoltOnContext).GetProperties();
+    var secretLike = properties.Where(property => forbidden.Any(f => property.Name.Contains(f, StringComparison.Ordinal)))
+      .ToArray();
 
     // Assert
-    names.Should().NotContain(name => forbidden.Any(f => name.Contains(f, StringComparison.Ordinal)));
+    secretLike.Should().ContainSingle()
+      .Which.Should().Match<PropertyInfo>(static property =>
+        property.Name == nameof(IBoltOnContext.Secrets) && property.PropertyType == typeof(IBoltOnSecrets));
+  }
+
+  [Fact]
+  public void Secrets_ReadsOneDeclaredNameAsynchronously_AndHasNoOtherMember()
+  {
+    // Act
+    var type = typeof(IBoltOnSecrets);
+    var methods = type.GetMethods();
+
+    // Assert
+    type.GetProperties().Should().BeEmpty();
+    methods.Should().ContainSingle();
+    methods[0].Name.Should().Be(nameof(IBoltOnSecrets.GetSecretAsync));
+    methods[0].ReturnType.Should().Be(typeof(System.Threading.Tasks.Task<string>));
+    methods[0].GetParameters().Select(static parameter => parameter.ParameterType)
+      .Should().Equal(typeof(string), typeof(System.Threading.CancellationToken));
   }
 }

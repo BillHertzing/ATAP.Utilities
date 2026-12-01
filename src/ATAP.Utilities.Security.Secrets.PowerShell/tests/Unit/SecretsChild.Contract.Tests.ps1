@@ -261,4 +261,15 @@ Describe 'ATAP.Utilities.Security.Secrets.PowerShell module contract' -Tag 'Unit
       $cmd.Source | Should -Be 'Microsoft.PowerShell.SecretManagement'
     }
   }
+
+  Context 'Version' {
+
+    It 'keeps the manifest ModuleVersion equal to version.json' {
+      # The source psd1 said 0.1.0 while version.json and the released package said 0.1.5 (found 2026-12-01).
+      $manifest = Import-PowerShellDataFile -Path $script:ModulePath
+      $versionJson = Get-Content -LiteralPath (Join-Path $script:ModuleRoot 'version.json') -Raw | ConvertFrom-Json
+
+      $manifest.ModuleVersion | Should -BeExactly $versionJson.version
+    }
+  }
 }

@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.1.7
+
+- Fix: `New-PkiCaConfiguration` without `-TemplatePath` looked for `PkiCaTemplate.cnf` one folder above
+  the module base in the installed one-file layout, so it failed there (found in the L-5 ceremony rehearsal,
+  2026-11-30). It now uses the loaded module's `ModuleBase`, then the source and installed layouts, and names
+  every place it looked when the template is missing.
+- New test `PkiInstalledLayout.Tests.ps1` builds the installed layout under TestDrive and renders a `ca.cnf`
+  from it without `-TemplatePath`.
+
 ## 0.1.6
 
 Two-tier PKI with revocation (Sprint 0017 PKI design). Source only; nothing is released, installed

@@ -83,7 +83,15 @@ function New-PkiCaConfiguration {
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Entering function.' -Tag 'Trace'
 
     if (-not $TemplatePath) {
-      $TemplatePath = Join-Path (Split-Path -Parent $PSScriptRoot) 'CertificateRequestConfigurations\PkiCaTemplate.cnf'
+      # The module base differs by layout: from source this file is in public\, so the base is its parent; in the
+      # installed package the functions are merged into the .psm1, so $PSScriptRoot is the base itself. Prefer the
+      # loaded module's ModuleBase, then try both layouts.
+      $relative = 'CertificateRequestConfigurations\PkiCaTemplate.cnf'
+      $bases = @($MyInvocation.MyCommand.Module.ModuleBase, $PSScriptRoot, (Split-Path -Parent $PSScriptRoot)) | Where-Object { $_ }
+      # Resolve into a local first: assigning $null to the validated parameter would fail its ValidateScript.
+      $found = $bases | ForEach-Object { Join-Path $_ $relative } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+      if (-not $found) { throw "PkiCaTemplate.cnf was not found under: $($bases -join '; '). Pass -TemplatePath." }
+      $TemplatePath = $found
     }
     if (-not $OutputPath) { $OutputPath = Join-Path $CaDirectory 'ca.cnf' }
 

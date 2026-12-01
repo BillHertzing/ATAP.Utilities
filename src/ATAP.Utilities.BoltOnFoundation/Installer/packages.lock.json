@@ -52,14 +52,14 @@
       "atap.utilities.boltonfoundation.model": {
         "type": "Project",
         "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.1, )",
+          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.2, )",
           "ATAP.Utilities.ETW": "[1.0.0, )"
         }
       },
       "atap.utilities.boltonfoundation.persistence": {
         "type": "Project",
         "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.1, )",
+          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.2, )",
           "ATAP.Utilities.ETW": "[1.0.0, )"
         }
       },

@@ -191,20 +191,21 @@
       "atap.utilities.boltonfoundation.interfaces": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )"
         }
       },
       "atap.utilities.boltonfoundation.persistence": {
         "type": "Project",
         "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.0, )",
+          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.2, )",
           "ATAP.Utilities.ETW": "[1.0.0, )"
         }
       },
       "atap.utilities.boltonfoundation.shim.sqlite": {
         "type": "Project",
         "dependencies": {
-          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.0, )",
+          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.2, )",
           "ATAP.Utilities.BoltOnFoundation.Persistence": "[0.1.0, )",
           "ATAP.Utilities.ETW": "[1.0.0, )",
           "ATAP.Utilities.Plugin.Interfaces": "[0.1.3, )"

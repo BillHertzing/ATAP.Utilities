@@ -51,6 +51,8 @@
       "tests\\ATAP.Utilities.Serializer.Tests\\ATAP.Utilities.Serializer.Tests.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\ATAP.Utilities.BoltOnFoundation.csproj",
       "src\\ATAP.Utilities.BoltOns.AIProxy\\ATAP.Utilities.BoltOns.AIProxy.csproj",
+      "src\\ATAP.Utilities.Sqlite.MigrationContract\\ATAP.Utilities.Sqlite.MigrationContract.csproj",
+      "tests\\ATAP.Utilities.Sqlite.MigrationContract.UnitTests\\ATAP.Utilities.Sqlite.MigrationContract.UnitTests.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\StringConstants\\ATAP.Utilities.BoltOnFoundation.StringConstants.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\Enumerations\\ATAP.Utilities.BoltOnFoundation.Enumerations.csproj",
       "src\\ATAP.Utilities.BoltOnFoundation\\Interfaces\\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj",

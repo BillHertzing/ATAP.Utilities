@@ -20,11 +20,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
   </ItemGroup>
-  <!-- Directory.Packages.props scopes the SQLite versions to the AIProxy projects by name. Until that condition also
-       names this library and its tests, the same pinned version is declared here (K-01 claim: new files only). -->
-  <ItemGroup>
-    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
-  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Ddl\MigrationHistory.sql" LogicalName="ATAP.Utilities.Sqlite.MigrationContract.MigrationHistory.sql" />
     <EmbeddedResource Include="Ddl\MigrationTarget.sql" LogicalName="ATAP.Utilities.Sqlite.MigrationContract.MigrationTarget.sql" />

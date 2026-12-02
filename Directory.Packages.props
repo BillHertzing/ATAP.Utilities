@@ -240,9 +240,11 @@
     <PackageVersion Include="ATAP.Utilities.Plugin.Interfaces" Version="[0.1.4]" />
     <!-- ATAP-rebuilt Titanium.Web.Proxy; the upstream Titanium.Web.Proxy package is not used. -->
     <PackageVersion Include="ATAP.ThirdParty.Titanium.Web.Proxy" Version="[8.0.0.1]" />
-    <!-- SQLite engine for the capture store/schema tests: the same Microsoft.Data.Sqlite.Core
-         and SQLite3MC bundle that AceOutpost (Core 0.1.26) ships. Do not add Microsoft.Data.Sqlite
-         here: it brings SQLitePCLRaw.bundle_e_sqlite3, a second native provider. -->
+  </ItemGroup>
+  <!-- SQLite engine: the same Microsoft.Data.Sqlite.Core and SQLite3MC bundle that AceOutpost (Core 0.1.26) ships, for
+       the AIProxy capture store and schema tests and for ATAP.Utilities.Sqlite.MigrationContract (K-01) and its tests.
+       Do not add Microsoft.Data.Sqlite here: it brings SQLitePCLRaw.bundle_e_sqlite3, a second native provider. -->
+  <ItemGroup Label="SQLite engine" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy.UnitTests' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.Sqlite.MigrationContract' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.Sqlite.MigrationContract.UnitTests'">
     <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
     <PackageVersion Include="SQLite3MC.PCLRaw.bundle" Version="2.4.0" />
   </ItemGroup>

@@ -21,12 +21,6 @@
     <PackageReference Include="SQLite3MC.PCLRaw.bundle" />
   </ItemGroup>
 
-  <!-- The same pins as the AIProxy group in Directory.Packages.props, which is scoped to the AIProxy projects by name. -->
-  <ItemGroup>
-    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
-    <PackageVersion Include="SQLite3MC.PCLRaw.bundle" Version="2.4.0" />
-  </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="..\..\src\ATAP.Utilities.Sqlite.MigrationContract\ATAP.Utilities.Sqlite.MigrationContract.csproj" />
   </ItemGroup>

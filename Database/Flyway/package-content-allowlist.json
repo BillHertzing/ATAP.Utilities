@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.32",
+  "sourceVersion": "0.1.33",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
@@ -67,6 +67,11 @@
       "path": "SQL/V00040__V6_Ace_Organization_Roles_And_Device_Administration.sql",
       "kind": "migration",
       "sha256": "BE500FF91B75E6CBFE84326D90D26039F135A31C87DCC04F70E5C3CCA3606562"
+    },
+    {
+      "path": "SQL/V00041__V6_Ace_First_User_Bootstrap.sql",
+      "kind": "migration",
+      "sha256": "1B1F7D3105530E18467EA0D46FAEF0C7844010A214CEE8D41F85FFF51D357896"
     }
   ]
 }

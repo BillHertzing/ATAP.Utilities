@@ -1,5 +1,49 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.33 (2026-12-01)
+
+V00041, the first-user bootstrap and the organization status reads (Bill's approvals of 2026-12-01). A forward
+migration on V00040; V00031-V00040 are unchanged. V00041 creates six procedures, two tables and one role, and alters
+Ace.ReadUserOrganizations, Ace.GetDeviceRegistrationStatus and Ace.RegisterPendingDevice.
+- Ace.BootstrapFirstUser creates, in one transaction and only while the database has no user, the first account
+  (Philote, validity period, Ace.User, Active Ace.UserState, UserSettings, UserPreferences), its person (Self), an
+  organization (Organization or Household), the person's primary membership, and the Owner role through
+  Ace.SetOrganizationRole's creator bootstrap. The account, person, organization and membership get open validity
+  periods, as the V6 sign-in and enrollment checks require. The caller mints the five IDs; the same call again is an
+  ExactReplay.
+- Not created: Ace.UserInformation, the credential (ConsumeActiveEnrollment), a host, its link and the identity
+  binding.
+- Refusals 63606-63616: 63606 precondition, 63607 the database already has a user, 63608 an ID is already in use,
+  63609 a voided claim is never changed or deleted, 63610 not the database owner, 63611 the service account is not an
+  enabled Windows login or is sysadmin or db_owner, 63612 another AceCommander or other sign-in values, 63613 an ID
+  used with other values, 63614 the Windows account is already bound on the host, 63615 enrollment prerequisites
+  missing, 63616 an AceCommander service row is never deleted. 63617-63619 are free.
+- Organization status for the device-administration page's badges: Ace.ReadUserOrganizations gains a fourth column,
+  OrganizationProvisioningCode varchar(16) (other columns, rows, order and refusal unchanged), and the new
+  Ace.ReadOrganizationStatus(@OrganizationId, @At = NULL) returns OrganizationId, DisplayName and
+  OrganizationProvisioningCode (no rows for an unknown organization; 63449 for a NULL ID). The code is the D26 status,
+  Provisional, Confirmed or Abandoned, or None for an organization not made from a template.
+- N-03: Ace.GetDeviceRegistrationStatus gains a tenth column, DevicePublicKeySha256 binary(32), the SHA-256 of the
+  registered SPKI, so the status route can refuse a key that differs (Device-API-Design section 1.6). Other columns,
+  rows and refusal unchanged.
+- Stale claims (Bill, 2026-12-01: "Void the stale claim"): when a claimed registration expired before enrolment and the
+  device registers again with a new claim code, Ace.RegisterPendingDevice moves the claim to the new
+  Ace.DeviceRegistrationVoidedClaim, stores the new code and restarts the 7-day expiry (Disposition ClaimVoided). An
+  unexpired claim, or the same code again, still answers AlreadyClaimed. Voided claims are kept (no update or delete;
+  they outlive Ace.PurgeExpiredDeviceRegistrations). A registration is now claimed at most once per claim code.
+- The AceCommander service (Bill, 2026-12-01): the new Ace.AceCommanderService table records the AceCommander
+  installation (host, tier, Windows service, service account and its SIDs). The new AceCommanderService role is the
+  service account's only role and is a member of AceCommander, AceCommanderAuthentication, AceActiveAccountEnrollment
+  and AceDeviceGateway. Ace.RegisterAceCommanderService creates the account's database user, adds it to the role,
+  records the row, creates the catalog generation and writes AceAuth.SignInDeployment with fixed values: comparison
+  profile atap-hmac-sha256-argon2id-v1, m=65536,t=3,p=4, pepper version 1, 120-second attempts, 5 failures in 900
+  seconds lock for 900 seconds.
+- The first user's password: Ace.RegisterHost (a host not made from a template, with its validity period and Active
+  Owner link), Ace.BindLocalAccount (a user's Windows account on a host, Verified) and AceAuth.IssueActiveEnrollment
+  (the enrollment profile and a one-use grant; only the token's SHA-256 is stored). The V00041 runbook uses them.
+  The four new procedures have no grants; the database owner runs them.
+- SECURITY-STUB grants of EXECUTE on Ace.BootstrapFirstUser and Ace.ReadOrganizationStatus to AceDeviceGateway, as for
+  V00038-V00040. The three altered procedures keep their existing grants; the new table has none.
 ## 0.1.32 (2026-12-01)
 
 V00040, organization roles and the device-administration page (Bill's approval of 2026-12-01). A forward migration on

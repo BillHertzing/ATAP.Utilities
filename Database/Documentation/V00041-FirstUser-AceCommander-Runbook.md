@@ -1,0 +1,220 @@
+# V00041 runbook: first user, AceCommander service and first password
+
+Draft 2026-12-01, for a tier database after the V00041 package is applied to it through BuildMaster. These steps are
+not part of the migration: they write tier-specific values, and each one is run by hand, once per tier database.
+
+## Who runs it and where
+
+- Run every SQL step as the database owner: your own Windows login, `UTAT022\whertzing`. None of the procedures has a
+  grant, so AceCommander and every other account are refused.
+- Use PowerShell 7 with your normal profile, and `Invoke-DbaQuery` (dbatools) against the tier's instance and database.
+- Do one tier at a time, lowest first. The examples use Experimental:
+
+  | Setting | Example value |
+  | --- | --- |
+  | Instance | `UTAT022\EXPWHERTZING` |
+  | Database | `ATAPUtilities` |
+  | Service account | `UTAT022\SvcAceCExperimental` |
+
+- Service accounts by tier:
+
+  | Tier | Service account |
+  | --- | --- |
+  | Experimental | `UTAT022\SvcAceCExperimental` |
+  | Development | `UTAT022\SvcAceCDevelopment` |
+  | Integration | `UTAT022\SvcAceCIntegration` |
+  | QA | `UTAT022\SvcAceCQA` |
+  | Production | `UTAT022\SvcAceCommander` |
+
+- Record every ID you mint in the tier's evidence folder (`D:\ATAPArtifacts\AgentWork\Sprint0017\...`) before running
+  the step that uses it. Each step is safe to repeat with the same IDs: it answers `ExactReplay` and changes nothing.
+
+## Fixed values (V00041)
+
+These are fixed in the migration. AceCommander's credential-profile configuration (step 6) must use the same ones.
+
+| Setting | Value |
+| --- | --- |
+| Comparison profile (`passwordProfile`) | `atap-hmac-sha256-argon2id-v1` |
+| Password hashing | Argon2id v19, `m=65536,t=3,p=4` (`passwordTransform` `utf8-hmac-sha256-argon2id-v19-m65536-t3-p4-v1`) |
+| Pepper version | 1 |
+| Sign-in attempt lifetime | 120 seconds |
+| Lockout | 5 failures within 900 seconds locks the account for 900 seconds |
+| Lookup-key revision | `l1` (the runbook's choice; it must match the profile configuration) |
+
+## Step 1. The first user
+
+`Ace.BootstrapFirstUser` creates the account, person, organization, primary membership and Owner role. It works only
+while the database has no user. Mint the five IDs first.
+
+```powershell
+$i = 'UTAT022\EXPWHERTZING'; $db = 'ATAPUtilities'
+$ids = [ordered]@{ UserId = [guid]::NewGuid(); AccountPhiloteId = [guid]::NewGuid(); PersonId = [guid]::NewGuid()
+                   OrganizationId = [guid]::NewGuid(); MembershipId = [guid]::NewGuid() }
+$ids | ConvertTo-Json | Set-Content -LiteralPath '<evidence folder>\FirstUser-Ids.json'
+Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{
+    UserId = $ids.UserId; AccountPhiloteId = $ids.AccountPhiloteId; PersonId = $ids.PersonId
+    PersonDisplayName = 'Bill Hertzing'; OrganizationId = $ids.OrganizationId; OrganizationEntityTypeCode = 'Household'
+    OrganizationDisplayName = 'Hertzing Household'; MembershipId = $ids.MembershipId; TimeZoneId = 'America/Denver'
+    SourceReference = 'V00041 runbook, step 1' } -Query 'EXEC Ace.BootstrapFirstUser @UserId, @AccountPhiloteId, @PersonId,
+    @PersonDisplayName, @OrganizationId, @OrganizationEntityTypeCode, @OrganizationDisplayName, @MembershipId, @TimeZoneId, @SourceReference;'
+```
+
+Expect `Disposition = Created` (or `ExactReplay` on a repeat).
+
+## Step 2. The host UTAT022
+
+`Ace.RegisterHost` creates the host, owned by the first organization, with an Active Owner link.
+
+```powershell
+$ids.HostId = [guid]::NewGuid(); $ids.HostOrganizationLinkId = [guid]::NewGuid()
+Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ HostId = $ids.HostId; OrganizationId = $ids.OrganizationId
+    HostOrganizationLinkId = $ids.HostOrganizationLinkId; UserId = $ids.UserId } -Query "EXEC Ace.RegisterHost @HostId,
+    N'UTAT022', @OrganizationId, @HostOrganizationLinkId, N'V00041 runbook, step 2', @UserId;"
+```
+
+## Step 3. The AceCommander service
+
+`Ace.RegisterAceCommanderService` does five things:
+
+1. It creates the database user for the tier's service account.
+2. It puts that user in the `AceCommanderService` role.
+3. It records the `Ace.AceCommanderService` row.
+4. It creates the catalog generation.
+5. It writes the sign-in setup with the fixed values.
+
+The service account must already exist as an enabled Windows login on the instance. It must not be sysadmin.
+
+```powershell
+$ids.AceCommanderServiceId = [guid]::NewGuid()
+Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ A = $ids.AceCommanderServiceId; H = $ids.HostId
+    N = 'UTAT022\SvcAceCExperimental'; U = $ids.UserId } -Query "EXEC Ace.RegisterAceCommanderService @A, @H,
+    'Experimental', N'AceCommanderExperimental', @N, @U;"
+```
+
+Record the returned `CatalogGenerationId`. AceCommander's configuration (step 6) needs it.
+
+## Step 4. Your Windows account on UTAT022
+
+`Ace.BindLocalAccount` links the first user to your Windows account and records it as checked by you. Read the SID on
+UTAT022 itself:
+
+```powershell
+$sid = ([System.Security.Principal.NTAccount]::new('UTAT022\whertzing')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+$ids.BindingId = [guid]::NewGuid(); $ids.BindingStateId = [guid]::NewGuid()
+$observation = "Checked in person on UTAT022 by Bill Hertzing, $([DateTime]::UtcNow.ToString('yyyy-MM-dd'))"
+Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ B = $ids.BindingId; S = $ids.BindingStateId; U = $ids.UserId
+    H = $ids.HostId; Sid = $sid; Obs = $observation } -Query "EXEC Ace.BindLocalAccount @B, @S, @U, @H, @Sid,
+    N'UTAT022\whertzing', @Obs, @U, N'V00041 runbook, step 4';"
+```
+
+Keep `$observation` exactly as written. The grant file (step 7) must repeat it character for character.
+
+## Step 5. Secrets (Bill creates these in Bitwarden Secrets Manager)
+
+Three new secrets per tier. Each value is 32 random bytes, written as standard padded base64 (44 characters).
+Suggested names, in the existing `AceCommander.<Tier>.` family:
+
+| Secret name | What it is |
+| --- | --- |
+| `AceCommander.Experimental.EmailLookupKey.l1` | The key that turns an email address into the stored lookup key. |
+| `AceCommander.Experimental.PasswordPepper.v1` | The pepper mixed into every password hash. |
+| `AceCommander.Experimental.EnrollmentBearer.FirstUser` | The one-use enrollment token for this grant. Delete it after step 8. |
+
+Record each secret's ID. AceCommander's configuration and the grant file name a secret by both its name and its ID.
+
+## Step 6. AceCommander's credential profile (Ace repository)
+
+AceCommander's protected configuration gets an `AceCommander:V6CredentialProfile` section. It is read by
+`CanonicalCommanderCredentialProfiles`.
+
+| Field | Value |
+| --- | --- |
+| `schemaVersion` | 1 |
+| `catalogGenerationId` | from step 3 |
+| `enrollmentProfileSha256` | the profile pin |
+| `notBeforeUtc`, `expiresUtc` | the profile's time window |
+| `lookupKeyRevision` | `l1` |
+| `lookupNormalization` | `dotnet-trim-lower-invariant-utf8-hmac-sha256-v1` |
+| `passwordProfile` | `atap-hmac-sha256-argon2id-v1` |
+| `passwordTransform` | `utf8-hmac-sha256-argon2id-v19-m65536-t3-p4-v1` |
+| `pepperVersion` | 1 |
+| `keyEncoding` | `base64-rfc4648-padded-32` |
+| `lookupSecretName`, `lookupSecretId` | the EmailLookupKey secret's name and ID |
+| `pepperSecretName`, `pepperSecretId` | the PasswordPepper secret's name and ID |
+
+## Step 7. The one-use enrollment grant
+
+Make the token and its presentation binding. Store the token as the EnrollmentBearer secret. Then compute your email
+lookup key: HMAC-SHA256, keyed with the EmailLookupKey secret, over the UTF-8 bytes of the email trimmed and lower-cased.
+Then issue the grant.
+
+```powershell
+$token = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)      # its base64 is the EnrollmentBearer secret value
+$presentation = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+$lookupKey = [Convert]::FromBase64String((Get-SecretATAP -SecretName 'AceCommander.Experimental.EmailLookupKey.l1'))
+$hmac = [Security.Cryptography.HMACSHA256]::new($lookupKey)
+$emailLookup = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('<your email>'.Trim().ToLowerInvariant())); $hmac.Dispose()
+$ids.RequestId = [guid]::NewGuid()
+$grant = Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ R = $ids.RequestId; U = $ids.UserId; H = $ids.HostId
+    O = $ids.OrganizationId; S = $ids.BindingStateId; Lk = $emailLookup; T = [Security.Cryptography.SHA256]::HashData($token)
+    Pb = $presentation } -Query "EXEC AceAuth.IssueActiveEnrollment @R, @U, @H, @O, @S, 'l1', @Lk, @T, @Pb,
+    N'V00041 runbook, step 7', N'Bill Hertzing, database owner', 60;"
+```
+
+The grant is valid for 60 minutes (5 to 1440 allowed). Issuing a new grant can rewrite the enrollment profile, and
+that cancels any earlier grant not yet used.
+
+The procedure's result row supplies the database half of AceCommander's grant file. The grant file is the JSON that
+`CanonicalActiveEnrollmentGrant` reads, with exactly these fields:
+
+| Field | Value |
+| --- | --- |
+| `schema` | `AceCommander.ActiveEnrollment` |
+| `schemaVersion` | 1 |
+| `purpose` | `retained-active-create-only` |
+| `requestId` | `RequestId` |
+| `catalogGenerationId` | `CatalogGenerationId` |
+| `hostId` | `HostId` |
+| `endUserSidSha256` | `EndUserSidSha256` |
+| `bindingObservationReference` | `BindingObservationReference` |
+| `presentationBinding` | base64 of `$presentation` |
+| `emailLookupKey` | base64 of `$emailLookup` |
+| `tokenSha256` | upper-case hex of the token's SHA-256 |
+| `bearerSecretName`, `bearerSecretId` | the EnrollmentBearer secret |
+| `enrollmentProfileSha256` | the profile pin, as in step 6 |
+| `lookupKeyRevision` | `l1` |
+| `passwordProfile` | `atap-hmac-sha256-argon2id-v1` |
+| `pepperVersion` | 1 |
+| `notBeforeUtc` | `IssuedAtUtc`, formatted `yyyy-MM-ddTHH:mm:ss.fffffffZ` |
+| `expiresUtc` | `ExpiresAtUtc`, formatted `yyyy-MM-ddTHH:mm:ss.fffffffZ` |
+
+Zero `$token`, `$lookupKey` and `$emailLookup` when done. Never write the token to a file.
+
+## Step 8. Set the password
+
+Sign in to Windows on UTAT022 as `UTAT022\whertzing`. Open AceCommander's loopback page `https://localhost:<port>/account/enroll`
+in a browser and set the password. AceCommander calls `AceAuth.SetPassword`, which uses the grant once.
+
+Check it afterwards:
+
+```powershell
+Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ U = $ids.UserId; R = $ids.RequestId } -Query "SELECT
+    (SELECT COUNT(*) FROM AceAuth.UserCredential WHERE UserId = @U) AS Credentials,
+    (SELECT ConsumedAtUtc FROM AceAuth.ActiveEnrollment WHERE RequestId = @R) AS GrantUsedAtUtc;"
+```
+
+Expect `Credentials = 1` and a `GrantUsedAtUtc` time. Then delete the EnrollmentBearer secret.
+
+## Not ready yet (Ace repository)
+
+Steps 6 to 8 need AceCommander work that is not done yet:
+
+- **Enrollment page:** AceCommander's own documentation lists `/account/enroll` as unfinished. It needs the service
+  moved off 0.1.11, and a way to load the grant file.
+- **Sign-in:** AceCommander's password checker (`V6CredentialVerifier`) compares passwords only for its built-in
+  placeholder profile, `synthetic-hmac-sha256-argon2id-v1`. It must accept `atap-hmac-sha256-argon2id-v1` before the
+  enrolled password can be used to sign in.
+
+Steps 1 to 4 can run as soon as V00041 is applied. The throwaway test checked the database half of steps 7 and 8 by
+running as the service account: the grant set a password, and the sign-in lookup found it with this profile.

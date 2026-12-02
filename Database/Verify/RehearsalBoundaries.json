@@ -86,6 +86,12 @@
       "script": "V00040__V6_Ace_Organization_Roles_And_Device_Administration.sql",
       "description": "V6 Ace Organization Roles And Device Administration",
       "checksum": -2109531708
+    },
+    {
+      "version": "00041",
+      "script": "V00041__V6_Ace_First_User_Bootstrap.sql",
+      "description": "V6 Ace First User Bootstrap",
+      "checksum": 1792907788
     }
   ],
   "boundaries": [
@@ -124,6 +130,11 @@
       "version": "00040",
       "kind": "Plain",
       "phaseTag": "V6R40"
+    },
+    {
+      "version": "00041",
+      "kind": "Plain",
+      "phaseTag": "V6F41"
     }
   ],
   "admittedBaselines": [

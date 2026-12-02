@@ -284,7 +284,7 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
   }
 
   Context 'the real committed V6 contract' {
-    It 're-verifies the seven-row V6 baseline, walks the 00037 operational-data boundary, then the 00039 and 00040 Plain boundaries (repository migrations)' {
+    It 're-verifies the seven-row V6 baseline, walks the 00037 operational-data boundary, then the 00039, 00040 and 00041 Plain boundaries (repository migrations)' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -304,14 +304,14 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       $result.Success | Should -BeTrue
       $result.FlywayResult.Lineage | Should -BeExactly 'V6'
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00034'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00040'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterV6B,beforeV6O37,validate,migrateV6O37,validate,afterV6O37,validate,migrateV6A39,validate,validate,migrateV6R40,validate'
-      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00034,-target=00037,-target=00037,-target=00037,-target=00039,-target=00039,-target=00039,-target=00040,-target=00040,-target=00040'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00041'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,afterV6B,beforeV6O37,validate,migrateV6O37,validate,afterV6O37,validate,migrateV6A39,validate,validate,migrateV6R40,validate,validate,migrateV6F41,validate'
+      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00034,-target=00037,-target=00037,-target=00037,-target=00039,-target=00039,-target=00039,-target=00040,-target=00040,-target=00040,-target=00041,-target=00041,-target=00041'
       ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00034|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00040|-ignoreMigrationPatterns='
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00041|-ignoreMigrationPatterns='
       ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Baseline34.ExpectedCatalog|ATAP.V6Operational37.ExpectedCatalog'
     }
-    It 're-verifies the 00037 BeforeAfter boundary, then walks the 00039 and 00040 Plain boundaries, from a clone already at 00037 (repository migrations)' {
+    It 're-verifies the 00037 BeforeAfter boundary, then walks the 00039, 00040 and 00041 Plain boundaries, from a clone already at 00037 (repository migrations)' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -327,8 +327,8 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       }
       $result = Invoke-FlywayRehearsal @script:parameters
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00037'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6O37,validate,migrateV6O37,validate,afterV6O37,validate,migrateV6A39,validate,validate,migrateV6R40,validate'
-      $script:flywayCalls.Count | Should -Be 9
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6O37,validate,migrateV6O37,validate,afterV6O37,validate,migrateV6A39,validate,validate,migrateV6R40,validate,validate,migrateV6F41,validate'
+      $script:flywayCalls.Count | Should -Be 12
       ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Operational37.ExpectedCatalog'
     }
     It 'refuses a pre-V6 tier clone (legacy V00010 checksum) before any Flyway call' {

@@ -198,6 +198,37 @@ public sealed class BuilderAndValidatorTests : IDisposable
         (await Refusal(connection, SqliteScratch.CoreTarget, SqliteScratch.Lineage(2))).Should().Be(MigrationContractFailure.HistoryDiverged);
     }
 
+    // C-03: Core validates inside its BEGIN IMMEDIATE write transaction, so the file it checks is the file it writes.
+    [Fact]
+    public async Task Validate_RunsInsideThePendingWriteTransaction()
+    {
+        var path = await _scratch.CreateAsync(3);
+        using var connection = SqliteScratch.Open(path);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        // Without the transaction, Microsoft.Data.Sqlite refuses a command on a connection with a pending transaction.
+        var outside = () => MigrationContractValidator.ValidateCompleteAsync(connection, SqliteScratch.CoreTarget,
+            SqliteScratch.Lineage(3), null, CancellationToken.None);
+        await outside.Should().ThrowAsync<InvalidOperationException>();
+
+        await MigrationContractValidator.ValidateCompleteAsync(connection, SqliteScratch.CoreTarget, SqliteScratch.Lineage(3),
+            null, CancellationToken.None, transaction);
+        (await MigrationContractValidator.ReadHistoryAsync(connection, CancellationToken.None, transaction)).Should().HaveCount(3);
+        (await SchemaObjectComparison.ReadAsync(connection, CancellationToken.None, transaction)).Should().NotBeEmpty();
+
+        // A change made earlier in the same transaction is seen by the check.
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "CREATE INDEX IX_Extra ON Parent (Category);";
+            command.ExecuteNonQuery();
+        }
+        var seen = () => MigrationContractValidator.ValidateCompleteAsync(connection, SqliteScratch.CoreTarget,
+            SqliteScratch.Lineage(3), null, CancellationToken.None, transaction);
+        (await seen.Should().ThrowAsync<MigrationContractException>()).Which.Failure.Should().Be(MigrationContractFailure.ObjectsDiffer);
+        transaction.Rollback();
+    }
+
     [Fact]
     public async Task Validate_RefusesAnotherTarget()
     {

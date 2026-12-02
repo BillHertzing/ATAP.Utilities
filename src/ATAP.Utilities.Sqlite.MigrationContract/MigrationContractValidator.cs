@@ -18,11 +18,12 @@ public static class MigrationContractValidator
     /// (<see cref="MigrationContractFailure.MissingTarget"/>); any other difference is
     /// <see cref="MigrationContractFailure.OwnedTableDdlMismatch"/>.
     /// </summary>
-    public static async Task RequireOwnedTablesAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    public static async Task RequireOwnedTablesAsync(SqliteConnection connection, CancellationToken cancellationToken,
+        SqliteTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
-        var history = await ReadTableSqlAsync(connection, MigrationContractDdl.HistoryTableName, cancellationToken).ConfigureAwait(false);
-        var target = await ReadTableSqlAsync(connection, MigrationContractDdl.TargetTableName, cancellationToken).ConfigureAwait(false);
+        var history = await ReadTableSqlAsync(connection, MigrationContractDdl.HistoryTableName, transaction, cancellationToken).ConfigureAwait(false);
+        var target = await ReadTableSqlAsync(connection, MigrationContractDdl.TargetTableName, transaction, cancellationToken).ConfigureAwait(false);
         if (history is null && target is null)
             throw new MigrationContractException(MigrationContractFailure.MissingTarget,
                 "The file has no MigrationTarget or MigrationHistory; it was not created by the migrator.");
@@ -35,10 +36,12 @@ public static class MigrationContractValidator
     }
 
     /// <summary>The single target row, or null when the table has no row. More than one row is refused.</summary>
-    public static async Task<MigrationTargetRow?> ReadTargetAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    public static async Task<MigrationTargetRow?> ReadTargetAsync(SqliteConnection connection, CancellationToken cancellationToken,
+        SqliteTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText =
             "SELECT FileRole, ComponentCode, FileName, CreatedAtUtc, CreatedByOperation FROM MigrationTarget;";
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -55,10 +58,11 @@ public static class MigrationContractValidator
 
     /// <summary>The history rows ordered by <c>InstalledRank</c>.</summary>
     public static async Task<IReadOnlyList<MigrationHistoryRow>> ReadHistoryAsync(SqliteConnection connection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, SqliteTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT InstalledRank, Version, Description, Kind, ScriptName, ScriptSha256, ComponentCode, ComponentVersion,
                    SidecarPublisher, SidecarVersion, InstallerVersion, OperationId, InstalledBySid, InstalledAtUtc, ExecutionMs
@@ -127,16 +131,20 @@ public static class MigrationContractValidator
     /// a history <b>equal</b> to <paramref name="declared"/>, and objects equal to the reference built from it.
     /// </summary>
     /// <param name="prepare">Passed to the reference build (for example a provisioning-binding temp table).</param>
+    /// <param name="transaction">
+    /// The connection's pending transaction, when the caller validates inside it (for example Core's write transaction,
+    /// so the file it checks is the file it writes). Every read runs in it; the reference is built on its own connection.
+    /// </param>
     public static async Task ValidateCompleteAsync(SqliteConnection connection, MigrationTargetIdentity expected,
         IReadOnlyList<MigrationScript> declared, Func<SqliteConnection, CancellationToken, Task>? prepare,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, SqliteTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         MigrationScript.ValidateLineage(declared);
-        await RequireOwnedTablesAsync(connection, cancellationToken).ConfigureAwait(false);
-        RequireTarget(await ReadTargetAsync(connection, cancellationToken).ConfigureAwait(false), expected);
+        await RequireOwnedTablesAsync(connection, cancellationToken, transaction).ConfigureAwait(false);
+        RequireTarget(await ReadTargetAsync(connection, cancellationToken, transaction).ConfigureAwait(false), expected);
 
-        var comparison = CompareHistory(await ReadHistoryAsync(connection, cancellationToken).ConfigureAwait(false), declared);
+        var comparison = CompareHistory(await ReadHistoryAsync(connection, cancellationToken, transaction).ConfigureAwait(false), declared);
         switch (comparison.Outcome)
         {
             case HistoryComparisonOutcome.Same:
@@ -151,16 +159,18 @@ public static class MigrationContractValidator
         }
 
         var differences = SchemaObjectComparison.Compare(
-            await SchemaObjectComparison.ReadAsync(connection, cancellationToken).ConfigureAwait(false),
+            await SchemaObjectComparison.ReadAsync(connection, cancellationToken, transaction).ConfigureAwait(false),
             await SchemaObjectComparison.BuildReferenceAsync(declared, prepare, cancellationToken).ConfigureAwait(false));
         if (differences.Count > 0)
             throw new MigrationContractException(MigrationContractFailure.ObjectsDiffer,
                 $"{expected.FileName}: its objects differ from the declared migrations: {string.Join("; ", differences)}.");
     }
 
-    private static async Task<string?> ReadTableSqlAsync(SqliteConnection connection, string name, CancellationToken cancellationToken)
+    private static async Task<string?> ReadTableSqlAsync(SqliteConnection connection, string name, SqliteTransaction? transaction,
+        CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = $name;";
         command.Parameters.AddWithValue("$name", name);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;

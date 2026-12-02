@@ -25,10 +25,13 @@ public sealed record SchemaObjectDifference(string Type, string Name, string Kin
 public static class SchemaObjectComparison
 {
     /// <summary>The comparable objects of the open database, ordered by type then name (ordinal).</summary>
-    public static async Task<IReadOnlyList<SchemaObject>> ReadAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    /// <param name="transaction">The connection's pending transaction, when the caller reads inside it.</param>
+    public static async Task<IReadOnlyList<SchemaObject>> ReadAsync(SqliteConnection connection, CancellationToken cancellationToken,
+        SqliteTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT type, name, tbl_name, sql FROM main.sqlite_schema;";
         var objects = new List<SchemaObject>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

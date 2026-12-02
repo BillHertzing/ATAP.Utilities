@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    K-01: the shared contract for the Flyway-like SQLite migrations of the AceOutpost host file and BoltOn stores
+    (HostFile-Migration-Design.md draft 3). Used by the Installer's migrator (U-05), Core's startup check (C-03), the
+    BoltOn store validators (B-02 to B-04) and the contract test (U-05c).
+
+    It references only Microsoft.Data.Sqlite.Core: each consumer chooses its own SQLite engine bundle.
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>The SQLite migration contract: MigrationHistory and MigrationTarget DDL, history and target validation, exact-text schema comparison, the statement lint, upper-case-hex hashing and a test builder.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+  </ItemGroup>
+  <!-- Directory.Packages.props scopes the SQLite versions to the AIProxy projects by name. Until that condition also
+       names this library and its tests, the same pinned version is declared here (K-01 claim: new files only). -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Ddl\MigrationHistory.sql" LogicalName="ATAP.Utilities.Sqlite.MigrationContract.MigrationHistory.sql" />
+    <EmbeddedResource Include="Ddl\MigrationTarget.sql" LogicalName="ATAP.Utilities.Sqlite.MigrationContract.MigrationTarget.sql" />
+    <None Include="ReadMe.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

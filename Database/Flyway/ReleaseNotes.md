@@ -1,5 +1,12 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.34 (2026-12-02)
+
+Rehearsal contract only; no migration changes. V00010-V00041 and their checksums are unchanged.
+- Database/Verify/RehearsalBoundaries.json admits the 00040 baseline (admittedBaselines: empty, 00034, 00037, 00040).
+  The 0.1.33 Experimental release (deployment 23118) refused EXPWHERTZING, which is at 00040, before any Flyway call
+  and applied nothing. A rehearsal from 00040 runs only the Plain boundary 00041.
+
 ## 0.1.33 (2026-12-01)
 
 V00041, the first-user bootstrap and the organization status reads (Bill's approvals of 2026-12-01). A forward

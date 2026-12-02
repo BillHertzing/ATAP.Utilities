@@ -140,7 +140,8 @@
   "admittedBaselines": [
     "empty",
     "00034",
-    "00037"
+    "00037",
+    "00040"
   ],
   "refusedLineages": [
     {

@@ -98,6 +98,12 @@
       "script": "V00042__V6_Ace_Device_Command.sql",
       "description": "V6 Ace Device Command",
       "checksum": 304069067
+    },
+    {
+      "version": "00043",
+      "script": "V00043__V6_Ace_CommanderService_Role_Member.sql",
+      "description": "V6 Ace CommanderService Role Member",
+      "checksum": 717425336
     }
   ],
   "boundaries": [
@@ -146,6 +152,11 @@
       "version": "00042",
       "kind": "Plain",
       "phaseTag": "V6C42"
+    },
+    {
+      "version": "00043",
+      "kind": "Plain",
+      "phaseTag": "V6M43"
     }
   ],
   "admittedBaselines": [
@@ -153,7 +164,8 @@
     "00034",
     "00037",
     "00040",
-    "00041"
+    "00041",
+    "00042"
   ],
   "refusedLineages": [
     {

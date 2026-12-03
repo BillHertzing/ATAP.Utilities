@@ -1,5 +1,21 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.36 (2026-12-02)
+
+V00043, exactly one member in the AceCommanderService role. A forward migration on top of V00042; V00010-V00042 and
+their checksums are unchanged. Design: `AceCServiceRoleMember-20261202\Design.md`, decisions D1-D4 approved by Bill on
+2026-12-02.
+- Function Ace.AceCommanderServiceRoleMember(): every principal under the AceCommanderService role, through nested
+  roles, with its depth. No grant; only the database owner reads it.
+- Procedure Ace.RegisterAceCommanderService (V00041) is altered; its parameters, result and existing refusals are
+  unchanged. On a first registration and on an exact replay it now refuses 63617 when an active AceCommander service
+  row exists for another tier, and 63618 when the role has any member other than this account's database user. A
+  missing member is still added back by an exact replay.
+- Refusals 63617 and 63618, in the V00040 block 63600-63619; 63619 stays free. The role, its nesting and its grants
+  are not changed.
+- Database/Verify/RehearsalBoundaries.json pins V00043 (Plain boundary V6M43) and admits the 00042 baseline
+  (admittedBaselines: empty, 00034, 00037, 00040, 00041, 00042), because EXPWHERTZING is at 00042.
+
 ## 0.1.35 (2026-12-02)
 
 V00042, device commands (BoltOn UI unit U8; Bill's O2 decision of 2026-12-02: a general Ace.DeviceCommand). A forward

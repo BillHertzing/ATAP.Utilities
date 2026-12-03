@@ -565,6 +565,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFounda
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.Interfaces", "src\ATAP.Utilities.BoltOnFoundation\Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj", "{7DF11325-4014-4459-8DC9-191C9BA07641}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.UiDeclaration", "src\ATAP.Utilities.BoltOnFoundation\UiDeclaration\ATAP.Utilities.BoltOnFoundation.UiDeclaration.csproj", "{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}"
+EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.Model", "src\ATAP.Utilities.BoltOnFoundation\Model\ATAP.Utilities.BoltOnFoundation.Model.csproj", "{1689C56B-B4C9-4638-9192-A27FA45A2CE4}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.DefaultConfiguration", "src\ATAP.Utilities.BoltOnFoundation\DefaultConfiguration\ATAP.Utilities.BoltOnFoundation.DefaultConfiguration.csproj", "{8029585D-9A44-4092-8E13-63C93F004146}"
@@ -600,6 +602,8 @@ EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.Sqlite.MigrationContract", "src\ATAP.Utilities.Sqlite.MigrationContract\ATAP.Utilities.Sqlite.MigrationContract.csproj", "{47CA1D06-D68D-4FF6-8978-1E1B6C6A3F70}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.UnitTests", "tests\ATAP.Utilities.BoltOnFoundation.UnitTests\ATAP.Utilities.BoltOnFoundation.UnitTests.csproj", "{96DF422F-62CF-4EB6-B61A-5F8509FFEF1A}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.UiDeclaration.UnitTests", "tests\ATAP.Utilities.BoltOnFoundation.UiDeclaration.UnitTests\ATAP.Utilities.BoltOnFoundation.UiDeclaration.UnitTests.csproj", "{64A502C5-31B4-4703-96BF-32667E45032E}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ATAP.Utilities.BoltOnFoundation.Model.UnitTests", "tests\ATAP.Utilities.BoltOnFoundation.Model.UnitTests\ATAP.Utilities.BoltOnFoundation.Model.UnitTests.csproj", "{50D728E8-6612-42AC-A2F9-C067675F207F}"
 EndProject
@@ -2001,6 +2005,18 @@ Global
 		{7DF11325-4014-4459-8DC9-191C9BA07641}.Release|Any CPU.Build.0 = Release|Any CPU
 		{7DF11325-4014-4459-8DC9-191C9BA07641}.ReleaseWithTrace|Any CPU.ActiveCfg = ReleaseWithTrace|Any CPU
 		{7DF11325-4014-4459-8DC9-191C9BA07641}.ReleaseWithTrace|Any CPU.Build.0 = ReleaseWithTrace|Any CPU
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}.ReleaseWithTrace|Any CPU.ActiveCfg = ReleaseWithTrace|Any CPU
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF}.ReleaseWithTrace|Any CPU.Build.0 = ReleaseWithTrace|Any CPU
+		{64A502C5-31B4-4703-96BF-32667E45032E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{64A502C5-31B4-4703-96BF-32667E45032E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{64A502C5-31B4-4703-96BF-32667E45032E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{64A502C5-31B4-4703-96BF-32667E45032E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{64A502C5-31B4-4703-96BF-32667E45032E}.ReleaseWithTrace|Any CPU.ActiveCfg = ReleaseWithTrace|Any CPU
+		{64A502C5-31B4-4703-96BF-32667E45032E}.ReleaseWithTrace|Any CPU.Build.0 = ReleaseWithTrace|Any CPU
 		{1689C56B-B4C9-4638-9192-A27FA45A2CE4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{1689C56B-B4C9-4638-9192-A27FA45A2CE4}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1689C56B-B4C9-4638-9192-A27FA45A2CE4}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -2446,6 +2462,8 @@ Global
 		{DF003861-F54D-4360-900E-50589CFF9321} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}
 		{650388C5-DD44-48D8-83E9-C1313BCFAF4A} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}
 		{7DF11325-4014-4459-8DC9-191C9BA07641} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}
+		{B2DB23DD-2F83-4B46-A9DD-37AB2D8F4CAF} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}
+		{64A502C5-31B4-4703-96BF-32667E45032E} = {221345E4-E643-4D40-A3B6-959461B0AC9C}
 		{1689C56B-B4C9-4638-9192-A27FA45A2CE4} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}
 		{8029585D-9A44-4092-8E13-63C93F004146} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}
 		{D19DE6CA-477B-4A0A-9E97-62367D8B6777} = {479AD6BC-F71A-4DEA-ACEB-1F17296ED2A7}

@@ -4,6 +4,7 @@
     "projects": [
       "tests/ATAP.Utilities.Collections.Tests/ATAP.Utilities.Collections.Tests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.UnitTests/ATAP.Utilities.BoltOnFoundation.UnitTests.csproj",
+      "tests/ATAP.Utilities.BoltOnFoundation.UiDeclaration.UnitTests/ATAP.Utilities.BoltOnFoundation.UiDeclaration.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Model.UnitTests/ATAP.Utilities.BoltOnFoundation.Model.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Registry.UnitTests/ATAP.Utilities.BoltOnFoundation.Registry.UnitTests.csproj",
       "tests/ATAP.Utilities.BoltOnFoundation.Persistence.UnitTests/ATAP.Utilities.BoltOnFoundation.Persistence.UnitTests.csproj",

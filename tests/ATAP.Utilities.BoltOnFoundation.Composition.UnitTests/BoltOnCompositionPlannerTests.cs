@@ -142,18 +142,20 @@ public sealed class BoltOnCompositionPlannerTests
   }
 
   [Fact]
-  public void Plan_HostInterfacesOutsideRange_IsRefused()
-  {
-    var section = Section("fixture.newer");
-    section["hostContract"]!["range"] = "[0.1.2,0.2.0)";
-
-    Plan(Candidate(section)).Refusals.Should().ContainSingle(r => r.Kind == BoltOnPlanRefusalKind.HostContract);
-  }
+  public void RefusalKind_HostContractNumber_IsNotReused() =>
+    Enum.GetValues<BoltOnPlanRefusalKind>().Select(static kind => (int)kind).Should().NotContain(3);
 
   [Fact]
-  public void Plan_HostInterfacesZeroOneZero_RefusesABoltOnBuiltForZeroOneOne() =>
-    BoltOnCompositionPlanner.Plan([Candidate(Section("fixture.a"))], BoltOnVersion.Parse("0.1.0"), Reserved)
-      .Refusals.Should().ContainSingle(r => r.Kind == BoltOnPlanRefusalKind.HostContract);
+  public void Plan_DeclaredConsents_DoNotAffectThePlan()
+  {
+    var section = Section("fixture.consenting");
+    section["consents"] = new JsonArray(Consent("capture", "v1"));
+
+    var plan = Plan(Candidate(section));
+
+    plan.IsRefused.Should().BeFalse();
+    plan.Levels.Should().ContainSingle().Which.Should().ContainSingle().Which.ProductCode.Should().Be("fixture.consenting");
+  }
 
   [Fact]
   public void Plan_TwoOwnersOfOneContract_IsRefused() =>
@@ -184,7 +186,7 @@ public sealed class BoltOnCompositionPlannerTests
     var manifest = Read(Section("fixture.real"));
 
     BoltOnCompositionPlanner.Plan([new BoltOnPlanCandidate("fixture.claimed", BoltOnVersion.Parse("0.1.0"), manifest, [])],
-        Host, Reserved)
+        Reserved)
       .Refusals.Should().ContainSingle(r => r.Kind == BoltOnPlanRefusalKind.ProductMismatch);
   }
 

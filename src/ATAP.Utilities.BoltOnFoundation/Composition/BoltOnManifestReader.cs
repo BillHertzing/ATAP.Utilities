@@ -8,12 +8,14 @@ using System.Text.RegularExpressions;
 namespace ATAP.Utilities.BoltOnFoundation.Composition;
 
 /// <summary>
-/// Reads the <c>boltOn</c> object of a release manifest. Every field is required, unknown or duplicate fields are
-/// refused, and every value is checked for type and form. A failure throws <see cref="InvalidDataException"/>.
+/// Reads the <c>boltOn</c> object of a release manifest. Every field is required except the optional <c>ui</c>
+/// reference and a private data file's <c>provisioningBinding</c>; unknown or duplicate fields are refused, and every value is checked for type and form. A failure throws <see cref="InvalidDataException"/>.
 /// </summary>
 public static class BoltOnManifestReader
 {
   private const int MaximumEntries = 64;
+
+  private const string UiPath = "ui/ui.json";
 
   private static readonly Regex ProductCodePattern = new(
     @"\A[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+\z",
@@ -35,14 +37,22 @@ public static class BoltOnManifestReader
   private static readonly Regex Sha256Pattern = new(
     @"\A[0-9A-F]{64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+  private static readonly Regex ConsentIdPattern = new(
+    @"\A[a-z0-9-]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+  private static readonly Regex ConsentVersionPattern = new(
+    @"\A[A-Za-z0-9.-]{1,32}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
   private static readonly Regex BindingNamePattern = new(
     @"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
   /// <summary>Reads and validates a <c>boltOn</c> object.</summary>
   public static BoltOnManifestSection Read(JsonElement section)
   {
-    var fields = Fields(section, "schemaVersion", "productCode", "catalogProductId", "entryAssembly", "descriptorType",
-      "hostContract", "privateData", "requires", "sharedAssemblies", "exports", "imports");
+    var fields = Fields(section,
+      ["schemaVersion", "productCode", "catalogProductId", "entryAssembly", "descriptorType",
+        "privateData", "requires", "sharedAssemblies", "exports", "imports", "consents"],
+      ["ui"]);
     if (fields["schemaVersion"].ValueKind != JsonValueKind.Number ||
         fields["schemaVersion"].GetRawText() != BoltOnManifestSection.SchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
     {
@@ -60,28 +70,13 @@ public static class BoltOnManifestReader
     var entryAssembly = AppAssemblyPath(fields["entryAssembly"]);
     var descriptorType = DottedName(fields["descriptorType"]);
 
-    var host = Fields(fields["hostContract"], "assembly", "range");
-    if (Text(host["assembly"]) != BoltOnManifestSection.HostContractAssembly)
-    {
-      throw new InvalidDataException("The boltOn host contract names an unsupported assembly.");
-    }
-
-    var hostRange = Range(host["range"]);
-
     var privateData = Array(fields["privateData"], item =>
     {
-      var row = Fields(item, ["file", "databaseSchemaVersion", "schemaScripts"], ["provisioningBinding"]);
+      var row = Fields(item, ["file", "schemaScripts"], ["provisioningBinding"]);
       var file = Text(row["file"]);
       if (!FileNamePattern.IsMatch(file) || file.EndsWith('.') || file.Contains("..", StringComparison.Ordinal))
       {
         throw new InvalidDataException("A boltOn private data file name is invalid.");
-      }
-
-      var versionElement = row["databaseSchemaVersion"];
-      if (versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out var databaseSchemaVersion) ||
-          databaseSchemaVersion < 1 || versionElement.GetRawText() != databaseSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
-      {
-        throw new InvalidDataException("A boltOn private data databaseSchemaVersion must be a whole number of 1 or more.");
       }
 
       var scripts = Array(row["schemaScripts"], script =>
@@ -107,7 +102,7 @@ public static class BoltOnManifestReader
         }
       }
 
-      return new BoltOnPrivateData(file, databaseSchemaVersion, scripts, binding);
+      return new BoltOnPrivateData(file, scripts, binding);
     });
 
     var requires = Array(fields["requires"], item =>
@@ -155,11 +150,34 @@ public static class BoltOnManifestReader
         Release(row["contractVersion"]), DottedName(row["type"]), ServiceName(row["name"]), required);
     });
 
+    var consents = Array(fields["consents"], item =>
+    {
+      var row = Fields(item, "consentId", "version", "termsSha256", "termsPackagePath");
+      var consentId = Text(row["consentId"]);
+      if (!ConsentIdPattern.IsMatch(consentId))
+      {
+        throw new InvalidDataException("A boltOn consentId must be 1 to 64 characters of a-z, 0-9 and '-'.");
+      }
+
+      var version = Text(row["version"]);
+      if (!ConsentVersionPattern.IsMatch(version))
+      {
+        throw new InvalidDataException("A boltOn consent version must be 1 to 32 characters of A-Z, a-z, 0-9, '.' and '-'.");
+      }
+
+      return new BoltOnManifestConsent(consentId, version, Sha256(row["termsSha256"]), ConsentPath(row["termsPackagePath"]));
+    });
+
+    // Optional: omitted when the BoltOn has no screens. When present it must be an object; null is refused.
+    BoltOnManifestUi? ui = fields.TryGetValue("ui", out var uiElement) ? Ui(uiElement) : null;
+
     Unique(privateData.Select(static item => item.File), StringComparer.OrdinalIgnoreCase, "private data file");
     Unique(requires.Select(static item => item.ProductCode), StringComparer.Ordinal, "requirement");
     Unique(shared.Select(static item => item.Name), StringComparer.OrdinalIgnoreCase, "shared assembly");
     Unique(exports.Select(static item => $"{item.Type}/{item.Name}"), StringComparer.Ordinal, "export");
     Unique(imports.Select(static item => $"{item.ProductCode}/{item.Type}/{item.Name}"), StringComparer.Ordinal, "import");
+    Unique(consents.Select(static item => item.ConsentId), StringComparer.Ordinal, "consent");
+    Unique(consents.Select(static item => item.TermsPackagePath), StringComparer.OrdinalIgnoreCase, "consent terms file");
     if (requires.Any(item => item.ProductCode == productCode) || imports.Any(item => item.ProductCode == productCode))
     {
       throw new InvalidDataException("A BoltOn cannot require or import from itself.");
@@ -175,8 +193,30 @@ public static class BoltOnManifestReader
       throw new InvalidDataException("The entry assembly cannot be a shared contract.");
     }
 
-    return new BoltOnManifestSection(productCode, catalogProductId, entryAssembly, descriptorType, hostRange,
-      privateData, requires, shared, exports, imports);
+    return new BoltOnManifestSection(productCode, catalogProductId, entryAssembly, descriptorType,
+      privateData, requires, shared, exports, imports, consents, ui);
+  }
+
+  // The ui reference: exactly path, sha256 and uiSchemaVersion. The path is exactly ui/ui.json (ordinal), the hash is
+  // checked like every other payload hash, and the version is a plain JSON integer of at least 1. Which versions are
+  // supported is the UI declaration package's decision, so Composition does not check it.
+  private static BoltOnManifestUi Ui(JsonElement value)
+  {
+    var row = Fields(value, "path", "sha256", "uiSchemaVersion");
+    var path = Text(row["path"]);
+    if (!string.Equals(path, UiPath, StringComparison.Ordinal))
+    {
+      throw new InvalidDataException($"The boltOn ui path must be exactly {UiPath}.");
+    }
+
+    var versionElement = row["uiSchemaVersion"];
+    if (versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out var version) || version < 1 ||
+        versionElement.GetRawText() != version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+    {
+      throw new InvalidDataException("The boltOn ui uiSchemaVersion must be a JSON integer of at least 1.");
+    }
+
+    return new BoltOnManifestUi(path, Sha256(row["sha256"]), version);
   }
 
   private static Dictionary<string, JsonElement> Fields(JsonElement element, params string[] required) =>
@@ -276,6 +316,23 @@ public static class BoltOnManifestReader
           segment.Contains("..", StringComparison.Ordinal)))
     {
       throw new InvalidDataException("A boltOn schema script path must be templates/<name>.sql.");
+    }
+
+    return text;
+  }
+
+  // A consent terms path: consents/<segment>[/<segment>...] ending in .md, with the same segment rule as a schema
+  // script, so it can never leave the payload's consents folder. The release build writes consents/<id>.<version>.md;
+  // the reader accepts any safe consents/...md path so a hand-made manifest is still checked.
+  private static string ConsentPath(JsonElement value)
+  {
+    var text = Text(value);
+    var segments = text.Split('/');
+    if (segments.Length < 2 || segments[0] != "consents" || !text.EndsWith(".md", StringComparison.Ordinal) ||
+        segments.Skip(1).Any(static segment => !TemplateSegmentPattern.IsMatch(segment) || segment.EndsWith('.') ||
+          segment.Contains("..", StringComparison.Ordinal)))
+    {
+      throw new InvalidDataException("A boltOn consent terms path must be consents/<name>.md.");
     }
 
     return text;

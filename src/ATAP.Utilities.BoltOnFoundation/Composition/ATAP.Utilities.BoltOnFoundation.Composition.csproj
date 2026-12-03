@@ -9,7 +9,7 @@
     <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>0</PatchVersion>
+    <PatchVersion>1</PatchVersion>
     <PackageDescription>Plans the load order of a selected set of BoltOns from their release manifests.</PackageDescription>
   </PropertyGroup>
   <ItemGroup>

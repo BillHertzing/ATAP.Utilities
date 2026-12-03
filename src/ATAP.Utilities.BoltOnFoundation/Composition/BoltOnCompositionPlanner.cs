@@ -21,8 +21,7 @@ public enum BoltOnPlanRefusalKind
   /// <summary>The manifest describes a different product than the selection entry.</summary>
   ProductMismatch = 2,
 
-  /// <summary>The host's interfaces version is outside the BoltOn's host contract range.</summary>
-  HostContract = 3,
+  // 3 was HostContract (the host contract range), removed in 0.1.1; the number is not reused.
 
   /// <summary>A required product is not in the selection.</summary>
   MissingDependency = 4,
@@ -107,15 +106,12 @@ public static class BoltOnCompositionPlanner
 {
   /// <summary>Plans <paramref name="selected"/>.</summary>
   /// <param name="selected">The BoltOns of the signed selection, and only those.</param>
-  /// <param name="hostInterfacesVersion">The version of <c>ATAP.Utilities.BoltOnFoundation.Interfaces</c> the host loads.</param>
   /// <param name="reservedAssemblyNames">Assembly names the host shares from its own context, plus platform names.</param>
   public static BoltOnPlan Plan(
     IReadOnlyList<BoltOnPlanCandidate> selected,
-    BoltOnVersion hostInterfacesVersion,
     IReadOnlySet<string> reservedAssemblyNames)
   {
     ArgumentNullException.ThrowIfNull(selected);
-    ArgumentNullException.ThrowIfNull(hostInterfacesVersion);
     ArgumentNullException.ThrowIfNull(reservedAssemblyNames);
 
     var refusals = new List<BoltOnPlanRefusal>();
@@ -135,12 +131,6 @@ public static class BoltOnCompositionPlanner
       {
         refusals.Add(new(BoltOnPlanRefusalKind.ProductMismatch, candidate.ProductCode, candidate.Manifest.ProductCode,
           $"The manifest of {candidate.ProductCode} describes {candidate.Manifest.ProductCode}."));
-      }
-
-      if (!candidate.Manifest.HostContractRange.Contains(hostInterfacesVersion))
-      {
-        refusals.Add(new(BoltOnPlanRefusalKind.HostContract, candidate.ProductCode, null,
-          $"{candidate.ProductCode} needs host interfaces {candidate.Manifest.HostContractRange}; the host has {hostInterfacesVersion}."));
       }
     }
 

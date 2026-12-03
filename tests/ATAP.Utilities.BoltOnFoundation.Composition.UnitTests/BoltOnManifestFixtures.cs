@@ -14,7 +14,6 @@ internal static class BoltOnManifestFixtures
   internal const string Orchestrator = "atap-consulting.coordinator-orchestrator";
   internal const string Contract = "AceOutpost.BoltOn.CoordinationLifecycle.Contracts";
   internal const string Service = "AceOutpost.BoltOn.CoordinationLifecycle.Contracts.ICoordinatorLifecycleTransportProvider";
-  internal static readonly BoltOnVersion Host = BoltOnVersion.Parse("0.1.1");
   internal static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
   {
     "ATAP.Utilities.BoltOnFoundation.Interfaces", "Microsoft.Extensions.DependencyInjection.Abstractions",
@@ -26,7 +25,6 @@ internal static class BoltOnManifestFixtures
   internal static JsonObject PrivateData(string file) => new()
   {
     ["file"] = file,
-    ["databaseSchemaVersion"] = 2,
     ["schemaScripts"] = new JsonArray(
       new JsonObject { ["path"] = "templates/0001-Schema.sql", ["sha256"] = ScriptSha256 },
       new JsonObject { ["path"] = "templates/0002-Seed.sql", ["sha256"] = ScriptSha256 }),
@@ -35,20 +33,38 @@ internal static class BoltOnManifestFixtures
 
   internal static JsonObject Section(string code, string entry = "Fixture") => new()
   {
-    ["schemaVersion"] = 1,
+    ["schemaVersion"] = 2,
     ["productCode"] = code,
     ["catalogProductId"] = "8e3c1f0a-5b6d-4c7e-9f80-112233445566",
     ["entryAssembly"] = $"app/{entry}.dll",
     ["descriptorType"] = $"{entry}.Descriptor",
-    ["hostContract"] = new JsonObject
-    {
-      ["assembly"] = "ATAP.Utilities.BoltOnFoundation.Interfaces", ["range"] = "[0.1.1,0.2.0)",
-    },
     ["privateData"] = new JsonArray(PrivateData($"{code}.Host.sqlite")),
     ["requires"] = new JsonArray(),
     ["sharedAssemblies"] = new JsonArray(),
     ["exports"] = new JsonArray(),
     ["imports"] = new JsonArray(),
+    ["consents"] = new JsonArray(),
+  };
+
+  internal const string TermsSha256 = "FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210";
+
+  // One consent declaration, with the path the release build writes: consents/<consentId>.<version>.md.
+  internal static JsonObject Consent(string consentId, string version) => new()
+  {
+    ["consentId"] = consentId,
+    ["version"] = version,
+    ["termsSha256"] = TermsSha256,
+    ["termsPackagePath"] = $"consents/{consentId}.{version}.md",
+  };
+
+  internal const string UiSha256 = "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF";
+
+  // The optional ui reference, as the release build writes it.
+  internal static JsonObject Ui(int uiSchemaVersion = 1) => new()
+  {
+    ["path"] = "ui/ui.json",
+    ["sha256"] = UiSha256,
+    ["uiSchemaVersion"] = uiSchemaVersion,
   };
 
   internal static JsonObject Exporter(string code = Communications, string version = "0.1.0", string compatibleFrom = "0.1.0")
@@ -89,5 +105,5 @@ internal static class BoltOnManifestFixtures
   }
 
   internal static BoltOnPlan Plan(params BoltOnPlanCandidate[] selected) =>
-    BoltOnCompositionPlanner.Plan(selected, Host, Reserved);
+    BoltOnCompositionPlanner.Plan(selected, Reserved);
 }

@@ -58,4 +58,11 @@ public interface IBoltOnContext
   /// the only way a BoltOn reads a secret. Added in Interfaces 0.1.2.
   /// </summary>
   IBoltOnSecrets Secrets { get; }
+
+  /// <summary>
+  /// Gets the consents a person accepted for this BoltOn at the running tier level, read from the host's own record when
+  /// the BoltOn starts. Only the declarations in <see cref="IBoltOnDescriptor.Consents"/> can be asked about. Added in
+  /// Interfaces 0.1.2.
+  /// </summary>
+  IBoltOnConsents Consents { get; }
 }

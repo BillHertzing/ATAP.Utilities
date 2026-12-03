@@ -25,6 +25,14 @@ public interface IBoltOnDescriptor
   /// </summary>
   IReadOnlyCollection<string> SecretNames => Array.Empty<string>();
 
+  /// <summary>
+  /// Gets the consents this release needs before the named behaviour may run. The release manifest must carry the same
+  /// list, and the host does not start a BoltOn whose descriptor and manifest disagree. Ask
+  /// <see cref="IBoltOnContext.Consents"/> whether a person accepted one. A BoltOn that does not override this declares
+  /// none. Added in Interfaces 0.1.2.
+  /// </summary>
+  IReadOnlyList<BoltOnConsentDeclaration> Consents => Array.Empty<BoltOnConsentDeclaration>();
+
   /// <summary>Registers services in the collection that belongs to this BoltOn.</summary>
   void ConfigureServices(IServiceCollection services);
 }

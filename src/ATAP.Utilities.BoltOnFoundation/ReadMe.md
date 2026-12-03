@@ -71,6 +71,33 @@ A BoltOn reads secrets only through `IBoltOnContext.Secrets`, an
   BoltOn works with whichever store a host uses. A BoltOn whose declared names
   the host cannot serve is not started, and the host logs the reason.
 
+## Consents (Interfaces 0.1.2)
+
+A BoltOn that needs a person's consent before some behaviour runs declares it,
+and asks the host whether it was accepted. The BoltOn never records consent
+itself.
+
+- The BoltOn declares each consent in `IBoltOnDescriptor.Consents`, as a
+  `BoltOnConsentDeclaration(ConsentId, Version, TermsSha256, TermsPackagePath)`.
+  `TermsPackagePath` names the terms text shipped in the package, and
+  `TermsSha256` is that text's upper-case hex SHA-256. A BoltOn that does not
+  override `Consents` declares none.
+- The release manifest carries the same list. The host does not start a BoltOn
+  whose descriptor and manifest disagree.
+- The host keeps every accept and revoke in its own host file, per BoltOn,
+  tier level and consent, as an append-only history; the latest entry is the
+  current state. The Installer, a Core page and AceCommander write it; a BoltOn
+  never gets a connection to it.
+- `IBoltOnContext.Consents.IsAccepted(consentId)` is true only when the accepted
+  version and terms hash equal this release's declaration. A release that
+  changes a consent's version or terms therefore reads as not accepted until a
+  person accepts the new terms.
+- The host reads the consents when the BoltOn starts. A change takes effect
+  when the BoltOn next starts; the host restarts it when a change alters its
+  effective consent.
+- `IsAccepted` throws `ArgumentException` for an ID the descriptor does not
+  declare, which catches a mistyped ID.
+
 ## Compatibility
 
 No host-contract version number is used. A BoltOn's compatibility with the host
@@ -82,6 +109,8 @@ incompatible Interfaces assembly.
   built against 0.1.1 still loads; its own property is no longer read.
 - `IBoltOnDescriptor.SecretNames` has a default, so a descriptor built against
   0.1.1 declares no secrets.
+- `IBoltOnDescriptor.Consents` has a default, so a descriptor built against
+  0.1.1 declares no consents.
 - The other 0.1.1 members are unchanged.
 
 ## What a BoltOn is

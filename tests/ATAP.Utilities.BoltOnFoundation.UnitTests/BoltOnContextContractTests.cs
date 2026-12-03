@@ -13,12 +13,13 @@ namespace ATAP.Utilities.BoltOnFoundation.UnitTests;
 /// <summary>
 /// Pins <see cref="IBoltOnContext"/> as of Interfaces 0.1.2. The host implements it and every BoltOn reads it, so its
 /// members are a binary contract. 0.1.2 adds the tier members of Installer plan D18 (draft 8, design section 15.4); the
-/// 0.1.1 members are unchanged, so a BoltOn built against 0.1.1 still binds.
+/// 0.1.1 members are unchanged, so a BoltOn built against 0.1.1 still binds. 0.1.2 also adds the secrets reader (C-10)
+/// and the consents (BoltOn consent note, 2026-12-02).
 /// </summary>
 public class BoltOnContextContractTests
 {
   [Fact]
-  public void Members_AreThe011MembersPlusTheThreeTierMembers()
+  public void Members_AreThe011MembersPlusThe012Members()
   {
     // Arrange
     (string Name, Type Type)[] expected =
@@ -36,6 +37,8 @@ public class BoltOnContextContractTests
       ("BoltOnSettings", typeof(IConfiguration)),
       // 0.1.2 addition (D36, C-10).
       ("Secrets", typeof(IBoltOnSecrets)),
+      // 0.1.2 addition (BoltOn consent note, 2026-12-02).
+      ("Consents", typeof(IBoltOnConsents)),
     ];
 
     // Act
@@ -96,5 +99,20 @@ public class BoltOnContextContractTests
     methods[0].ReturnType.Should().Be(typeof(System.Threading.Tasks.Task<string>));
     methods[0].GetParameters().Select(static parameter => parameter.ParameterType)
       .Should().Equal(typeof(string), typeof(System.Threading.CancellationToken));
+  }
+
+  [Fact]
+  public void Consents_AsksAboutOneDeclaredConsentId_AndHasNoOtherMember()
+  {
+    // Act
+    var type = typeof(IBoltOnConsents);
+    var methods = type.GetMethods();
+
+    // Assert
+    type.GetProperties().Should().BeEmpty();
+    methods.Should().ContainSingle();
+    methods[0].Name.Should().Be(nameof(IBoltOnConsents.IsAccepted));
+    methods[0].ReturnType.Should().Be(typeof(bool));
+    methods[0].GetParameters().Select(static parameter => parameter.ParameterType).Should().Equal(typeof(string));
   }
 }

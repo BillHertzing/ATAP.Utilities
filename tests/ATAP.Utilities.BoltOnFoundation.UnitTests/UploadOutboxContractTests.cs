@@ -45,6 +45,9 @@ public class UploadOutboxContractTests
       "ATAP.Utilities.BoltOnFoundation.IBoltOnUploadOutbox",
       // 0.1.2 secrets reader (D36, C-10).
       "ATAP.Utilities.BoltOnFoundation.IBoltOnSecrets",
+      // 0.1.2 consents (BoltOn consent note, 2026-12-02).
+      "ATAP.Utilities.BoltOnFoundation.BoltOnConsentDeclaration",
+      "ATAP.Utilities.BoltOnFoundation.IBoltOnConsents",
     ];
 
     // Act

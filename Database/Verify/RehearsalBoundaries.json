@@ -104,6 +104,12 @@
       "script": "V00043__V6_Ace_CommanderService_Role_Member.sql",
       "description": "V6 Ace CommanderService Role Member",
       "checksum": 717425336
+    },
+    {
+      "version": "00044",
+      "script": "V00044__V6_Ace_Device_Certificate_Revocation_Feed.sql",
+      "description": "V6 Ace Device Certificate Revocation Feed",
+      "checksum": 1205587842
     }
   ],
   "boundaries": [
@@ -157,6 +163,11 @@
       "version": "00043",
       "kind": "Plain",
       "phaseTag": "V6M43"
+    },
+    {
+      "version": "00044",
+      "kind": "Plain",
+      "phaseTag": "V6V44"
     }
   ],
   "admittedBaselines": [
@@ -165,7 +176,8 @@
     "00037",
     "00040",
     "00041",
-    "00042"
+    "00042",
+    "00043"
   ],
   "refusedLineages": [
     {

@@ -1,5 +1,20 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.37 (2026-12-03)
+
+V00044, the device certificate revocation feed's read (H30 step C1, draft 2). A forward migration on top of V00043;
+V00010-V00043 and their checksums are unchanged. Design: H30 plan revision 2 section 2.5 and the step C scope
+(`H30-StepC-Scope-Draft-U9.md`, 08E955AD), decisions C-D1 to C-D3 and H30-b approved by Bill on 2026-12-03.
+- Procedure Ace.ReadDeviceCertificateRevocations(@IssuerCertificateSha256, @RetentionAfterNotAfterSeconds): the revoked
+  device certificates one Device Issuing CA signed, listed until NotAfterUtc + the retention (0 to 3600 seconds;
+  AceCommander passes DeviceApiContract.ClockSkewBackdate). Rows: SerialNumber, RevokedAtUtc, ReasonCode, NotAfterUtc,
+  ordered by SerialNumber. It reads only. Refusal 63449 for a missing or invalid value.
+- GRANT EXECUTE to AceCommanderService. No table, index, role or other grant changes.
+- Deploy order: an AceCommander build that calls the feed with @RetentionAfterNotAfterSeconds deploys only to a tier
+  database already at 00044.
+- Database/Verify/RehearsalBoundaries.json pins V00044 (Plain boundary V6V44) and admits the 00043 baseline
+  (admittedBaselines: empty, 00034, 00037, 00040, 00041, 00042, 00043), because every UTAT022 tier is at 00043.
+
 ## 0.1.36 (2026-12-02)
 
 V00043, exactly one member in the AceCommanderService role. A forward migration on top of V00042; V00010-V00042 and

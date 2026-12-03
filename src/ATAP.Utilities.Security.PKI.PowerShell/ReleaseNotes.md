@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.1.9
+
+- New `New-PkiStoreCaCertificateRevocationList` (H30): signs a CRL for a CA whose key is a
+  non-exportable key in `LocalMachine\My`, such as the ATAP Consulting device issuing CAs, with
+  `CertificateRevocationListBuilder` and no passphrase. Its state folder keeps `crlnumber` (never
+  reused or lowered; the first CRL is 0x1000), `revoked.json` and the CA certificate. A new CRL is
+  checked before it replaces the old one.
+- `Invoke-PkiCrlPublisher` also signs, publishes and health-checks the store-key CAs listed in
+  `-StoreCa` or the `Pki.StoreCas` host setting, with the issuing CAs' due rules; a newer
+  `revoked.json` counts as an unpublished revocation. Without the setting nothing changes.
+- Fix: `Test-PkiCertificateRevocationList` gave openssl the CA certificate as is, and OpenSSL 3.1
+  cannot read a DER `-CAfile`. Published `.crt` files and store-CA state certificates are DER, so
+  with OpenSSL 3.1.4 first on PATH every served CRL was reported Invalid by `Get-PkiCrlHealth`. The
+  certificate is now passed as a temporary PEM copy, whatever the OpenSSL version.
+- R-39: `New-PkiWindowsCodeSigningCertificate` takes `-SessionConfigurationName` (default
+  `ATAP.PS7.Profiled`) and passes it to `Install-PkiTrustCertificate` for remote TrustedPublisher hosts.
+
+## 0.1.8
+
+- Re-signed with the ATAP Foundation code-signing certificate DDB684D5; no code change.
+
 ## 0.1.7
 
 - Fix: `New-PkiCaConfiguration` without `-TemplatePath` looked for `PkiCaTemplate.cnf` one folder above

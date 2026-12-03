@@ -326,6 +326,144 @@ Describe 'Invoke-PkiCrlPublisher (T-9 cadence and failures)' -Tag 'Unit' -Skip:$
   }
 }
 
+Describe 'Invoke-PkiCrlPublisher store-key CAs (H30, -StoreCa and Pki.StoreCas)' -Tag 'Unit' -Skip:$script:openSslMissing {
+  # The store signer normally opens LocalMachine\My by thumbprint. Here it is mocked to call the real
+  # function with a throwaway in-memory CA, so no certificate store is touched.
+  BeforeAll {
+    $script:StoreCaBase = Join-Path $TestDrive 'storeca-ca'
+    $script:StoreTree = New-TestCaTree -CaBase $script:StoreCaBase -Token 'testorg'
+    $script:StorePublish = Join-Path $TestDrive 'storeca-publish'
+    $rsa = [System.Security.Cryptography.RSA]::Create(3072)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Test Store Device CA, O=ATAP Test', $rsa, 'SHA384', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $true, 0, $true))
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+        [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyCertSign -bor [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::CrlSign, $true))
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]::new($request.PublicKey, $false))
+    $script:StoreCa = $request.CreateSelfSigned([datetimeoffset]::UtcNow.AddDays(-1), [datetimeoffset]::UtcNow.AddYears(2))
+    $script:RealStoreSigner = (Get-Command -Module $script:ModuleName -Name 'New-PkiStoreCaCertificateRevocationList').ScriptBlock
+    $script:StoreEntry = @{ OrganizationToken = 'testorg'; CaFileStem = 'device-test-r9-1'; Thumbprint = $script:StoreCa.Thumbprint }
+    $script:StoreCommon = @{
+      CaBasePath = $script:StoreCaBase; PublishPath = $script:StorePublish; DeliveryHost = 'localhost'; Cadence = 'OnRevocationPlusResign'
+      ResignIntervalDays = 7; Organization = @($script:StoreTree.Organization); StoreCa = @($script:StoreEntry); SkipHealthCheck = $true; Confirm = $false
+    }
+    $script:StoreState = Join-Path $script:StoreCaBase 'testorg\device-test-r9-1'
+  }
+
+  AfterAll {
+    if ($script:StoreCa) { $script:StoreCa.Dispose() }
+  }
+
+  BeforeEach {
+    Mock -ModuleName $script:ModuleName Get-SecretATAP { 'synthetic-test-passphrase' }
+    Mock -ModuleName $script:ModuleName Write-PkiEvent { }
+    Mock -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList {
+      & $script:RealStoreSigner -IssuerCertificate $script:StoreCa -CaFileStem $CaFileStem -StatePath $StatePath -CrlValidityDays $CrlValidityDays -Confirm:$false
+    }
+  }
+
+  It 'reports WouldSign and writes nothing for a store-key CA under -WhatIf' {
+    $whatIf = @{} + $script:StoreCommon
+    $whatIf.Remove('Confirm')
+    $run = @(Invoke-PkiCrlPublisher @whatIf -WhatIf | Where-Object CaFileStem -eq 'device-test-r9-1')
+    $run.Count | Should -Be 1
+    $run[0].Status | Should -Be 'WouldSign'
+    $run[0].Reason | Should -Be 'No CRL yet'
+    Test-Path -LiteralPath $script:StoreState | Should -BeFalse
+    Should -Invoke -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList -Times 0
+  }
+
+  It 'signs and publishes a store-key CA with no CRL yet, then signs nothing on the next run' {
+    $first = @(Invoke-PkiCrlPublisher @script:StoreCommon | Where-Object CaFileStem -eq 'device-test-r9-1')
+    $first.Count | Should -Be 1
+    $first[0].Status | Should -Be 'Succeeded'
+    $first[0].Signed | Should -BeTrue
+    $first[0].Published | Should -BeTrue
+    $first[0].Reason | Should -Be 'No CRL yet'
+    Should -Invoke -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList -Times 1 -Exactly -ParameterFilter {
+      $CaThumbprint -eq $script:StoreCa.Thumbprint -and $CaFileStem -eq 'device-test-r9-1' -and $StatePath -eq $script:StoreState -and $CrlValidityDays -eq 30
+    }
+    $published = Join-Path $script:StorePublish 'pki\testorg\device-test-r9-1.crl'
+    Test-Path -LiteralPath $published | Should -BeTrue
+    Test-Path -LiteralPath (Join-Path $script:StorePublish 'pki\testorg\device-test-r9-1.crt') | Should -BeTrue
+    (Test-PkiCertificateRevocationList -CrlPath $published -CaCertificatePath (Join-Path $script:StoreState 'device-test-r9-1.crt')).IsValid | Should -BeTrue
+
+    $second = @(Invoke-PkiCrlPublisher @script:StoreCommon | Where-Object CaFileStem -eq 'device-test-r9-1')
+    $second[0].Signed | Should -BeFalse
+    $second[0].Status | Should -Be 'Succeeded'
+    $second[0].Reason | Should -Match '^Not due'
+  }
+
+  It 're-signs a store-key CA after revoked.json changes, listing the serial' {
+    Start-Sleep -Milliseconds 1100
+    @([ordered]@{ SerialNumberHex = '1A2B3C4D5E6F708192A3B4C5D6E7F801'; RevokedUtc = '2026-12-03T10:00:00Z'; Reason = 'KeyCompromise' }) |
+      ConvertTo-Json -AsArray | Set-Content -LiteralPath (Join-Path $script:StoreState 'revoked.json')
+    $run = @(Invoke-PkiCrlPublisher @script:StoreCommon | Where-Object CaFileStem -eq 'device-test-r9-1')
+    $run[0].Signed | Should -BeTrue
+    $run[0].Reason | Should -Match 'revoked\.json changed'
+    (Test-PkiCertificateRevocationList -CrlPath (Join-Path $script:StorePublish 'pki\testorg\device-test-r9-1.crl') -CaCertificatePath (Join-Path $script:StoreState 'device-test-r9-1.crt')).RevokedSerialNumbers |
+      Should -Contain '1A2B3C4D5E6F708192A3B4C5D6E7F801'
+  }
+
+  It 'raises event 4101 when the store signer fails, and the issuing CA still succeeds' {
+    Mock -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList { throw 'key not readable' }
+    $daily = @{} + $script:StoreCommon
+    $daily.Cadence = 'Daily'
+    $run = @(Invoke-PkiCrlPublisher @daily)
+    ($run | Where-Object CaFileStem -eq 'device-test-r9-1').Status | Should -Be 'Failed'
+    ($run | Where-Object CaFileStem -eq 'device-test-r9-1').Error | Should -Match 'key not readable'
+    ($run | Where-Object CaFileStem -eq 'issuing-r9-1').Status | Should -Be 'Succeeded'
+    Should -Invoke -ModuleName $script:ModuleName Write-PkiEvent -Times 1 -Exactly -ParameterFilter { $EventId -eq 4101 -and $Message -like '*testorg/device-test-r9-1*' }
+  }
+
+  It 'raises event 4102 when publishing a store-key CA fails' {
+    Mock -ModuleName $script:ModuleName Publish-PkiCertificateRevocationList -ParameterFilter { $CaFileStem -eq 'device-test-r9-1' } -MockWith { throw 'share offline' }
+    $run = @(Invoke-PkiCrlPublisher @script:StoreCommon | Where-Object CaFileStem -eq 'device-test-r9-1')
+    $run[0].Status | Should -Be 'Failed'
+    Should -Invoke -ModuleName $script:ModuleName Write-PkiEvent -Times 1 -Exactly -ParameterFilter { $EventId -eq 4102 -and $Message -like '*testorg/device-test-r9-1*' }
+  }
+
+  It 'refuses a malformed store-key CA entry: <Case>' -ForEach @(
+    @{ Case = 'uppercase stem'; Entry = @{ OrganizationToken = 'testorg'; CaFileStem = 'Device-Test'; Thumbprint = ('A' * 40) } }
+    @{ Case = 'short thumbprint'; Entry = @{ OrganizationToken = 'testorg'; CaFileStem = 'device-test-r9-1'; Thumbprint = 'ABC' } }
+    @{ Case = 'missing token'; Entry = @{ CaFileStem = 'device-test-r9-1'; Thumbprint = ('A' * 40) } }
+  ) {
+    $bad = @{} + $script:StoreCommon
+    $bad.StoreCa = @($Entry)
+    { Invoke-PkiCrlPublisher @bad } | Should -Throw '*Pki.StoreCas entry*'
+  }
+
+  It 'reads Pki.StoreCas from the host settings when -StoreCa is not given, and accepts PSCustomObject entries' {
+    Mock -ModuleName $script:ModuleName Resolve-PkiSetting {
+      switch ($Member) { 'StoreCas' { , @([PSCustomObject]$script:StoreEntry) } 'IssuingCrlValidityDays' { 30 } default { $null } }
+    }
+    $fromSettings = @{} + $script:StoreCommon
+    $fromSettings.Remove('StoreCa')
+    $run = @(Invoke-PkiCrlPublisher @fromSettings | Where-Object CaFileStem -eq 'device-test-r9-1')
+    $run.Count | Should -Be 1
+    $run[0].Status | Should -Be 'Succeeded' -Because "error: $($run[0].Error)"
+  }
+
+  It 'does nothing for store-key CAs when Pki.StoreCas is not set' {
+    Mock -ModuleName $script:ModuleName Resolve-PkiSetting { if ($Member -eq 'IssuingCrlValidityDays') { 30 } else { $null } }
+    $none = @{} + $script:StoreCommon
+    $none.Remove('StoreCa')
+    $run = @(Invoke-PkiCrlPublisher @none)
+    ($run | Where-Object CaFileStem -eq 'issuing-r9-1').Status | Should -Be 'Succeeded'
+    @($run | Where-Object CaFileStem -eq 'device-test-r9-1').Count | Should -Be 0
+    Should -Invoke -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList -Times 0
+  }
+
+  It 'adds store-key CAs to the health check as Kind Issuing' {
+    Mock -ModuleName $script:ModuleName Get-PkiCrlHealth { }
+    $health = @{} + $script:StoreCommon
+    $health.Remove('SkipHealthCheck')
+    $null = Invoke-PkiCrlPublisher @health
+    Should -Invoke -ModuleName $script:ModuleName Get-PkiCrlHealth -Times 1 -Exactly -ParameterFilter {
+      @($AdditionalTarget | Where-Object { $_.OrganizationToken -eq 'testorg' -and $_.CaFileStem -eq 'device-test-r9-1' -and $_.Kind -eq 'Issuing' }).Count -eq 1
+    }
+  }
+}
+
 Describe 'Registration functions (WhatIf and mocks only)' -Tag 'Unit' {
   BeforeEach {
     Mock -ModuleName $script:ModuleName Initialize-PkiEventSource { [PSCustomObject]@{ Item = 'EventSource'; Status = 'Unchanged'; Detail = 'ATAP.PKI' } }

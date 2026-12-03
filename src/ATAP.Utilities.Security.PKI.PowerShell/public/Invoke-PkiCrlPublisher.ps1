@@ -18,6 +18,12 @@ function Invoke-PkiCrlPublisher {
      host (local, or PS7 remoting when Pki.CrlDeliveryHost is another host) and the mirror.
      Failure: event 4102.
 
+  Then, for each store-key CA in Pki.StoreCas (H30: the ATAP Consulting device issuing CAs, whose
+  keys are non-exportable CNG keys in LocalMachine\My), the same due test is applied to the state
+  folder <CaBasePath>\<token>\<stem> (a changed revoked.json counts as an unpublished revocation),
+  New-PkiStoreCaCertificateRevocationList signs it with the store key (no passphrase), and the CRL
+  and CA certificate are published the same way. Failures raise events 4101 and 4102, as above.
+
   With -InterceptionOutboxPath, the interception CRL written by the AIProxy service is forwarded
   after it verifies against the pinned interception CA certificate (design section 6.3a).
 
@@ -38,6 +44,8 @@ function Invoke-PkiCrlPublisher {
   Cadence B re-sign interval. Default: the Pki.CrlResignIntervalDays setting.
   .PARAMETER Organization
   Organization entries instead of the Pki.Organizations setting.
+  .PARAMETER StoreCa
+  Store-key CA entries (OrganizationToken, CaFileStem, Thumbprint) instead of the Pki.StoreCas setting.
   .PARAMETER ForwardOnly
   Forward the interception CRL only (an AceOutpost host that is not the issuing host).
   .PARAMETER InterceptionOutboxPath
@@ -71,6 +79,7 @@ function Invoke-PkiCrlPublisher {
     [ValidateSet('Daily', 'OnRevocationPlusResign')] [string] $Cadence,
     [ValidateRange(1, 365)] [int] $ResignIntervalDays,
     [object[]] $Organization,
+    [object[]] $StoreCa,
     [switch] $ForwardOnly,
     [string] $InterceptionOutboxPath,
     [string] $InterceptionCaCertificatePath,
@@ -99,6 +108,13 @@ function Invoke-PkiCrlPublisher {
       if ($cadenceValue -notin @('Daily', 'OnRevocationPlusResign')) { throw "The Pki.CrlCadence setting '$cadenceValue' is neither Daily nor OnRevocationPlusResign." }
       $resign = if ($cadenceValue -eq 'OnRevocationPlusResign') { [int](& $setting 'ResignIntervalDays' 'CrlResignIntervalDays' $true) } else { 0 }
       $organizations = if ($PSBoundParameters.ContainsKey('Organization')) { @(Get-PkiOrganizationSetting -Organization $Organization) } else { @(Get-PkiOrganizationSetting) }
+      $storeCas = @(if ($PSBoundParameters.ContainsKey('StoreCa')) { $StoreCa } else { Resolve-PkiSetting -Member 'StoreCas' }) | Where-Object { $null -ne $_ }
+      foreach ($entry in $storeCas) {
+        $get = { param([string] $Name) if ($entry -is [System.Collections.IDictionary]) { $entry[$Name] } else { $entry.$Name } }
+        if ([string](& $get 'OrganizationToken') -notmatch '(?-i)^[a-z0-9]+(-[a-z0-9]+)*$' -or [string](& $get 'CaFileStem') -notmatch '(?-i)^[a-z0-9]+(-[a-z0-9]+)*$' -or [string](& $get 'Thumbprint') -notmatch '^[0-9A-Fa-f]{40}$') {
+          throw 'Each Pki.StoreCas entry needs OrganizationToken, CaFileStem (lowercase tokens) and a 40-hex Thumbprint.'
+        }
+      }
     }
     $wantsInterception = $PSBoundParameters.ContainsKey('InterceptionOutboxPath')
     if ($wantsInterception -and (-not $InterceptionCaCertificatePath -or -not $InterceptionCaFileStem)) {
@@ -169,6 +185,64 @@ function Invoke-PkiCrlPublisher {
       }
     }
 
+    if (-not $ForwardOnly) {
+      foreach ($entry in $storeCas) {
+        $get = { param([string] $Name) if ($entry -is [System.Collections.IDictionary]) { $entry[$Name] } else { $entry.$Name } }
+        $token = [string](& $get 'OrganizationToken'); $stem = [string](& $get 'CaFileStem'); $thumbprint = [string](& $get 'Thumbprint')
+        $record = [ordered]@{ OrganizationToken = $token; CaFileStem = $stem; Due = $false; Reason = $null; Signed = $false; Published = $false; Status = $null; Error = $null }
+        try {
+          $statePath = Join-Path $caRoot "$token\$stem"
+          $current = Join-Path $statePath "crl\$stem.crl"
+          $caCertificate = Join-Path $statePath "$stem.crt"
+          $revoked = Join-Path $statePath 'revoked.json'
+          $validity = [int]$(if ($null -ne (Resolve-PkiSetting -Member 'IssuingCrlValidityDays')) { Resolve-PkiSetting -Member 'IssuingCrlValidityDays' } else { 30 })
+
+          if ($cadenceValue -eq 'Daily') {
+            $record.Due = $true; $record.Reason = 'Daily cadence'
+          } elseif (-not (Test-Path -LiteralPath $current -PathType Leaf) -or -not (Test-Path -LiteralPath $caCertificate -PathType Leaf)) {
+            $record.Due = $true; $record.Reason = 'No CRL yet'
+          } else {
+            $check = Test-PkiCertificateRevocationList -CrlPath $current -CaCertificatePath $caCertificate
+            $revocationChanged = (Test-Path -LiteralPath $revoked -PathType Leaf) -and (Get-Item -LiteralPath $revoked).LastWriteTimeUtc -gt (Get-Item -LiteralPath $current).LastWriteTimeUtc
+            if (-not $check.IsValid) { $record.Due = $true; $record.Reason = "Current CRL invalid: $($check.Failures -join ' ')" }
+            elseif ($revocationChanged) { $record.Due = $true; $record.Reason = 'revoked.json changed after the CRL was signed' }
+            elseif ($check.RemainingDays -lt ($validity - $resign)) { $record.Due = $true; $record.Reason = "$($check.RemainingDays) days left, re-sign below $($validity - $resign)" }
+            else { $record.Reason = "Not due: $($check.RemainingDays) days left" }
+          }
+
+          if ($record.Due) {
+            if (-not $PSCmdlet.ShouldProcess("$token/$stem", "Sign a new CRL with the store key ($($record.Reason))")) {
+              $record.Status = 'WouldSign'
+              [PSCustomObject]$record
+              continue
+            }
+            try {
+              $null = New-PkiStoreCaCertificateRevocationList -CaThumbprint $thumbprint -CaFileStem $stem -StatePath $statePath -CrlValidityDays $validity -Confirm:$false
+              $record.Signed = $true
+            } catch {
+              Write-PkiEvent -EventId 4101 -EntryType Error -Message "CRL regeneration failed for $token/$($stem): $($_.Exception.Message)"
+              throw
+            }
+          }
+
+          try {
+            $null = Publish-PkiCertificateRevocationList -CrlPath $current -CaCertificatePath $caCertificate -OrganizationToken $token `
+              -CaFileStem $stem -IncludeCaCertificate @publishCommon
+            $record.Published = $true
+          } catch {
+            Write-PkiEvent -EventId 4102 -EntryType Error -Message "CRL publication failed for $token/$($stem): $($_.Exception.Message)"
+            throw
+          }
+          $record.Status = 'Succeeded'
+        } catch {
+          $record.Status = 'Failed'
+          $record.Error = $_.Exception.Message
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Publisher run failed for $token/$($stem): $($_.Exception.Message)"
+        }
+        [PSCustomObject]$record
+      }
+    }
+
     if ($wantsInterception) {
       $record = [ordered]@{ OrganizationToken = $InterceptionOrganizationToken; CaFileStem = $InterceptionCaFileStem; Due = $false; Reason = 'Forwarded (signed by the AIProxy service)'; Signed = $false; Published = $false; Status = $null; Error = $null }
       try {
@@ -187,7 +261,10 @@ function Invoke-PkiCrlPublisher {
     if (-not $SkipHealthCheck) {
       $healthParameters = @{}
       if ($ForwardOnly) { $healthParameters.Target = @() }
-      if ($wantsInterception) { $healthParameters.AdditionalTarget = @([PSCustomObject]@{ OrganizationToken = $InterceptionOrganizationToken; CaFileStem = $InterceptionCaFileStem; Kind = 'Interception' }) }
+      $additional = @()
+      if (-not $ForwardOnly) { $additional += @($storeCas | ForEach-Object { $e = $_; [PSCustomObject]@{ OrganizationToken = $(if ($e -is [System.Collections.IDictionary]) { $e['OrganizationToken'] } else { $e.OrganizationToken }); CaFileStem = $(if ($e -is [System.Collections.IDictionary]) { $e['CaFileStem'] } else { $e.CaFileStem }); Kind = 'Issuing' } }) }
+      if ($wantsInterception) { $additional += [PSCustomObject]@{ OrganizationToken = $InterceptionOrganizationToken; CaFileStem = $InterceptionCaFileStem; Kind = 'Interception' } }
+      if ($additional.Count -gt 0) { $healthParameters.AdditionalTarget = $additional }
       Get-PkiCrlHealth @healthParameters
     }
   }

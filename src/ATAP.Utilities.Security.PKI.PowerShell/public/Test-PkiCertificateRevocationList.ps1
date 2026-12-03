@@ -15,7 +15,8 @@ function Test-PkiCertificateRevocationList {
   .PARAMETER CrlPath
   CRL to check (DER or PEM).
   .PARAMETER CaCertificatePath
-  Certificate of the CA expected to have signed the CRL.
+  Certificate of the CA expected to have signed the CRL (DER or PEM). It is handed to OpenSSL as a
+  temporary PEM copy, so the result does not depend on which OpenSSL version is first on PATH.
   .PARAMETER PreviousCrlPath
   Optional earlier CRL of the same CA; the new CRL number must be greater.
   .PARAMETER MinimumRemainingDays
@@ -105,8 +106,16 @@ function Test-PkiCertificateRevocationList {
     if ($result.Parsed) {
       if ($crl.Text -notmatch 'Version 2 \(0x1\)') { $failures.Add('The CRL is not a version 2 CRL.') }
 
-      $verifyOutput = @(& (Get-Command -Name 'openssl' -CommandType Application | Select-Object -First 1).Source crl -inform $crl.Inform -in $CrlPath -noout -CAfile $CaCertificatePath 2>&1 | ForEach-Object { [string]$_ })
-      $result.SignatureValid = ($LASTEXITCODE -eq 0) -and [bool]($verifyOutput -match '^verify OK')
+      # -CAfile gets a temporary PEM copy: OpenSSL 3.1 cannot read a DER CAfile (later versions can),
+      # and published .crt files and store-CA state folders are DER. The copy holds public data only.
+      $caPem = Join-Path ([System.IO.Path]::GetTempPath()) ('pki-crl-ca-{0}.pem' -f [guid]::NewGuid().ToString('N'))
+      try {
+        [System.IO.File]::WriteAllText($caPem, $caCertificate.ExportCertificatePem(), [System.Text.Encoding]::ASCII)
+        $verifyOutput = @(& (Get-Command -Name 'openssl' -CommandType Application | Select-Object -First 1).Source crl -inform $crl.Inform -in $CrlPath -noout -CAfile $caPem 2>&1 | ForEach-Object { [string]$_ })
+        $result.SignatureValid = ($LASTEXITCODE -eq 0) -and [bool]($verifyOutput -match '^verify OK')
+      } finally {
+        Remove-Item -LiteralPath $caPem -Force -ErrorAction SilentlyContinue
+      }
       if (-not $result.SignatureValid) { $failures.Add('The CRL signature does not verify with the CA certificate.') }
 
       $issuerMatch = [regex]::Match($crl.Text, '(?m)^\s*Issuer: (.+)$')

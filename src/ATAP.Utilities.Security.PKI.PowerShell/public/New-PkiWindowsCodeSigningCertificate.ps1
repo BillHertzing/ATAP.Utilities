@@ -63,6 +63,10 @@ function New-PkiWindowsCodeSigningCertificate {
   Windows principals granted read access to the non-exportable machine private key.
   .PARAMETER TrustedPublisherComputerName
   Hosts that receive the public certificate in LocalMachine TrustedPublisher (Accept, All).
+  .PARAMETER SessionConfigurationName
+  PowerShell 7 remoting endpoint passed to Install-PkiTrustCertificate for remote TrustedPublisher
+  hosts (R-39: remoting never falls back to the default Windows PowerShell endpoint). Defaults to the
+  managed ATAP profiled endpoint, the same default as Install-PkiTrustCertificate.
   .PARAMETER ValidityDays
   Leaf validity in days. Default 730 (2 years, design section 4.2).
   .PARAMETER SecretStoreType
@@ -120,6 +124,9 @@ function New-PkiWindowsCodeSigningCertificate {
     [string[]] $PrivateKeyReader = @(),
 
     [string[]] $TrustedPublisherComputerName,
+
+    [ValidateNotNullOrEmpty()]
+    [string] $SessionConfigurationName = 'ATAP.PS7.Profiled',
 
     [ValidateRange(1, 825)]
     [int] $ValidityDays = 730,
@@ -343,7 +350,7 @@ OID=1.3.6.1.5.5.7.3.3
       Copy-Item -LiteralPath $CertificatePath -Destination $canonicalCertificatePath -Force
 
       $publisherTrust = @(Install-PkiTrustCertificate -Path $canonicalCertificatePath `
-          -CertificateRole TrustedPublisher -ComputerName $TrustedPublisherComputerName -Confirm:$false)
+          -CertificateRole TrustedPublisher -ComputerName $TrustedPublisherComputerName -SessionConfigurationName $SessionConfigurationName -Confirm:$false)
 
       $privateKey = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installedCertificate)
       try {

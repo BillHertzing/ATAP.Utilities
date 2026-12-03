@@ -78,7 +78,12 @@ from the `Pki` host settings, for example `http://atap-pki/pki/foundation/issuin
   by the task `Register-PkiCrlServer` creates. `Invoke-PkiCrlPublisher` (task from
   `Register-PkiCrlPublisher`) re-signs and publishes when due; `Get-PkiCrlHealth` (task from
   `Register-PkiCrlHealthTask`) proves each host can fetch every CRL and raises `ATAP.PKI` events.
-  The `Register-*` commands are elevated, idempotent, and show their whole plan under `-WhatIf`.## Certificate profiles
+  The `Register-*` commands are elevated, idempotent, and show their whole plan under `-WhatIf`.
+- Store-key CAs (0.1.9): a CA whose key is a non-exportable key in `LocalMachine\My` (the ATAP
+  Consulting device issuing CAs) gets its CRL from `New-PkiStoreCaCertificateRevocationList`. The
+  publisher signs and publishes the CAs listed in the `Pki.StoreCas` host setting on the same run.
+
+## Certificate profiles
 
 `CertificateRequestConfigurations/AUdefault.cnf` defines separate CA, Server Authentication,
 Code Signing, and Microsoft Document Encryption profiles. Certificate subjects require an explicit

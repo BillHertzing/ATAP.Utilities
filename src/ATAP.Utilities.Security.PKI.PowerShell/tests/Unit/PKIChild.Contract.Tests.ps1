@@ -34,6 +34,7 @@ Describe 'ATAP.Utilities.Security.PKI.PowerShell module contract' -Tag 'Unit' {
       'New-PkiCertificatePfx',
       'New-PkiCertificateRevocationList',
       'New-PkiIssuingCARequest',
+      'New-PkiStoreCaCertificateRevocationList',
       'New-PkiSubordinateCACertificate',
       'New-PkiWindowsCodeSigningCertificate',
       'New-RandomEncryptionKeyToFile',

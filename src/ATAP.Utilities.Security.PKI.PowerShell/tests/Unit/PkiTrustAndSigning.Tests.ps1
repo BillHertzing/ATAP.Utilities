@@ -216,4 +216,19 @@ Describe 'New-PkiWindowsCodeSigningCertificate stages (B-13)' -Tag 'Unit' -Skip:
       FindAll({ param($node) $node -is [System.Management.Automation.Language.ParameterAst] -and $node.Name.VariablePath.UserPath -eq 'ValidityDays' }, $true) | Select-Object -First 1
     $default.DefaultValue.Value | Should -Be 730
   }
+
+  It 'passes its PowerShell 7 endpoint to the TrustedPublisher install (R-39)' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:ModuleRoot 'public\New-PkiWindowsCodeSigningCertificate.ps1'), [ref]$null, [ref]$null)
+    $parameter = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.ParameterAst] -and $node.Name.VariablePath.UserPath -eq 'SessionConfigurationName' }, $true) | Select-Object -First 1
+    $parameter | Should -Not -BeNullOrEmpty
+    $parameter.DefaultValue.Value | Should -Be 'ATAP.PS7.Profiled'
+    $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Install-PkiTrustCertificate' }, $true))
+    $calls.Count | Should -BeGreaterThan 0
+    foreach ($call in $calls) {
+      $bound = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object ParameterName)
+      $bound | Should -Contain 'SessionConfigurationName' -Because $call.Extent.Text
+      $index = [array]::IndexOf(@($call.CommandElements | ForEach-Object { if ($_ -is [System.Management.Automation.Language.CommandParameterAst]) { $_.ParameterName } else { $_.Extent.Text } }), 'SessionConfigurationName')
+      $call.CommandElements[$index + 1].Extent.Text | Should -Be '$SessionConfigurationName'
+    }
+  }
 }

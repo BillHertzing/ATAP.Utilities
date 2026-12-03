@@ -89,8 +89,10 @@ The service account must already exist as an enabled Windows login on the instan
 $ids.AceCommanderServiceId = [guid]::NewGuid()
 Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ A = $ids.AceCommanderServiceId; H = $ids.HostId
     N = 'UTAT022\SvcAceCExperimental'; U = $ids.UserId } -Query "EXEC Ace.RegisterAceCommanderService @A, @H,
-    'Experimental', N'AceCommanderExperimental', @N, @U;"
+    'Experimental', N'ServiceAceCommanderExperimental', @N, @U;"
 ```
+
+The Windows service name is `ServiceAceCommander<Tier>` for the four non-production tiers. Production's is `AceCommanderService`.
 
 Record the returned `CatalogGenerationId`. AceCommander's configuration (step 6) needs it.
 

@@ -1,6 +1,6 @@
 @{
   RootModule = 'ATAP.Utilities.Security.PKI.PowerShell.psm1'
-  ModuleVersion = '0.1.7'
+  ModuleVersion = '0.1.8'
   GUID = '6529747a-4cf9-4b31-9c0e-8c9d85ab7f41'
   Author = 'Bill Hertzing for ATAP Foundation'
   CompanyName = 'ATAP Foundation'

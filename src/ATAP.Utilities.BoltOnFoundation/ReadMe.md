@@ -40,8 +40,8 @@ Refusals and throttling are returned as outcomes, never thrown.
 `IBoltOnContext` gains three members:
 
 - `TierServiceName`: the tier's Windows service name, for example
-  `AceOutpostServiceExpWhertzing`, from the tier file the Ace Outpost Installer
-  writes (`AceOutpost.Tier.json`).
+  `AceOutpostServiceExpWhertzing`, from the tier file the Ace Outpost Developer
+  Installer writes (`AceOutpost.Tier.json`).
 - `TierAccountName`: the bare SAM name of the tier's local service account, for
   example `SvcAOExpWhertzing`, from the same tier file. It is a name only; no
   password or secret name.

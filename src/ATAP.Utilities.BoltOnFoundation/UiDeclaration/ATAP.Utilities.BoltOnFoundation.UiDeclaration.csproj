@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The BoltOn ui.json model and its strict validator (BoltOn UI design, unit U1). Pure .NET with no file, Windows,
+       network or BoltOn access, so the boltons-release pack, the Installer and Core run exactly the same checks.
+       BoltOns never reference it; they ship ui.json as data. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>Reads and validates a BoltOn's ui.json declaration: strict JSON, schema, bindings and admission checks.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ATAP.Utilities.BoltOnFoundation.UiDeclaration.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ReadMe.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

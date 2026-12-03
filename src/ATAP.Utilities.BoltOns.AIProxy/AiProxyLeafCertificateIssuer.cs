@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Formats.Asn1;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -18,14 +20,22 @@ namespace ATAP.Utilities.BoltOns.AIProxy;
 /// If this class throws, the library falls back to its own engine, which cannot use a machine-store
 /// authority, so the connection fails rather than receiving some other certificate.
 /// </remarks>
-internal sealed class AiProxyLeafCertificateIssuer(X509Certificate2 authority) : ICertificateCache
+internal sealed class AiProxyLeafCertificateIssuer : ICertificateCache
 {
     internal static readonly TimeSpan LeafLifetime = TimeSpan.FromDays(30);
     private static readonly TimeSpan ClockSkew = TimeSpan.FromHours(1);
     private const string ServerAuthenticationOid = "1.3.6.1.5.5.7.3.1";
     private const int MaximumCommonNameLength = 64;
 
-    private readonly X509Certificate2 authority = authority ?? throw new ArgumentNullException(nameof(authority));
+    private readonly X509Certificate2 authority;
+    private readonly AiProxyNameConstraints constraints;
+
+    internal AiProxyLeafCertificateIssuer(X509Certificate2 authority)
+    {
+        this.authority = authority ?? throw new ArgumentNullException(nameof(authority));
+        // Read once. A malformed constraint extension refuses the authority rather than being ignored.
+        constraints = AiProxyNameConstraints.FromAuthority(authority);
+    }
 
     public X509Certificate2 LoadCertificate(string subjectName, X509KeyStorageFlags storageFlags)
     {
@@ -37,6 +47,13 @@ internal sealed class AiProxyLeafCertificateIssuer(X509Certificate2 authority) :
         if (kind is not (UriHostNameType.Dns or UriHostNameType.IPv4))
         {
             throw new ArgumentException("The AI Proxy cannot issue a certificate for this host name.", nameof(subjectName));
+        }
+
+        // A leaf outside the authority's name constraints would be refused by every client. Refuse it here,
+        // so the connection fails at the proxy with a clear reason instead of at the client.
+        if (!constraints.Allows(subjectName, kind))
+        {
+            throw new ArgumentException("The AI Proxy CA's name constraints exclude this host name.", nameof(subjectName));
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -129,5 +146,174 @@ internal sealed class AiProxyLeafCertificateIssuer(X509Certificate2 authority) :
 
     public void Clear()
     {
+    }
+}
+
+/// <summary>
+/// The DNS and IP address subtrees of an authority's RFC 5280 name constraints extension (2.5.29.30),
+/// applied to the one name each interception leaf carries.
+/// </summary>
+/// <remarks>
+/// DNS: a constraint with a leading dot matches subdomains only; without one it matches the name and its
+/// subdomains. Comparison is ASCII case-insensitive. IP: the leaf is IPv4 only, so only 8-octet (IPv4 address
+/// and mask) subtrees apply; IPv6 subtrees can never match it. Other name forms do not constrain a DNS or IP name.
+/// </remarks>
+internal sealed class AiProxyNameConstraints
+{
+    private const string NameConstraintsOid = "2.5.29.30";
+    private static readonly Asn1Tag PermittedTag = new(TagClass.ContextSpecific, 0, true);
+    private static readonly Asn1Tag ExcludedTag = new(TagClass.ContextSpecific, 1, true);
+    private static readonly Asn1Tag DnsNameTag = new(TagClass.ContextSpecific, 2);
+    private static readonly Asn1Tag IpAddressTag = new(TagClass.ContextSpecific, 7);
+
+    internal static readonly AiProxyNameConstraints None = new([], [], [], []);
+
+    private readonly string[] permittedDns;
+    private readonly string[] excludedDns;
+    private readonly byte[][] permittedIp;
+    private readonly byte[][] excludedIp;
+
+    private AiProxyNameConstraints(string[] permittedDns, string[] excludedDns, byte[][] permittedIp, byte[][] excludedIp)
+    {
+        this.permittedDns = permittedDns;
+        this.excludedDns = excludedDns;
+        this.permittedIp = permittedIp;
+        this.excludedIp = excludedIp;
+    }
+
+    internal static AiProxyNameConstraints FromAuthority(X509Certificate2 authority)
+    {
+        var extensions = authority.Extensions.Where(extension => extension.Oid?.Value == NameConstraintsOid).ToArray();
+        return extensions.Length switch
+        {
+            0 => None,
+            1 => Parse(extensions[0].RawData),
+            _ => throw new CryptographicException("The AI Proxy CA carries more than one name constraints extension."),
+        };
+    }
+
+    internal static AiProxyNameConstraints Parse(ReadOnlyMemory<byte> encoded)
+    {
+        var permittedDns = new List<string>();
+        var excludedDns = new List<string>();
+        var permittedIp = new List<byte[]>();
+        var excludedIp = new List<byte[]>();
+        try
+        {
+            var reader = new AsnReader(encoded, AsnEncodingRules.DER);
+            var sequence = reader.ReadSequence();
+            reader.ThrowIfNotEmpty();
+            if (sequence.HasData && sequence.PeekTag().HasSameClassAndValue(PermittedTag))
+            {
+                ReadSubtrees(sequence.ReadSequence(PermittedTag), permittedDns, permittedIp);
+            }
+
+            if (sequence.HasData && sequence.PeekTag().HasSameClassAndValue(ExcludedTag))
+            {
+                ReadSubtrees(sequence.ReadSequence(ExcludedTag), excludedDns, excludedIp);
+            }
+
+            sequence.ThrowIfNotEmpty();
+        }
+        catch (AsnContentException exception)
+        {
+            throw new CryptographicException("The AI Proxy CA's name constraints extension is malformed.", exception);
+        }
+
+        return new AiProxyNameConstraints(permittedDns.ToArray(), excludedDns.ToArray(), permittedIp.ToArray(), excludedIp.ToArray());
+    }
+
+    internal bool Allows(string name, UriHostNameType kind)
+    {
+        if (kind == UriHostNameType.IPv4)
+        {
+            if (!IPAddress.TryParse(name, out var address) || address.AddressFamily != AddressFamily.InterNetwork)
+            {
+                return false;
+            }
+
+            var octets = address.GetAddressBytes();
+            return !excludedIp.Any(subtree => IpMatches(octets, subtree)) &&
+                   (permittedIp.Length == 0 || permittedIp.Any(subtree => IpMatches(octets, subtree)));
+        }
+
+        if (kind != UriHostNameType.Dns)
+        {
+            return false;
+        }
+
+        var host = name.TrimEnd('.');
+        return !excludedDns.Any(subtree => DnsMatches(host, subtree)) &&
+               (permittedDns.Length == 0 || permittedDns.Any(subtree => DnsMatches(host, subtree)));
+    }
+
+    private static void ReadSubtrees(AsnReader subtrees, List<string> dns, List<byte[]> ip)
+    {
+        while (subtrees.HasData)
+        {
+            var subtree = subtrees.ReadSequence();
+            var tag = subtree.PeekTag();
+            if (tag.HasSameClassAndValue(DnsNameTag))
+            {
+                var value = subtree.ReadCharacterString(UniversalTagNumber.IA5String, DnsNameTag);
+                if (value.Length == 0 || value.Length > 253)
+                {
+                    throw new AsnContentException("A DNS name constraint is empty or too long.");
+                }
+
+                dns.Add(value);
+            }
+            else if (tag.HasSameClassAndValue(IpAddressTag))
+            {
+                var value = subtree.ReadOctetString(IpAddressTag);
+                if (value.Length is not (8 or 32))
+                {
+                    throw new AsnContentException("An IP address name constraint is not an address and mask.");
+                }
+
+                ip.Add(value);
+            }
+            else
+            {
+                // Another name form (directory name, e-mail, URI): it cannot constrain a DNS or IP name.
+                subtree.ReadEncodedValue();
+            }
+
+            // minimum [0] and maximum [1] are not used by RFC 5280 profiles; skip them if present.
+            while (subtree.HasData)
+            {
+                subtree.ReadEncodedValue();
+            }
+        }
+    }
+
+    private static bool DnsMatches(string host, string constraint)
+    {
+        if (constraint.StartsWith('.'))
+        {
+            return host.Length > constraint.Length && host.EndsWith(constraint, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return host.Equals(constraint, StringComparison.OrdinalIgnoreCase) ||
+               (host.Length > constraint.Length + 1 && host.EndsWith("." + constraint, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IpMatches(byte[] octets, byte[] subtree)
+    {
+        if (subtree.Length != octets.Length * 2)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < octets.Length; index++)
+        {
+            var mask = subtree[octets.Length + index];
+            if ((octets[index] & mask) != (subtree[index] & mask))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

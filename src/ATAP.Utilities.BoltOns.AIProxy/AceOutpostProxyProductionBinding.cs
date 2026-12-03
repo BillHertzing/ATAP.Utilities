@@ -14,11 +14,17 @@ namespace ATAP.Utilities.BoltOns.AIProxy;
 internal sealed record AceOutpostProxyProductionBinding(
     Guid ProjectId,
     ProxyClientSecret[] Clients,
-    string CaThumbprint,
-    string CaDerSha256)
+    string CaSpkiSha256,
+    string RootThumbprint,
+    string RootDerSha256)
 {
     // This file is installed separately under the existing protected product data directory.
-    internal const string BindingPath = @"C:\ProgramData\ATAP\AceOutpostService\boltOnData\atap-foundation.ai-proxy\AiProxy.ProductionBinding-0.1.4.json";
+    internal const string BindingPath = @"C:\ProgramData\ATAP\AceOutpostService\boltOnData\atap-foundation.ai-proxy\AiProxy.ProductionBinding-0.1.6.json";
+
+    // Schema 2 (0.1.6): the interception CA is pinned by its public key (SHA-256 of the DER SubjectPublicKeyInfo), so a
+    // same-key renewal needs no binding change (Bill, 2026-12-03: "keep the same key when 4DE54C86 is renewed"). The root
+    // that directly issues it is pinned by thumbprint and DER digest.
+    internal const int SchemaVersion = 2;
     internal const string ProductCode = "atap-foundation.ai-proxy";
     internal const string TokenSlot = "aceoutpost-application";
     internal const string BwsPath = @"C:\Program Files\Bitwarden\bws.exe";
@@ -86,8 +92,8 @@ internal sealed record AceOutpostProxyProductionBinding(
 
         using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 6 });
         var root = json.RootElement;
-        RequireFields(root, "schemaVersion", "productCode", "releaseVersion", "serviceSid", "tokenSlot", "projectId", "clients", "bws", "ca");
-        if (!root.GetProperty("schemaVersion").TryGetInt32(out var schema) || schema != 1 ||
+        RequireFields(root, "schemaVersion", "productCode", "releaseVersion", "serviceSid", "tokenSlot", "projectId", "clients", "bws", "ca", "root");
+        if (!root.GetProperty("schemaVersion").TryGetInt32(out var schema) || schema != SchemaVersion ||
             Text(root, "productCode") != ProductCode || Text(root, "releaseVersion") != expectedVersion ||
             Text(root, "serviceSid") != expectedSid || Text(root, "tokenSlot") != TokenSlot)
         {
@@ -103,7 +109,7 @@ internal sealed record AceOutpostProxyProductionBinding(
         }
 
         var ca = root.GetProperty("ca");
-        RequireFields(ca, "storeLocation", "storeName", "thumbprint", "derSha256", "bootstrapEnabled");
+        RequireFields(ca, "storeLocation", "storeName", "spkiSha256", "bootstrapEnabled");
         // The authority is chosen by this administrator-protected file, not compiled in.
         if (Text(ca, "storeLocation") != "LocalMachine" || Text(ca, "storeName") != "My" ||
             ca.GetProperty("bootstrapEnabled").ValueKind != JsonValueKind.False)
@@ -111,8 +117,17 @@ internal sealed record AceOutpostProxyProductionBinding(
             throw InvalidBinding();
         }
 
-        var caThumbprint = UpperHex(ca, "thumbprint", 40);
-        var caDerSha256 = UpperHex(ca, "derSha256", 64);
+        var caSpkiSha256 = UpperHex(ca, "spkiSha256", 64);
+
+        var anchor = root.GetProperty("root");
+        RequireFields(anchor, "storeLocation", "storeName", "thumbprint", "derSha256");
+        if (Text(anchor, "storeLocation") != "LocalMachine" || Text(anchor, "storeName") != "Root")
+        {
+            throw InvalidBinding();
+        }
+
+        var rootThumbprint = UpperHex(anchor, "thumbprint", 40);
+        var rootDerSha256 = UpperHex(anchor, "derSha256", 64);
 
         var clients = root.GetProperty("clients");
         if (clients.ValueKind != JsonValueKind.Array || clients.GetArrayLength() != ClientLabels.Count)
@@ -136,7 +151,8 @@ internal sealed record AceOutpostProxyProductionBinding(
             entries.Add(new ProxyClientSecret(label, name, id));
         }
 
-        return new AceOutpostProxyProductionBinding(ReadGuid(root, "projectId"), entries.ToArray(), caThumbprint, caDerSha256);
+        return new AceOutpostProxyProductionBinding(ReadGuid(root, "projectId"), entries.ToArray(), caSpkiSha256,
+            rootThumbprint, rootDerSha256);
     }
 
     private static string UpperHex(JsonElement element, string key, int length)

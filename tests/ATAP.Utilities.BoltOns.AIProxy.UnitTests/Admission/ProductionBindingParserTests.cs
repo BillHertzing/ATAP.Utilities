@@ -123,10 +123,11 @@ public sealed class ProductionBindingParserTests
     [Trait("ChangesWith", "S0017-AIProxyCertChange-20261128-01")]
     public void Machine014_Parse_ReturnsTheAuthorityIdentityChosenByTheBinding()
     {
-        var parsed = Parse(MakeBinding(CaProfile.MachineChosenByBinding014));
+        // 0.1.6 replaced the record's CaThumbprint and CaDerSha256 with CaSpkiSha256, so this 0.1.4-only test can
+        // no longer name them and checks only that the 0.1.4 binding parses. It skips on 0.1.6 source.
+        var parse = () => Parse(MakeBinding(CaProfile.MachineChosenByBinding014));
 
-        parsed.CaThumbprint.Should().Be(FixtureCaThumbprint);
-        parsed.CaDerSha256.Should().Be(FixtureCaDerSha256);
+        parse.Should().NotThrow();
     }
 
     [CaProfileFact(CaProfile.MachineChosenByBinding014)]
@@ -157,11 +158,115 @@ public sealed class ProductionBindingParserTests
         }
     }
 
+    // ---- CA rules of 0.1.6 (plan 74E2CBCE, Bill 2026-12-03: pin the Foundation root). Binding schema 2 adds the ----
+    // root that directly issues the interception CA. They skip on 0.1.3 and 0.1.4 source.
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_BindingPath_NamesThe016BindingFileInTheProtectedProductDataDirectory()
+    {
+        AceOutpostProxyProductionBinding.BindingPath.Should().Be(
+            @"C:\ProgramData\ATAP\AceOutpostService\boltOnData\atap-foundation.ai-proxy\AiProxy.ProductionBinding-0.1.6.json");
+    }
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_Parse_ReturnsTheAuthorityAndRootIdentitiesChosenByTheBinding()
+    {
+        var parsed = Parse(MakeBinding(CaProfile.RootedSubordinate016));
+
+        parsed.CaSpkiSha256.Should().Be(FixtureCaSpkiSha256);
+        parsed.RootThumbprint.Should().Be(FixtureRootThumbprint);
+        parsed.RootDerSha256.Should().Be(FixtureRootDerSha256);
+    }
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_Parse_RejectsTheSchema1BindingWithoutARoot()
+    {
+        var binding = MakeBinding(CaProfile.RootedSubordinate016);
+        binding["schemaVersion"] = 1;
+        binding.Remove("root");
+
+        ExpectRedactedFailure(() => Parse(binding), "a schema 1 binding");
+    }
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_Parse_RejectsAnAbsentRoot()
+    {
+        var binding = MakeBinding(CaProfile.RootedSubordinate016);
+        binding.Remove("root");
+
+        ExpectRedactedFailure(() => Parse(binding), "an absent root");
+    }
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_Parse_RejectsARootOutsideTheMachineRootStore()
+    {
+        foreach (var (key, value) in new[]
+        {
+            ("storeLocation", "CurrentUser"),
+            ("storeName", "My"),
+            ("storeName", "CA"),
+        })
+        {
+            var binding = MakeBinding(CaProfile.RootedSubordinate016);
+            binding["root"]![key] = value;
+            ExpectRedactedFailure(() => Parse(binding), $"a root {key} of {value}");
+        }
+    }
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_Parse_RejectsMalformedRootIdentityOrAnExtraRootField()
+    {
+        foreach (var (key, value) in new[]
+        {
+            ("thumbprint", FixtureRootThumbprint.ToLowerInvariant()),
+            ("thumbprint", FixtureRootThumbprint[..39]),
+            ("derSha256", FixtureRootDerSha256 + "0"),
+            ("derSha256", FixtureRootDerSha256[..63] + "G"),
+            ("bootstrapEnabled", "false"),
+        })
+        {
+            var binding = MakeBinding(CaProfile.RootedSubordinate016);
+            binding["root"]![key] = value;
+            ExpectRedactedFailure(() => Parse(binding), $"a malformed root {key}");
+        }
+    }
+
+    [CaProfileFact(CaProfile.RootedSubordinate016)]
+    [Trait("ChangesWith", "AIProxy-0.1.6-FoundationInterceptionCA")]
+    public void Rooted016_Parse_RejectsACaPinnedByCertificateOrWithAMalformedKeyPin()
+    {
+        // A thumbprint or DER pin breaks at the same-key renewal (Bill, 2026-12-03), so 0.1.6 refuses the old fields.
+        foreach (var (key, value) in new[]
+        {
+            ("thumbprint", FixtureCaThumbprint),
+            ("derSha256", FixtureCaDerSha256),
+            ("spkiSha256", FixtureCaSpkiSha256.ToLowerInvariant()),
+            ("spkiSha256", FixtureCaSpkiSha256[..63]),
+            ("spkiSha256", FixtureCaSpkiSha256[..63] + "G"),
+        })
+        {
+            var binding = MakeBinding(CaProfile.RootedSubordinate016);
+            binding["ca"]![key] = value;
+            ExpectRedactedFailure(() => Parse(binding), $"a CA {key} of {value}");
+        }
+
+        var absent = MakeBinding(CaProfile.RootedSubordinate016);
+        absent["ca"]!.AsObject().Remove("spkiSha256");
+        ExpectRedactedFailure(() => Parse(absent), "an absent CA key pin");
+    }
+
     private static void Mutate(string name, JsonObject root)
     {
         Action change = name switch
         {
-            "the wrong schema" => () => root["schemaVersion"] = 2,
+            // 99, not 2: schema 2 is the 0.1.6 binding, so it is no longer a wrong schema on that source.
+            "the wrong schema" => () => root["schemaVersion"] = 99,
             "a different product" => () => root["productCode"] = "other",
             "a different release" => () => root["releaseVersion"] = "0.1.2",
             "a different service identity" => () => root["serviceSid"] = "S-1-5-18",

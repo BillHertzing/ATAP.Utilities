@@ -99,35 +99,136 @@ internal sealed class AceOutpostProxyProductionTrust : IAceOutpostProxyTrustAdmi
         var certificates = store.Certificates;
         try
         {
-            var matches = certificates.Cast<X509Certificate2>().Where(certificate =>
-                string.Equals(certificate.Thumbprint, binding.CaThumbprint, StringComparison.Ordinal)).ToArray();
-            if (matches.Length != 1)
-            {
-                throw new CryptographicException("The bound AI Proxy CA identity is ambiguous or unavailable.");
-            }
-
-            var candidate = matches[0];
-            if (Convert.ToHexString(candidate.GetCertHash(HashAlgorithmName.SHA256)) != binding.CaDerSha256)
-            {
-                throw new CryptographicException("The bound AI Proxy CA digest differs.");
-            }
-
-            using var chain = new X509Chain();
-            // This is the exact bound self-signed CA. No distribution retrieval at startup.
-            chain.ChainPolicy.DisableCertificateDownloads = true;
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            if (!chain.Build(candidate) || chain.ChainElements.Count != 1)
-            {
-                throw new CryptographicException("The bound AI Proxy CA is not an admitted Windows trust anchor.");
-            }
-
-            return new X509Certificate2(candidate);
+            using var root = AcquireBoundRoot(binding);
+            var selected = SelectBoundAuthority(certificates.Cast<X509Certificate2>(), binding.CaSpkiSha256, root,
+                binding.RootThumbprint, binding.RootDerSha256, DateTime.UtcNow);
+            return new X509Certificate2(selected);
         }
         finally
         {
             foreach (var match in certificates)
             {
                 match.Dispose();
+            }
+        }
+    }
+
+    private static X509Certificate2 AcquireBoundRoot(AceOutpostProxyProductionBinding binding)
+    {
+        // The pinned root must be a machine trust anchor, not merely a certificate the chain engine can find.
+        using var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+        var certificates = store.Certificates;
+        try
+        {
+            var matches = certificates.Cast<X509Certificate2>().Where(certificate =>
+                string.Equals(certificate.Thumbprint, binding.RootThumbprint, StringComparison.Ordinal)).ToArray();
+            if (matches.Length != 1)
+            {
+                throw new CryptographicException("The bound AI Proxy root is ambiguous or not a machine trust anchor.");
+            }
+
+            return new X509Certificate2(matches[0]);
+        }
+        finally
+        {
+            foreach (var certificate in certificates)
+            {
+                certificate.Dispose();
+            }
+        }
+    }
+
+    /// <summary>The SHA-256 of a certificate's DER SubjectPublicKeyInfo, upper-case hex: the binding's <c>spkiSha256</c>.</summary>
+    internal static string SpkiSha256(X509Certificate2 certificate) =>
+        Convert.ToHexString(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo()));
+
+    /// <summary>
+    /// Chooses the interception CA among <paramref name="candidates"/>: same public key as the pin, a private key,
+    /// valid at <paramref name="utcNow"/>, and issued directly by the pinned root. A same-key renewal leaves the old and
+    /// new certificates side by side for a while; the one valid longest (latest NotAfter, then latest NotBefore) wins.
+    /// </summary>
+    /// <returns>One of <paramref name="candidates"/>; the caller does not own it.</returns>
+    internal static X509Certificate2 SelectBoundAuthority(
+        IEnumerable<X509Certificate2> candidates,
+        string caSpkiSha256,
+        X509Certificate2 root,
+        string rootThumbprint,
+        string rootDerSha256,
+        DateTime utcNow)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        var admitted = new List<X509Certificate2>();
+        foreach (var candidate in candidates)
+        {
+            if (!string.Equals(SpkiSha256(candidate), caSpkiSha256, StringComparison.Ordinal) || !candidate.HasPrivateKey ||
+                utcNow < candidate.NotBefore.ToUniversalTime() || utcNow >= candidate.NotAfter.ToUniversalTime())
+            {
+                continue;
+            }
+
+            try
+            {
+                VerifyAnchoredChain(candidate, root, rootThumbprint, rootDerSha256);
+            }
+            catch (CryptographicException)
+            {
+                continue;
+            }
+
+            admitted.Add(candidate);
+        }
+
+        return admitted.OrderByDescending(certificate => certificate.NotAfter.ToUniversalTime())
+                   .ThenByDescending(certificate => certificate.NotBefore.ToUniversalTime())
+                   .FirstOrDefault()
+               ?? throw new CryptographicException("No AI Proxy CA with the pinned key is valid now and issued by the pinned root.");
+    }
+
+    /// <summary>
+    /// Proves that <paramref name="authority"/> is a CA issued directly by the pinned, self-signed
+    /// <paramref name="root"/>: exactly authority then root, both identities pinned by thumbprint and DER digest.
+    /// </summary>
+    /// <remarks>
+    /// The chain is built only against the pinned root, with no downloads and no revocation check at startup
+    /// (Bill, 2026-12-03, Q-D2), so an unavailable CRL distribution point cannot stop the service.
+    /// </remarks>
+    internal static void VerifyAnchoredChain(X509Certificate2 authority, X509Certificate2 root, string rootThumbprint, string rootDerSha256)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+        ArgumentNullException.ThrowIfNull(root);
+        if (!string.Equals(root.Thumbprint, rootThumbprint, StringComparison.Ordinal) ||
+            Convert.ToHexString(root.GetCertHash(HashAlgorithmName.SHA256)) != rootDerSha256)
+        {
+            throw new CryptographicException("The bound AI Proxy root digest differs.");
+        }
+
+        if (root.SubjectName.RawData.AsSpan().SequenceEqual(authority.SubjectName.RawData) ||
+            !root.SubjectName.RawData.AsSpan().SequenceEqual(root.IssuerName.RawData) ||
+            root.Extensions.OfType<X509BasicConstraintsExtension>().SingleOrDefault() is not { CertificateAuthority: true })
+        {
+            throw new CryptographicException("The bound AI Proxy root is not a self-signed CA distinct from the interception CA.");
+        }
+
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(root);
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        try
+        {
+            if (!chain.Build(authority) || chain.ChainElements.Count != 2 ||
+                !string.Equals(chain.ChainElements[0].Certificate.Thumbprint, authority.Thumbprint, StringComparison.Ordinal) ||
+                !string.Equals(chain.ChainElements[1].Certificate.Thumbprint, rootThumbprint, StringComparison.Ordinal))
+            {
+                throw new CryptographicException("The bound AI Proxy CA is not issued directly by the pinned root.");
+            }
+        }
+        finally
+        {
+            foreach (var element in chain.ChainElements)
+            {
+                element.Certificate.Dispose();
             }
         }
     }

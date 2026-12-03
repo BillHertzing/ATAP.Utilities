@@ -16,6 +16,9 @@ internal enum CaProfile
 
     /// <summary>0.1.4, commit 2e86c7c56 (claim S0017-AIProxyCertChange-20261128-01): LocalMachine\My, identity chosen by the binding file.</summary>
     MachineChosenByBinding014,
+
+    /// <summary>0.1.6 (plan 74E2CBCE): binding schema 2, the CA pinned by public key plus a pinned LocalMachine\Root root.</summary>
+    RootedSubordinate016,
 }
 
 /// <summary>Synthetic production binding documents. No value here is a real secret, identity or store.</summary>
@@ -33,6 +36,11 @@ internal static class BindingFixture
     // A synthetic, well-formed authority identity for the machine profile. It names no real certificate.
     internal const string FixtureCaThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
     internal const string FixtureCaDerSha256 = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+
+    // A synthetic, well-formed CA public-key pin and root identity for the 0.1.6 profile. They name no real certificate.
+    internal const string FixtureCaSpkiSha256 = "FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210";
+    internal const string FixtureRootThumbprint = "89ABCDEF0123456789ABCDEF0123456789ABCDEF";
+    internal const string FixtureRootDerSha256 = "89ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567";
 
     private static readonly Lazy<CaProfile> Detected = new(Detect);
 
@@ -54,10 +62,11 @@ internal static class BindingFixture
             });
         }
 
-        var machine = profile == CaProfile.MachineChosenByBinding014;
-        return new JsonObject
+        var rooted = profile == CaProfile.RootedSubordinate016;
+        var machine = profile == CaProfile.MachineChosenByBinding014 || rooted;
+        var binding = new JsonObject
         {
-            ["schemaVersion"] = 1,
+            ["schemaVersion"] = rooted ? 2 : 1,
             ["productCode"] = AceOutpostProxyProductionBinding.ProductCode,
             ["releaseVersion"] = FixtureReleaseVersion,
             ["serviceSid"] = FixtureSid,
@@ -78,6 +87,25 @@ internal static class BindingFixture
                 ["bootstrapEnabled"] = false,
             },
         };
+        if (rooted)
+        {
+            // 0.1.6 pins the interception CA by public key, so a same-key renewal keeps the binding valid.
+            var ca = binding["ca"]!.AsObject();
+            ca.Remove("thumbprint");
+            ca.Remove("derSha256");
+            ca.Remove("bootstrapEnabled");
+            ca["spkiSha256"] = FixtureCaSpkiSha256;
+            ca["bootstrapEnabled"] = false;
+            binding["root"] = new JsonObject
+            {
+                ["storeLocation"] = "LocalMachine",
+                ["storeName"] = "Root",
+                ["thumbprint"] = FixtureRootThumbprint,
+                ["derSha256"] = FixtureRootDerSha256,
+            };
+        }
+
+        return binding;
     }
 
     internal static AceOutpostProxyProductionBinding Parse(JsonObject binding) =>
@@ -88,7 +116,7 @@ internal static class BindingFixture
 
     private static CaProfile Detect()
     {
-        foreach (var profile in new[] { CaProfile.PinnedCurrentUser013, CaProfile.MachineChosenByBinding014 })
+        foreach (var profile in new[] { CaProfile.PinnedCurrentUser013, CaProfile.MachineChosenByBinding014, CaProfile.RootedSubordinate016 })
         {
             try
             {
@@ -114,7 +142,7 @@ internal sealed class CaProfileFactAttribute : FactAttribute
         if (accepted != profile)
         {
             Skip = $"Product binding source implements CA profile {accepted}, not {profile}. " +
-                   "The CA rules changed between 0.1.3 (d14ca263a) and 0.1.4 (2e86c7c56); each profile's tests run only against its source.";
+                   "The CA rules changed in 0.1.3 (d14ca263a), 0.1.4 (2e86c7c56) and 0.1.6 (plan 74E2CBCE); each profile's tests run only against its source.";
         }
     }
 }

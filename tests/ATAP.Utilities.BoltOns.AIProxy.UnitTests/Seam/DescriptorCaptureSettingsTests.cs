@@ -7,7 +7,7 @@ using Xunit;
 
 namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Seam;
 
-/// <summary>The descriptor reads the capture gate from IBoltOnContext (Interfaces 0.1.1, Core 0.1.27).</summary>
+/// <summary>The descriptor reads the capture gate from IBoltOnContext (Interfaces 0.1.2).</summary>
 public sealed class DescriptorCaptureSettingsTests
 {
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000250");
@@ -44,6 +44,25 @@ public sealed class DescriptorCaptureSettingsTests
             [AiProxyCaptureSettings.EnabledKey] = enabled,
             [AiProxyCaptureSettings.ConsentVersionKey] = consent,
         });
+
+        // Interfaces 0.1.2 members. The capture gate does not read them yet (G9, consent note 3.5), so each is a
+        // well-formed stand-in, and the secrets and consents fail loudly if anything starts calling them.
+        public string TierServiceName => "AceOutpostServiceExperimental";
+        public string TierAccountName => "SvcAceOutpostExperimental";
+        public IConfiguration BoltOnSettings { get; } = new Section(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase));
+        public IBoltOnSecrets Secrets { get; } = new UnusedSecrets();
+        public IBoltOnConsents Consents { get; } = new UnusedConsents();
+    }
+
+    private sealed class UnusedSecrets : IBoltOnSecrets
+    {
+        public System.Threading.Tasks.Task<string> GetSecretAsync(string secretName, System.Threading.CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("The capture gate does not read secrets.");
+    }
+
+    private sealed class UnusedConsents : IBoltOnConsents
+    {
+        public bool IsAccepted(string consentId) => throw new NotSupportedException("The capture gate does not read consents yet.");
     }
 
     // A hand-written section: the test project references only Configuration.Abstractions.

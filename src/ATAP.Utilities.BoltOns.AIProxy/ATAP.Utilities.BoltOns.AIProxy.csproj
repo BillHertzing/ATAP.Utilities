@@ -7,7 +7,7 @@
     <PackageId>ATAP.Utilities.BoltOns.AIProxy</PackageId>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>6</PatchVersion>
+    <PatchVersion>7</PatchVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ATAP.Utilities.BoltOnFoundation.Interfaces" />

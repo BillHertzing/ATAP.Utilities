@@ -242,7 +242,7 @@
         "type": "Project",
         "dependencies": {
           "ATAP.ThirdParty.Titanium.Web.Proxy": "[8.0.0.1, 8.0.0.1]",
-          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.1, 0.1.1]",
+          "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.2, 0.1.2]",
           "ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows": "[0.1.6, 0.1.6]",
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.15, )",
@@ -263,9 +263,9 @@
       },
       "ATAP.Utilities.BoltOnFoundation.Interfaces": {
         "type": "CentralTransitive",
-        "requested": "[0.1.1, 0.1.1]",
-        "resolved": "0.1.1",
-        "contentHash": "iXegGgjuFV2bPObu/hQQDVQwOOpS4FVFi6GAu+yl3h2nVbtWC69DDHP1TYq/e4eo5+SZlFQ8w6jL8/P2Fx0Eww==",
+        "requested": "[0.1.2, 0.1.2]",
+        "resolved": "0.1.2",
+        "contentHash": "w+f0nNFW5A6xtMcae0QDITC+Q759UgD1VPc4GwLFYNduvcbGTBTqk8QBiphlHEmtq6+fiaF39wWF1PcRPhQgUQ==",
         "dependencies": {
           "Microsoft.Extensions.Configuration.Abstractions": "10.0.15",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.15"

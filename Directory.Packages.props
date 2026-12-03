@@ -220,7 +220,7 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="3.3.1" />
   </ItemGroup>
   <!-- AI Proxy BoltOn: exact pins, equal to the frozen Production 0.1.2 build inputs (AIProxyImport-20261128)
-       except BoltOnFoundation.Interfaces, which is 0.1.1 from AI Proxy 0.1.5 for IBoltOnContext (Core 0.1.27;
+       except BoltOnFoundation.Interfaces, which is 0.1.2 from AI Proxy 0.1.7 (BC-8; 0.1.1 from 0.1.5, Core 0.1.27;
        S0017-AIProxyStage2, approved by package-pins 2026-11-29). Scoped to that project so the exact ATAP.Utilities.Secrets.*,
        ETW and Plugin pins do not reach projects that build those libraries from source.
        The direct references are BoltOnFoundation.Interfaces, Secrets.BitwardenSecretsManager.Windows
@@ -229,7 +229,7 @@
        AIProxy unit-test project, which references the product and compiles linked product
        sources, so it must see the same exact pins. -->
   <ItemGroup Label="AI Proxy" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy.UnitTests'">
-    <PackageVersion Include="ATAP.Utilities.BoltOnFoundation.Interfaces" Version="[0.1.1]" />
+    <PackageVersion Include="ATAP.Utilities.BoltOnFoundation.Interfaces" Version="[0.1.2]" />
     <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows" Version="[0.1.6]" />
     <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager" Version="[0.1.6]" />
     <PackageVersion Include="ATAP.Utilities.Secrets.Interfaces" Version="[0.1.4]" />

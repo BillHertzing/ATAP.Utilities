@@ -22,9 +22,6 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
         ?? throw new InvalidOperationException("The AI Proxy release version metadata is missing.");
 
     /// <inheritdoc />
-    public int RequiredHostContractVersion => 1;
-
-    /// <inheritdoc />
     public void ConfigureServices(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -43,8 +40,9 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
     }
 
     /// <summary>
-    /// The capture gate from the BoltOn's own configuration section and the host's device identity. Core 0.1.27
+    /// The capture gate from the BoltOn's own configuration section and the host's device identity. The host
     /// supplies <see cref="IBoltOnContext"/>; without it capture stays off. Malformed values also leave it off.
+    /// Moving the gate to BoltOnSettings (TierSetting rows) and IBoltOnConsents is later work (G9, consent note 3.5).
     /// </summary>
     internal static AiProxyCaptureSettings CaptureSettings(IBoltOnContext? context)
     {

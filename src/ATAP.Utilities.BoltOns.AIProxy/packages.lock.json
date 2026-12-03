@@ -15,9 +15,9 @@
       },
       "ATAP.Utilities.BoltOnFoundation.Interfaces": {
         "type": "Direct",
-        "requested": "[0.1.1, 0.1.1]",
-        "resolved": "0.1.1",
-        "contentHash": "iXegGgjuFV2bPObu/hQQDVQwOOpS4FVFi6GAu+yl3h2nVbtWC69DDHP1TYq/e4eo5+SZlFQ8w6jL8/P2Fx0Eww==",
+        "requested": "[0.1.2, 0.1.2]",
+        "resolved": "0.1.2",
+        "contentHash": "w+f0nNFW5A6xtMcae0QDITC+Q759UgD1VPc4GwLFYNduvcbGTBTqk8QBiphlHEmtq6+fiaF39wWF1PcRPhQgUQ==",
         "dependencies": {
           "Microsoft.Extensions.Configuration.Abstractions": "10.0.15",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.15"

@@ -116,14 +116,22 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
   }
 
   It 'protects the exact versioned ownership set for <Version>' -ForEach @(
-    @{ Version = '0.1.18+old'; Count = 6; HasSqlite = $false }
-    @{ Version = '0.1.19+candidate'; Count = 7; HasSqlite = $true }
-    @{ Version = '0.1.20'; Count = 7; HasSqlite = $true }
+    @{ Version = '0.1.18+old'; Count = 6; HasSqlite = $false; HasRegistration = $false }
+    @{ Version = '0.1.19+candidate'; Count = 7; HasSqlite = $true; HasRegistration = $false }
+    @{ Version = '0.1.20'; Count = 7; HasSqlite = $true; HasRegistration = $false }
+    @{ Version = '0.1.27'; Count = 7; HasSqlite = $true; HasRegistration = $false }
+    @{ Version = '0.1.27+dbfb27a'; Count = 7; HasSqlite = $true; HasRegistration = $false }
+    @{ Version = '0.1.28'; Count = 10; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.1.28+candidate'; Count = 10; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.2.0'; Count = 10; HasSqlite = $true; HasRegistration = $true }
   ) {
     $contract = Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion $Version
     $outpost = $contract.Products | Where-Object ProductId -CEQ 'AceOutpost'
     $outpost.SignedFileNames.Count | Should -Be $Count
     ($outpost.SignedFileNames -ccontains 'AceOutpost.Database.Sqlite.dll') | Should -Be $HasSqlite
+    foreach ($name in @('AceOutpost.Enrolment.Client.dll', 'AceOutpost.Core.Registration.dll', 'AceOutpost.Core.Licensing.dll')) {
+      ($outpost.SignedFileNames -ccontains $name) | Should -Be $HasRegistration
+    }
     $outpost.SignedFileNames | Should -Not -Contain 'sqlite3mc.dll'
     $contract.SignedFiles.Count | Should -Be (6 + $Count)
   }
@@ -324,6 +332,22 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
       { Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot } | Should -Throw -ExpectedMessage '*missing allowlisted signable files*AceCommon.dll*'
     }
 
+    It 'requires the Core registration and licensing assemblies from 0.1.28 and not before' {
+      $seven = 'AceOutpostService.exe', 'AceOutpostService.dll', 'AceOutpost.Database.dll', 'AceOutpost.Database.Sqlite.dll', 'AceOutpost.Instrumentation.dll', 'AceCommon.dll', 'AceETW.dll'
+      $registration = 'AceOutpost.Enrolment.Client.dll', 'AceOutpost.Core.Registration.dll', 'AceOutpost.Core.Licensing.dll'
+      foreach ($n in $seven) { Set-Content -LiteralPath (Join-Path $script:publishRoot $n) -Value 'x' }
+      @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.27').Count | Should -Be 7
+      { Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.28' } |
+        Should -Throw -ExpectedMessage '*missing allowlisted signable files*AceOutpost.Enrolment.Client.dll*'
+      foreach ($n in $registration) { Set-Content -LiteralPath (Join-Path $script:publishRoot $n) -Value 'x' }
+      $files = @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.28')
+      $files.Count | Should -Be 10
+      foreach ($n in $registration) { $files.Name | Should -Contain $n }
+      # A tree that carries them cannot be signed as a 0.1.27 release (the c4548dc-or-later guard).
+      { Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.27' } |
+        Should -Throw -ExpectedMessage '*unexpected Ace Outpost owned files*AceOutpost.Core.Licensing.dll*'
+    }
+
     It 'fails closed when the publish root does not exist' {
       { Get-ApplicationReleaseSignedFileContract -ProductId 'AceCommander' -PublishRoot (Join-Path $script:publishRoot 'absent') } | Should -Throw -ExpectedMessage '*does not exist*'
     }
@@ -340,7 +364,11 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     }
 
     It 'the product record''s declared assemblies are a subset of the signed set' -Skip:(-not $script:AceAvailable) {
-      foreach ($product in (Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion '0.1.19').Products) {
+      # The Ace record lists the release policy of the tree it is in: the registration assemblies join it with the
+      # 0.1.28 cutover, so compare it with the contract for the release line it describes.
+      $outpostRecord = Get-Content -LiteralPath (Join-Path $script:AceRoot[0] 'AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json') -Raw | ConvertFrom-Json -Depth 20
+      $recordVersion = if (@($outpostRecord.releaseBundle.signedFilesRequired) -ccontains 'AceOutpost.Core.Registration.dll') { '0.1.28' } else { '0.1.19' }
+      foreach ($product in (Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion $recordVersion).Products) {
         $record = Get-Content -LiteralPath (Join-Path $script:AceRoot[0] $product.ProductRecordPath) -Raw | ConvertFrom-Json -Depth 20
         $record.productId | Should -Be $product.ProductId
         $record.artifactKind | Should -Be $product.ArtifactKind

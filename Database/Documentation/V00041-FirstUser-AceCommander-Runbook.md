@@ -188,6 +188,37 @@ AceCommander's protected configuration gets an `AceCommander:V6CredentialProfile
 | `lookupSecretName`, `lookupSecretId` | the EmailLookupKey secret's name and ID |
 | `pepperSecretName`, `pepperSecretId` | the PasswordPepper secret's name and ID |
 
+The profile pin is the SHA-256 of the credential-profile receipt, `AceCommander.CredentialProfileReceipt.json`.
+AceCommander hashes that file in its config folder and compares the hash with `enrollmentProfileSha256`, so the
+receipt must exist before the pin does. Build it with the Ace script
+`AceCommander\Deployment\V6CredentialProfile\New-AceCommanderCredentialProfileReceipt.ps1`. That folder's `ReadMe.md`
+has the full example.
+
+```powershell
+. "${SPRINT_WORKTREE_PATH_ACE}\AceCommander\Deployment\V6CredentialProfile\New-AceCommanderCredentialProfileReceipt.ps1"
+$receipt = New-AceCommanderCredentialProfileReceipt -Tier $tier -CatalogGenerationId '<from step 3>' `
+  -LookupSecretId '<EmailLookupKey secret ID>' -PepperSecretId '<PasswordPepper secret ID>' `
+  -CredentialOwnerReference 'Bill Hertzing, database owner'
+$receipt.Sha256                      # the profile pin
+Write-AceCommanderCredentialProfileReceipt -Receipt $receipt -Path '<working folder>\AceCommander.CredentialProfileReceipt.json'
+New-AceCommanderV6CredentialProfileSection -Receipt $receipt `
+  -NotBeforeUtc ([datetime]::SpecifyKind([datetime]'<start>', 'Utc')) -ExpiresUtc ([datetime]::SpecifyKind([datetime]'<end>', 'Utc'))
+```
+
+Do these in this order:
+
+1. Write the receipt. An administrator places it at `$receipt.ReceiptPath`, for Experimental
+   `C:\ProgramData\ATAP\ServiceAceCommanderExperimental\config\AceCommander.CredentialProfileReceipt.json`, with the same
+   protected custody as the other config files.
+2. Take the receipt's SHA-256 (`$receipt.Sha256`) as the profile pin.
+3. Merge the section that `New-AceCommanderV6CredentialProfileSection` returns into the protected `appsettings.json`.
+4. Issue the step 7 grant with the same pin.
+5. Add `V6ActiveEnrollmentReceiptSha256` to `appsettings.json`, then issue the service selection and Current again.
+   The selection pins `appsettings.json`, so every change to it needs a new selection.
+6. Start the service, then do step 8.
+
+A new receipt means a new pin. It voids the issued section and any grant that names the old pin.
+
 ## Step 7. The one-use enrollment grant
 
 Make the token and its presentation binding. Store the token as the EnrollmentBearer secret. Then compute your email
@@ -253,13 +284,19 @@ Expect `Credentials = 1` and a `GrantUsedAtUtc` time. Then delete the Enrollment
 
 ## Not ready yet (Ace repository)
 
-Steps 6 to 8 need AceCommander work that is not done yet:
+As of 2026-12-02 (Ace commit `5e732a2`), the AceCommander source for steps 6 to 8 is done:
 
-- **Enrollment page:** AceCommander's own documentation lists `/account/enroll` as unfinished. It needs the service
-  moved off 0.1.11, and a way to load the grant file.
-- **Sign-in:** AceCommander's password checker (`V6CredentialVerifier`) compares passwords only for its built-in
-  placeholder profile, `synthetic-hmac-sha256-argon2id-v1`. It must accept `atap-hmac-sha256-argon2id-v1` before the
-  enrolled password can be used to sign in.
+- **Enrollment page:** `/account/enroll` loads the grant file `AceCommander.ActiveEnrollment.json` once its SHA-256 is
+  in `appsettings.json` as `V6ActiveEnrollmentReceiptSha256`.
+- **Sign-in:** `V6CredentialVerifier` accepts `atap-hmac-sha256-argon2id-v1`.
+- **Service names:** the canonical startup accepts `AceCommanderService` for Production and
+  `ServiceAceCommander<Tier>` for the other tiers, the names `Resolve-AceCommanderServiceAccount` gives.
+- **Receipt:** `New-AceCommanderCredentialProfileReceipt.ps1` writes the step 6 receipt.
+
+These are still needed before steps 6 to 8 can run live:
+
+- A signed 0.1.18 release installed as the tier's service. The installed service is still 0.1.11.
+- The SQL transport configuration. It still points only at the Experimental instance.
 
 Steps 1 to 4 can run as soon as V00041 is applied. The throwaway test checked the database half of steps 7 and 8 by
 running as the service account: the grant set a password, and the sign-in lookup found it with this profile.

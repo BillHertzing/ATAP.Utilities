@@ -47,6 +47,21 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     ) {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId $Product -DatabasePackagePinnedVersion $Selector } | Should -Throw '*no admitted release database pin*'
     }
+    It 'selects the exact Experimental Commander 0.1.36 database tuple read back from the feed (B1, AceCommander 0.1.18)' {
+      $admission = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.36'
+      $admission.ProductId | Should -BeExactly 'AceCommander'
+      $admission.Id | Should -BeExactly 'ATAPUtilities.Database'
+      $admission.PinnedVersion | Should -BeExactly '0.1.36'
+      $admission.CompatibleVersionRange | Should -BeExactly '[0.1.36]'
+      $admission.LifecycleCeiling | Should -BeExactly 'database-experimental'
+      $admission.Feed | Should -BeExactly 'database-experimental'
+      $admission.NupkgSha256 | Should -BeExactly 'CA2AAE9F2391C3D30A12F251FD0022FA3CC14B06D742111269B3E9E68775BF6B'
+      # The 0.1.28 tuple for Commander 0.1.16/0.1.17 is unchanged.
+      (Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.28').NupkgSha256 | Should -BeExactly 'BBD286110090E3AF3F5475C8B60644ABB8F1A438EE12C00BE5480968910B8292'
+    }
+    It 'refuses database 0.1.36 for another product' {
+      { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.36' } | Should -Throw '*no admitted release database pin*'
+    }
     It 'refuses Commander 0.1.21 while the immutable stable package hash is pending' {
       $refusal = { Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.21' } | Should-Throw
       $refusal.Exception.Message | Should -BeExactly 'LF-only database 0.1.21 admission awaits the verified immutable database-stable package hash.'

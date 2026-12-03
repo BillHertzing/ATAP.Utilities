@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.1.10
+
+- Test fix only: the `Invoke-PkiCrlPublisher` cadence and failure tests now bind `-StoreCa @()`. Once
+  ConfigRootKeys 0.1.22 registered `Pki.StoreCas`, the host's real setting (the two device CAs) reached
+  those tests and five of them failed at the Development tier of the 0.1.9 release (BuildMaster build
+  21668). 0.1.9 stopped there and never reached the stable feed, so 0.1.10 is the first stable release of
+  the 0.1.9 changes below.
+
 ## 0.1.9
 
 - New `New-PkiStoreCaCertificateRevocationList` (H30): signs a CRL for a CA whose key is a

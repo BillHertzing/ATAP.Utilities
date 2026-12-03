@@ -242,6 +242,8 @@ Describe 'Invoke-PkiCrlPublisher (T-9 cadence and failures)' -Tag 'Unit' -Skip:$
     $script:Common = @{
       CaBasePath = $script:CaBase; PublishPath = $script:PubPublish; DeliveryHost = 'localhost'; Cadence = 'OnRevocationPlusResign'
       ResignIntervalDays = 7; Organization = @($script:PubTree.Organization); SkipHealthCheck = $true; Confirm = $false
+      # Bound so the host's real Pki.StoreCas setting (the device CAs) never enters these tests.
+      StoreCa = @()
     }
   }
 

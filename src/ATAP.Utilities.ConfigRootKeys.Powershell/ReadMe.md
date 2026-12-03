@@ -38,6 +38,11 @@ moves to another host (DPOM). Keep the section and nested values as plain hashta
 certificate, so changing them means re-issuing every certificate. The ATAP.IAC fragment
 `HostSettings.IAC.Fragment.Pki.ps1` supplies the values.
 
+0.1.22 adds an eighteenth member, `PkiStoreCasConfigRootKey` → `StoreCas`: the CAs whose key is a
+non-exportable key in `LocalMachine\My` (the ATAP Consulting device issuing CAs), each entry an
+`OrganizationToken`, `CaFileStem` and `Thumbprint`. `Invoke-PkiCrlPublisher` signs and publishes
+their CRLs on the same run as the issuing CAs.
+
 `Set-ContentSummaryConfigRootKeys` (0.1.21) adds `KeywordDictionaryConfigRootKey` →
 `KeywordDictionary`. That one settings entry is a nested hashtable (`Path`,
 `KeywordsPath`, `RepositoryRoots`) so that `Get-PVal` resolves each leaf by dotted path,

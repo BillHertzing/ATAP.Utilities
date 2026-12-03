@@ -62,6 +62,8 @@ Member meanings:
   CrlCriticalDays               hashtable Issuing/Root/Interception critical thresholds
   CrlFlushHosts                 default target hosts of Clear-PkiCrlCache
   Organizations                 per-organization CA data (token, names, generation, SecretNames)
+  StoreCas                      CAs whose key is a non-exportable key in LocalMachine\My (OrganizationToken,
+                                CaFileStem, Thumbprint); Invoke-PkiCrlPublisher signs and publishes their CRLs (0.1.22)
 
 .LINK
 https://github.com/BillHertzing/ATAP.Utilities
@@ -106,6 +108,7 @@ function Set-PkiConfigRootKeys {
         $global:configRootKeys.Add('PkiCrlCriticalDaysConfigRootKey', 'CrlCriticalDays')
         $global:configRootKeys.Add('PkiCrlFlushHostsConfigRootKey', 'CrlFlushHosts')
         $global:configRootKeys.Add('PkiOrganizationsConfigRootKey', 'Organizations')
+        $global:configRootKeys.Add('PkiStoreCasConfigRootKey', 'StoreCas')
         if (Get-Module -Name PSFramework) { Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Added PKI key constants.' }
       }
     } catch {

@@ -152,6 +152,7 @@ Describe 'Set-GlobalConfigRootKeys population' -Tag 'Unit' {
       PkiCrlCriticalDaysConfigRootKey             = 'CrlCriticalDays'
       PkiCrlFlushHostsConfigRootKey               = 'CrlFlushHosts'
       PkiOrganizationsConfigRootKey               = 'Organizations'
+      PkiStoreCasConfigRootKey                    = 'StoreCas'
     }
     foreach ($name in $expected.Keys) {
       $global:configRootKeys[$name] | Should -BeExactly $expected[$name] -Because $name

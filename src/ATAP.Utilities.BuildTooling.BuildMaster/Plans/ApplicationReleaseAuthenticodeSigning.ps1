@@ -99,59 +99,196 @@ function Get-ApplicationReleaseAuthenticodeContract {
   }
 }
 
+function Get-ApplicationReleaseProductOwner {
+  <#
+  .SYNOPSIS
+    Returns the owner ('Consulting' or 'Foundation') whose code-signing leaf signs a product.
+  .DESCRIPTION
+    Bill, 2026-12-03 (PKI addendum ProductOwnership-20261203): ATAP Consulting owns AceOutpost
+    and AceCommander; every other ATAP product is ATAP Foundation's. Case-sensitive: a product
+    id in another case is not an Ace product and falls to Foundation, but the release contract
+    refuses it first.
+  #>
+  [CmdletBinding()]
+  [OutputType([string])]
+  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId)
+  if (@('AceOutpost', 'AceCommander') -ccontains $ProductId) { return 'Consulting' }
+  return 'Foundation'
+}
+
+function Get-ApplicationReleaseOwnerSigner {
+  <#
+  .SYNOPSIS
+    Reads and validates <Owner>CodeSigningSigner.json beside this file: the owner's one leaf and its chain pins.
+  .DESCRIPTION
+    The leaf and its issuing-CA and root pins are recorded only in that file (Foundation: S-1
+    DDB684D5; Consulting: S-1C C7E6877A), so a reissue is a one-file change. A missing file or a
+    malformed pin fails closed.
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param([Parameter(Mandatory)][ValidateSet('Foundation', 'Consulting')][string]$Owner)
+  $path = Join-Path $PSScriptRoot "${Owner}CodeSigningSigner.json"
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "The $Owner code-signing signer file '$path' is missing." }
+  $signer = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 5 -ErrorAction Stop
+  $sha1 = @('sha1Thumbprint', 'issuingCaSha1Thumbprint', 'rootSha1Thumbprint')
+  $sha256 = @('sha256Fingerprint', 'issuingCaSha256Fingerprint', 'rootSha256Fingerprint')
+  foreach ($name in $sha1) {
+    if ([string]$signer.$name -cnotmatch '\A[0-9A-F]{40}\z') { throw "The $Owner code-signing signer file '$path' has a malformed $name." }
+  }
+  foreach ($name in $sha256) {
+    if ([string]$signer.$name -cnotmatch '\A[0-9A-F]{64}\z') { throw "The $Owner code-signing signer file '$path' has a malformed $name." }
+  }
+  if ([string]$signer.releaseHostName -cne 'utat022') {
+    throw "The $Owner code-signing signer file '$path' must name release host 'utat022'."
+  }
+  return [pscustomobject]@{
+    Owner              = $Owner
+    HostName           = [string]$signer.releaseHostName
+    Thumbprint         = [string]$signer.sha1Thumbprint
+    LeafSha256         = [string]$signer.sha256Fingerprint
+    IssuingCaSha256    = [string]$signer.issuingCaSha256Fingerprint
+    RootSha256         = [string]$signer.rootSha256Fingerprint
+    Store              = [string]$signer.store
+  }
+}
+
 function Get-ApplicationReleaseSignerAdmissions {
   <#
   .SYNOPSIS
-    Returns the admitted (placement host -> code-signing leaf thumbprint) pairs.
+    Returns the admitted (placement host, owner -> code-signing leaf thumbprint) rows.
   .DESCRIPTION
-    Both leaves are already admitted by the Ace install gates (Ace 2861256). The BuildMaster
-    application variable supplies the thumbprint the stage signs with; this table is what
-    that value is checked AGAINST, so a variable pointing at any other certificate - even a
-    valid code-signing certificate - is refused. utat022's leaf is the interactive-user key
-    that signed every release to date (rollback signer on utat01); utat01's leaf is custodied
-    by SvcBuildMaster (Task 15.196.g) and is the reason SC-0443 exists.
+    The BuildMaster application variable supplies the thumbprint the stage signs with; this
+    table is what that value is checked AGAINST, so a variable pointing at any other
+    certificate - even a valid code-signing certificate - is refused. Each host has at most
+    one Current leaf per owner and may keep Historical leaves that stay admitted.
+
+    Owner is 'Consulting', 'Foundation' or '*' (a legacy leaf admitted for any owner).
+    utat022 Current: the S-1 Foundation leaf and the S-1C Consulting leaf, each read from its
+    <Owner>CodeSigningSigner.json beside this file, with the issuing-CA and root pins the chain
+    check uses. utat022 Historical: the interactive-user leaf 3B5E16C0 that signed every release
+    before S-1 (Ace 2861256 install gates; rollback signer on utat01). utat01 Current: the
+    SvcBuildMaster leaf from Task 15.196.g, the reason SC-0443 exists.
   #>
   [CmdletBinding()]
   [OutputType([pscustomobject[]])]
   param()
+  $rows = foreach ($owner in @('Foundation', 'Consulting')) {
+    $s = Get-ApplicationReleaseOwnerSigner -Owner $owner
+    [pscustomobject]@{ HostName = $s.HostName; Owner = $owner; Thumbprint = $s.Thumbprint; Status = 'Current'; Custodian = 'SvcBuildmaster (LocalMachine\My)'; Role = "$owner release signer"; IssuingCaSha256 = $s.IssuingCaSha256; RootSha256 = $s.RootSha256 }
+  }
   return @(
-    [pscustomobject]@{ HostName = 'utat022'; Thumbprint = '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E'; Custodian = 'interactive user (whertzing)'; Role = 'legacy signer; rollback signer on utat01' }
-    [pscustomobject]@{ HostName = 'utat01';  Thumbprint = 'D4C19B2224C80F19D4BAF5609BCD6255A83D3BC7'; Custodian = 'SvcBuildMaster (LocalMachine\My)'; Role = 'release signer (Task 15.196.g)' }
+    $rows
+    [pscustomobject]@{ HostName = 'utat022'; Owner = '*'; Thumbprint = '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E'; Status = 'Historical'; Custodian = 'interactive user (whertzing)'; Role = 'legacy signer; rollback signer on utat01'; IssuingCaSha256 = $null; RootSha256 = $null }
+    [pscustomobject]@{ HostName = 'utat01'; Owner = '*'; Thumbprint = 'D4C19B2224C80F19D4BAF5609BCD6255A83D3BC7'; Status = 'Current'; Custodian = 'SvcBuildMaster (LocalMachine\My)'; Role = 'release signer (Task 15.196.g)'; IssuingCaSha256 = $null; RootSha256 = $null }
   )
+}
+
+function Get-ApplicationReleaseSignerOwners {
+  # The owners a signer check covers: the named product's owner, or - when no product is named -
+  # every owner of the products the release contract admits (today only Consulting).
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param([string]$ProductId)
+  if (-not [string]::IsNullOrEmpty($ProductId)) {
+    $null = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId
+    return @(Get-ApplicationReleaseProductOwner -ProductId $ProductId)
+  }
+  return @(Get-ApplicationReleaseAuthenticodeProductIds | ForEach-Object { Get-ApplicationReleaseProductOwner -ProductId $_ } | Sort-Object -Unique)
 }
 
 function Get-ApplicationReleaseAdmittedSignerThumbprint {
   [CmdletBinding()]
   [OutputType([string])]
-  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$HostName)
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$HostName,
+    [string]$ProductId
+  )
 
+  # Returns the single Current leaf for the host and owner; Historical leaves are admitted but never the default.
   $normalizedHost = $HostName.Trim().ToLowerInvariant()
-  $match = @(Get-ApplicationReleaseSignerAdmissions | Where-Object { $_.HostName -ceq $normalizedHost })
+  $owners = @(Get-ApplicationReleaseSignerOwners -ProductId $ProductId)
+  $match = @(Get-ApplicationReleaseSignerAdmissions | Where-Object {
+    $_.HostName -ceq $normalizedHost -and $_.Status -ceq 'Current' -and ($_.Owner -ceq '*' -or $owners -ccontains $_.Owner)
+  })
   if ($match.Count -ne 1) {
-    throw "Host '$HostName' has no admitted application-release signer. Admitted hosts: $((Get-ApplicationReleaseSignerAdmissions | ForEach-Object HostName) -join ', ')."
+    throw "Host '$HostName' has no single admitted application-release signer for owner '$($owners -join ', ')'. Admitted hosts: $((@(Get-ApplicationReleaseSignerAdmissions).HostName | Sort-Object -Unique) -join ', ')."
   }
   return $match[0].Thumbprint
+}
+
+function Test-ApplicationReleaseSignerChain {
+  <#
+  .SYNOPSIS
+    Throws unless the leaf in LocalMachine\My chains, with the code-signing EKU, to the pinned issuing CA and root.
+  .DESCRIPTION
+    Read-only: opens the store read-only and builds the chain without downloading certificates.
+    Revocation is checked online; an offline revocation result is a throw.
+  #>
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{40}\z')][string]$Thumbprint,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{64}\z')][string]$IssuingCaSha256,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{64}\z')][string]$RootSha256
+  )
+  $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('My', 'LocalMachine')
+  $chain = $null
+  try {
+    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]'ReadOnly, OpenExistingOnly')
+    $found = $store.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $Thumbprint, $false)
+    if ($found.Count -ne 1) { throw "Signer '$Thumbprint' is not present exactly once in Cert:\LocalMachine\My." }
+    $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+    $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Online
+    $chain.ChainPolicy.RevocationFlag = [System.Security.Cryptography.X509Certificates.X509RevocationFlag]::ExcludeRoot
+    $chain.ChainPolicy.DisableCertificateDownloads = $true
+    $null = $chain.ChainPolicy.ApplicationPolicy.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+    if (-not $chain.Build($found[0])) {
+      throw "Signer '$Thumbprint' does not build a valid code-signing chain: $(@($chain.ChainStatus.Status) -join ', ')."
+    }
+    $sha = @($chain.ChainElements | ForEach-Object { [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($_.Certificate.RawData)) })
+    if ($sha.Count -ne 3 -or $sha[1] -cne $IssuingCaSha256 -or $sha[2] -cne $RootSha256) {
+      throw "Signer '$Thumbprint' chains to issuing CA '$($sha[1])' and root '$($sha[-1])', not the pinned '$IssuingCaSha256' and '$RootSha256'."
+    }
+    return $true
+  } finally {
+    if ($null -ne $chain) { $chain.Dispose() }
+    $store.Dispose()
+  }
 }
 
 function Test-ApplicationReleaseSignerAdmitted {
   <#
   .SYNOPSIS
-    Throws unless Thumbprint is exactly the leaf admitted for HostName.
+    Throws unless Thumbprint is exactly a leaf (Current or Historical) admitted for HostName and the product's owner.
   .DESCRIPTION
     Returns the normalized thumbprint on success so callers sign with the checked value, not
     the raw input. Never returns $false: an inadmissible signer is a stop, not a branch.
+    Without ProductId the check covers every owner of the admitted products (today only
+    Consulting). When HostName is this computer and the admitted row carries chain pins, the
+    leaf must also chain to its owner's issuing CA and root (Test-ApplicationReleaseSignerChain).
   #>
   [CmdletBinding()]
   [OutputType([string])]
   param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$HostName,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Thumbprint
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Thumbprint,
+    [string]$ProductId
   )
 
-  $admitted = Get-ApplicationReleaseAdmittedSignerThumbprint -HostName $HostName
+  $current = Get-ApplicationReleaseAdmittedSignerThumbprint -HostName $HostName -ProductId $ProductId
+  $normalizedHost = $HostName.Trim().ToLowerInvariant()
+  $owners = @(Get-ApplicationReleaseSignerOwners -ProductId $ProductId)
   $normalized = $Thumbprint.Trim().ToUpperInvariant()
-  if ($normalized -cne $admitted) {
-    throw "Signer '$normalized' is not admitted for application releases on '$HostName'; the admitted leaf is '$admitted'. Refusing to sign."
+  # Member access and Where-Object, not 'ForEach-Object Thumbprint': the latter honours -WhatIf and returns nothing.
+  $row = @(Get-ApplicationReleaseSignerAdmissions | Where-Object {
+    $_.HostName -ceq $normalizedHost -and ($_.Owner -ceq '*' -or $owners -ccontains $_.Owner) -and $_.Thumbprint -ceq $normalized
+  })
+  if ($row.Count -ne 1) {
+    throw "Signer '$normalized' is not admitted for application releases on '$HostName'; the current admitted leaf is '$current'. Refusing to sign."
+  }
+  if ($normalizedHost -ceq ([Environment]::MachineName).ToLowerInvariant() -and $null -ne $row[0].RootSha256) {
+    $null = Test-ApplicationReleaseSignerChain -Thumbprint $normalized -IssuingCaSha256 $row[0].IssuingCaSha256 -RootSha256 $row[0].RootSha256
   }
   return $normalized
 }

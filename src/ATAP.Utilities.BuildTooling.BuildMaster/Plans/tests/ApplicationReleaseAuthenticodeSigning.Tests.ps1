@@ -11,6 +11,8 @@ BeforeAll {
   $script:PlansPath = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')
   $script:HelperPath = Join-Path $script:PlansPath 'ApplicationReleaseAuthenticodeSigning.ps1'
   . $script:HelperPath
+  # S-1 leaf: read from the one signer file so a future reissue needs no test edit.
+  $script:S1 = [string](Get-Content -LiteralPath (Join-Path $script:PlansPath 'FoundationCodeSigningSigner.json') -Raw | ConvertFrom-Json).sha1Thumbprint
   $script:GitHubRoot = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..\..\..')
   $script:AceRoot = @(Get-ChildItem -LiteralPath $script:GitHubRoot -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '^Ace-wt-\d+-[Ss]print-\d{4}-' } |
@@ -131,14 +133,98 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
   }
 
   Context 'signer admissions' {
-    It 'admits exactly one leaf per host: utat022 3B5E… and utat01 D4C1…' {
-      Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'utat022' | Should -Be '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E'
-      Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'UTAT01' | Should -Be 'D4C19B2224C80F19D4BAF5609BCD6255A83D3BC7'
-      @(Get-ApplicationReleaseSignerAdmissions).Count | Should -Be 2
+    BeforeAll {
+      # Admission logic only; the live chain is covered by its own read-only Context below.
+      Mock Test-ApplicationReleaseSignerChain { $true }
+      $script:C1 = [string](Get-Content -LiteralPath (Join-Path $script:PlansPath 'ConsultingCodeSigningSigner.json') -Raw | ConvertFrom-Json).sha1Thumbprint
+    }
+
+    It 'maps AceOutpost and AceCommander to Consulting and every other product to Foundation' {
+      Get-ApplicationReleaseProductOwner -ProductId 'AceOutpost' | Should -BeExactly 'Consulting'
+      Get-ApplicationReleaseProductOwner -ProductId 'AceCommander' | Should -BeExactly 'Consulting'
+      Get-ApplicationReleaseProductOwner -ProductId 'ATAP.Utilities.PowerShell' | Should -BeExactly 'Foundation'
+      Get-ApplicationReleaseProductOwner -ProductId 'aceoutpost' | Should -BeExactly 'Foundation'
+      @(Get-ApplicationReleaseSignerOwners) | Should -Be @('Consulting')
+    }
+
+    It 'reads one leaf per owner from its signer file, never from this helper' {
+      $script:S1 | Should -Match '\A[0-9A-F]{40}\z'
+      $script:C1 | Should -BeExactly 'C7E6877A2E0FDA79D3FDA98E516E77BC914615A6' -Because 'S-1C is the Consulting leaf Bill chose on 2026-12-03'
+      $helper = Get-Content -LiteralPath $script:HelperPath -Raw
+      $helper | Should -Not -Match ([regex]::Escape($script:S1)) -Because 'the Foundation leaf must live only in FoundationCodeSigningSigner.json'
+      $helper | Should -Not -Match ([regex]::Escape($script:C1)) -Because 'the Consulting leaf must live only in ConsultingCodeSigningSigner.json'
+      $consulting = Get-ApplicationReleaseOwnerSigner -Owner Consulting
+      $consulting.RootSha256 | Should -BeExactly 'A1D8B354B65E7541A9E1593B341AAAC6AB59E467CB4BDA3F48B918B8909A5BF5'
+      $consulting.IssuingCaSha256 | Should -BeExactly 'C61A65C7C686B7FE267BC03046A98C4D0068C6D072CA30B929ACF7FF21E269CB'
+    }
+
+    It 'has one Current leaf per host and owner: utat022 Foundation S-1, utat022 Consulting S-1C, utat01 D4C1…' {
+      $rows = @(Get-ApplicationReleaseSignerAdmissions)
+      $rows.Count | Should -Be 4
+      @($rows | Where-Object { $_.HostName -ceq 'utat022' -and $_.Owner -ceq 'Foundation' -and $_.Status -ceq 'Current' }).Thumbprint | Should -BeExactly $script:S1
+      @($rows | Where-Object { $_.HostName -ceq 'utat022' -and $_.Owner -ceq 'Consulting' -and $_.Status -ceq 'Current' }).Thumbprint | Should -BeExactly $script:C1
+      @($rows | Group-Object Thumbprint | Where-Object Count -gt 1).Count | Should -Be 0
+      @($rows | Where-Object { $_.Status -cnotin @('Current', 'Historical') }).Count | Should -Be 0
+      Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'utat022' | Should -BeExactly $script:C1
+      Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'utat022' -ProductId 'AceOutpost' | Should -BeExactly $script:C1
+      Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'UTAT01' | Should -BeExactly 'D4C19B2224C80F19D4BAF5609BCD6255A83D3BC7'
+    }
+
+    It 'admits the Consulting leaf for <Product> on utat022 and refuses the Foundation leaf' -ForEach @(
+      @{ Product = 'AceOutpost' }, @{ Product = 'AceCommander' }, @{ Product = $null }
+    ) {
+      Test-ApplicationReleaseSignerAdmitted -HostName 'UTAT022' -Thumbprint $script:C1.ToLowerInvariant() -ProductId $Product | Should -BeExactly $script:C1
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint $script:S1 -ProductId $Product } | Should -Throw -ExpectedMessage "*current admitted leaf is '$($script:C1)'*"
+    }
+
+    It 'refuses a product outside the release contract before any signer lookup' {
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint $script:C1 -ProductId 'AceMobile' } | Should -Throw -ExpectedMessage '*not admitted*'
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint $script:C1 -ProductId 'aceoutpost' } | Should -Throw -ExpectedMessage '*not admitted*'
+    }
+
+    It 'keeps the legacy utat022 leaf 3B5E… admitted as Historical only' {
+      $legacy = @(Get-ApplicationReleaseSignerAdmissions | Where-Object Thumbprint -ceq '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E')
+      $legacy.Count | Should -Be 1
+      $legacy[0].HostName | Should -BeExactly 'utat022'
+      $legacy[0].Status | Should -BeExactly 'Historical'
+      Test-ApplicationReleaseSignerAdmitted -HostName 'UTAT022' -Thumbprint '3b5e16c0498e1f5a92f95b9aa17fd6a40e9c406e' -ProductId 'AceOutpost' | Should -BeExactly '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E'
+    }
+
+    It 'admits the Current and Historical utat022 leaves under -WhatIf' {
+      $WhatIfPreference = $true
+      Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint $script:C1 | Should -BeExactly $script:C1
+      Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E' | Should -BeExactly '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E'
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint ('A' * 40) } | Should -Throw -ExpectedMessage '*not admitted for application releases on*'
+    }
+
+    It 'checks the chain only for a pinned leaf on this computer' {
+      $onThisHost = ([Environment]::MachineName).ToLowerInvariant() -ceq 'utat022'
+      $null = Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint $script:C1
+      Should -Invoke Test-ApplicationReleaseSignerChain -Times ([int]$onThisHost) -Exactly -Scope It -ParameterFilter {
+        $Thumbprint -ceq $script:C1 -and $RootSha256 -ceq 'A1D8B354B65E7541A9E1593B341AAAC6AB59E467CB4BDA3F48B918B8909A5BF5'
+      }
+      $null = Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint '3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E'
+      $null = Test-ApplicationReleaseSignerAdmitted -HostName 'utat01' -Thumbprint 'D4C19B2224C80F19D4BAF5609BCD6255A83D3BC7'
+      Should -Invoke Test-ApplicationReleaseSignerChain -Times ([int]$onThisHost) -Exactly -Scope It
+    }
+
+    It 'stops when the chain check fails' {
+      Mock Test-ApplicationReleaseSignerChain { throw 'chain differs from its pins' }
+      if (([Environment]::MachineName).ToLowerInvariant() -ceq 'utat022') {
+        { Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint $script:C1 } | Should -Throw -ExpectedMessage '*chain differs*'
+      } else {
+        Set-ItResult -Skipped -Because 'the chain check runs only on the release host utat022'
+      }
+    }
+
+    It 'refuses the utat022 leaves on utat01 and the utat01 leaf on utat022' {
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat01' -Thumbprint $script:C1 } | Should -Throw -ExpectedMessage '*not admitted for application releases on*'
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat01' -Thumbprint $script:S1 } | Should -Throw -ExpectedMessage '*not admitted for application releases on*'
+      { Test-ApplicationReleaseSignerAdmitted -HostName 'utat022' -Thumbprint 'D4C19B2224C80F19D4BAF5609BCD6255A83D3BC7' } | Should -Throw -ExpectedMessage "*current admitted leaf is '$($script:C1)'*"
     }
 
     It 'fails closed for an unknown host' {
-      { Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'ncat-ltb1' } | Should -Throw -ExpectedMessage '*no admitted application-release signer*'
+      { Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'ncat-ltb1' } | Should -Throw -ExpectedMessage '*no single admitted application-release signer*'
     }
 
     It 'refuses the other host''s leaf and any foreign thumbprint, and returns the normalized admitted one' {
@@ -153,6 +239,52 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
 
     It 'pins the timestamp authority every shipped release used' {
       (Get-ApplicationReleaseTimestampServerUri).AbsoluteUri | Should -Be 'http://timestamp.digicert.com/'
+    }
+  }
+
+  Context 'owner signer files' {
+    It 'fails closed when the <Owner> signer file has a malformed <Field>' -ForEach @(
+      @{ Owner = 'Consulting'; Field = 'sha1Thumbprint' }, @{ Owner = 'Consulting'; Field = 'rootSha256Fingerprint' },
+      @{ Owner = 'Consulting'; Field = 'issuingCaSha256Fingerprint' }, @{ Owner = 'Foundation'; Field = 'rootSha256Fingerprint' }
+    ) {
+      $copy = Join-Path $TestDrive 'Plans'
+      $null = New-Item -ItemType Directory -Path $copy -Force
+      Copy-Item -LiteralPath $script:HelperPath -Destination $copy
+      foreach ($o in @('Foundation', 'Consulting')) { Copy-Item -LiteralPath (Join-Path $script:PlansPath "${o}CodeSigningSigner.json") -Destination $copy }
+      $file = Join-Path $copy "${Owner}CodeSigningSigner.json"
+      $json = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+      $json.$Field = ([string]$json.$Field).ToLowerInvariant()
+      $json | ConvertTo-Json | Set-Content -LiteralPath $file
+      $probe = "Set-StrictMode -Version Latest; . '$(Join-Path $copy 'ApplicationReleaseAuthenticodeSigning.ps1')'; Get-ApplicationReleaseOwnerSigner -Owner $Owner"
+      { & ([scriptblock]::Create($probe)) } | Should -Throw -ExpectedMessage "*malformed $Field*"
+    }
+
+    It 'fails closed when the Consulting signer file is missing' {
+      $copy = Join-Path $TestDrive 'NoConsulting'
+      $null = New-Item -ItemType Directory -Path $copy -Force
+      Copy-Item -LiteralPath $script:HelperPath -Destination $copy
+      Copy-Item -LiteralPath (Join-Path $script:PlansPath 'FoundationCodeSigningSigner.json') -Destination $copy
+      $probe = "Set-StrictMode -Version Latest; . '$(Join-Path $copy 'ApplicationReleaseAuthenticodeSigning.ps1')'; Get-ApplicationReleaseSignerAdmissions"
+      { & ([scriptblock]::Create($probe)) } | Should -Throw -ExpectedMessage '*Consulting code-signing signer file*missing*'
+    }
+  }
+
+  Context 'live signer chain (read-only, release host only)' -Tag 'LiveCertificateStore' {
+    It 'chains the Consulting leaf to Consulting Issuing CA R2-1 and Consulting Root CA R2' {
+      if (([Environment]::MachineName).ToLowerInvariant() -cne 'utat022') { Set-ItResult -Skipped -Because 'the leaf lives in LocalMachine\My on utat022 only'; return }
+      $c = Get-ApplicationReleaseOwnerSigner -Owner Consulting
+      Test-ApplicationReleaseSignerChain -Thumbprint $c.Thumbprint -IssuingCaSha256 $c.IssuingCaSha256 -RootSha256 $c.RootSha256 | Should -BeTrue
+    }
+
+    It 'refuses the Consulting leaf against the Foundation root' {
+      if (([Environment]::MachineName).ToLowerInvariant() -cne 'utat022') { Set-ItResult -Skipped -Because 'the leaf lives in LocalMachine\My on utat022 only'; return }
+      $c = Get-ApplicationReleaseOwnerSigner -Owner Consulting
+      $f = Get-ApplicationReleaseOwnerSigner -Owner Foundation
+      { Test-ApplicationReleaseSignerChain -Thumbprint $c.Thumbprint -IssuingCaSha256 $f.IssuingCaSha256 -RootSha256 $f.RootSha256 } | Should -Throw -ExpectedMessage '*not the pinned*'
+    }
+
+    It 'refuses a leaf that is not in the store' {
+      { Test-ApplicationReleaseSignerChain -Thumbprint ('A' * 40) -IssuingCaSha256 ('B' * 64) -RootSha256 ('C' * 64) } | Should -Throw -ExpectedMessage '*not present exactly once*'
     }
   }
 

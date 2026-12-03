@@ -1,0 +1,18 @@
+{
+  "_note": "The S-1 Foundation code-signing leaf (reissued 2026-12-02 as 'ATAP Foundation Code Signing'; replaces 68D28915, now unused) and its R2 chain. CSharpPackageAuthenticodeSigning.ps1 (contract-48 pin) and ApplicationReleaseAuthenticodeSigning.ps1 (utat022 Current release signer) both read this file; change the leaf here only.",
+  "store": "Cert:\\LocalMachine\\My",
+  "subject": "OU=Software Release Engineering, C=US, O=ATAP Foundation, CN=ATAP Foundation Code Signing",
+  "issuer": "C=US, O=ATAP Foundation, CN=ATAP Foundation Issuing CA R2-1",
+  "notBefore": "2026-12-02T23:41:00+00:00",
+  "notAfter": "2028-12-01T23:41:00+00:00",
+  "sha1Thumbprint": "DDB684D5B2BB3198350CE78B912719BEE84D4514",
+  "sha256Fingerprint": "E4FBCB6F52DA5BF995F8B641DEDACEB3B7DB8B32B77C70C3C8C69F7689BB766B",
+  "issuingCaSha1Thumbprint": "74ADBBBECF9A9EF6183116F1523694782E9765D4",
+  "issuingCaSha256Fingerprint": "62137AA09ACCB7985ACA708983623C6EB4FCB0C41527BB6773305769F3B29163",
+  "rootSha1Thumbprint": "0A67AE1FDB1FB5FF650100FB5BEF6F5B52DD36F2",
+  "rootSha256Fingerprint": "F6069AFD83DA38B353BC2C94F9B26AAE6C685065D6136E5A18E613585650E7E6",
+  "custodianPrincipal": "UTAT022\\SvcBuildmaster",
+  "computerName": "UTAT022",
+  "identity": "UTAT022\\SvcBuildmaster",
+  "releaseHostName": "utat022"
+}

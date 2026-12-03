@@ -48,6 +48,7 @@ function Get-CSharpPackageAuthenticodeContractRows {
     'ATAP.Utilities.Serializer.Shim.Newtonsoft|src/ATAP.Utilities.Serializer/Shim/Newtonsoft/ATAP.Utilities.Serializer.Shim.Newtonsoft.csproj|ATAP.Utilities.Serializer.Shim.Newtonsoft|net8.0;net9.0;net10.0'
     'ATAP.Utilities.Serializer.Shim.SystemTextJson|src/ATAP.Utilities.Serializer/Shim/SystemTextJson/ATAP.Utilities.Serializer.Shim.SystemTextJson.csproj|ATAP.Utilities.Serializer.Shim.SystemTextJson|net8.0;net9.0;net10.0'
     'ATAP.Utilities.Serializer.StringConstants|src/ATAP.Utilities.Serializer/StringConstants/ATAP.Utilities.Serializer.StringConstants.csproj|ATAP.Utilities.Serializer.StringConstants|net8.0;net9.0;net10.0'
+    'ATAP.Utilities.Sqlite.MigrationContract|src/ATAP.Utilities.Sqlite.MigrationContract/ATAP.Utilities.Sqlite.MigrationContract.csproj|ATAP.Utilities.Sqlite.MigrationContract|net10.0'
     'ATAP.Utilities.StronglyTypedId.Interfaces|src/ATAP.Utilities.StronglyTypedId/Interfaces/ATAP.Utilities.StronglyTypedId.Interfaces.csproj|ATAP.Utilities.StronglyTypedId.Interfaces|net8.0;net9.0;net10.0'
     'ATAP.Utilities.StronglyTypedId.Models|src/ATAP.Utilities.StronglyTypedId/Models/ATAP.Utilities.StronglyTypedId.Models.csproj|ATAP.Utilities.StronglyTypedId.Models|net8.0;net9.0;net10.0'
     'ATAP.Utilities.Testing|src/ATAP.Utilities.Testing/ATAP.Utilities.Testing.csproj|ATAP.Utilities.Testing|net8.0;net9.0;net10.0'
@@ -210,7 +211,7 @@ function Get-CSharpPackageAuthenticodeReleaseContract {
   param()
   $packages = @(Get-CSharpPackageAuthenticodeReleasePackageNames | ForEach-Object { Get-CSharpPackageAuthenticodeContract -PackageName $_ })
   $assets = @($packages | ForEach-Object { $package = $_; $_.Assets | ForEach-Object { [pscustomobject]@{ PackageName = $package.PackageName; ProjectPath = $package.ProjectPath; AssemblyName = $package.AssemblyName; BuildTargetFramework = $_.BuildTargetFramework; PackageTargetFramework = $_.PackageTargetFramework } } })
-  if ($packages.Count -ne 47 -or $assets.Count -ne 121) { throw "The current release contract must contain exactly 47 packages and 121 shipping DLL assets; found $($packages.Count) packages and $($assets.Count) assets." }
+  if ($packages.Count -ne 48 -or $assets.Count -ne 122) { throw "The current release contract must contain exactly 48 packages and 122 shipping DLL assets; found $($packages.Count) packages and $($assets.Count) assets." }
   return [pscustomobject]@{ Packages = $packages; Assets = $assets }
 }
 
@@ -231,11 +232,41 @@ function Get-CSharpPackageAuthenticodeContract47AddedPackageNames {
   return @('ATAP.Utilities.BoltOnFoundation.Composition', 'ATAP.Utilities.BoltOnFoundation.Interfaces')
 }
 
+# The package added when the contract grew from 47 to 48 packages (K-01, 2026-12-02). Historical
+# 'triple-stream-csharp-signing-contract-47' approval records bind the contract as it stood before it
+# was added, so that case excludes it from the live rows, and the 45 case excludes it too.
+function Get-CSharpPackageAuthenticodeContract48AddedPackageNames {
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param()
+  return @('ATAP.Utilities.Sqlite.MigrationContract')
+}
+
+function Get-CSharpPackageAuthenticodeContract47PackageNames {
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param()
+  $added = @(Get-CSharpPackageAuthenticodeContract48AddedPackageNames)
+  $names = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Where-Object { $added -cnotcontains $_ } | Sort-Object)
+  if ($names.Count -ne 47) { throw "The historical 47-package contract must contain exactly 47 packages; found $($names.Count)." }
+  return $names
+}
+
+function Get-CSharpPackageAuthenticodeContract47AssetIds {
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param()
+  $added = @(Get-CSharpPackageAuthenticodeContract48AddedPackageNames)
+  $assets = @(Get-CSharpPackageAuthenticodeReleaseAssetIds | Where-Object { $added -cnotcontains ($_ -split '\|', 2)[0] })
+  if ($assets.Count -ne 121) { throw "The historical 47-package contract must contain exactly 121 shipping DLL assets; found $($assets.Count)." }
+  return $assets
+}
+
 function Get-CSharpPackageAuthenticodeContract45PackageNames {
   [CmdletBinding()]
   [OutputType([string[]])]
   param()
-  $added = @(Get-CSharpPackageAuthenticodeContract47AddedPackageNames)
+  $added = @(Get-CSharpPackageAuthenticodeContract47AddedPackageNames) + @(Get-CSharpPackageAuthenticodeContract48AddedPackageNames)
   $names = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Where-Object { $added -cnotcontains $_ } | Sort-Object)
   if ($names.Count -ne 45) { throw "The historical 45-package contract must contain exactly 45 packages; found $($names.Count)." }
   return $names
@@ -245,7 +276,7 @@ function Get-CSharpPackageAuthenticodeContract45AssetIds {
   [CmdletBinding()]
   [OutputType([string[]])]
   param()
-  $added = @(Get-CSharpPackageAuthenticodeContract47AddedPackageNames)
+  $added = @(Get-CSharpPackageAuthenticodeContract47AddedPackageNames) + @(Get-CSharpPackageAuthenticodeContract48AddedPackageNames)
   $assets = @(Get-CSharpPackageAuthenticodeReleaseAssetIds | Where-Object { $added -cnotcontains ($_ -split '\|', 2)[0] })
   if ($assets.Count -ne 119) { throw "The historical 45-package contract must contain exactly 119 shipping DLL assets; found $($assets.Count)." }
   return $assets
@@ -290,6 +321,51 @@ function Invoke-CSharpPackageAuthenticodeProcess {
   }
 }
 
+function Get-CSharpPackageAuthenticodeFoundationR2Signer {
+  <#
+  .SYNOPSIS
+    Returns the S-1 Foundation code-signing leaf and its R2 chain that a contract-48 approval must bind.
+  .DESCRIPTION
+    Issued 2026-12-02 by ATAP Foundation Issuing CA R2-1 under ATAP Foundation Root CA R2 (PKI step S-1).
+    The values live in FoundationCodeSigningSigner.json beside this file, the single place to change
+    if the leaf is reissued (ApplicationReleaseAuthenticodeSigning.ps1 reads the same file). They are
+    They name the S-1 leaf as reissued on 2026-12-02. A missing or malformed file is a throw.
+    Earlier approval tasks keep their own signer data; only contract 48 is pinned here.
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param(
+    [ValidateNotNullOrEmpty()][string]$Path = (Join-Path $PSScriptRoot 'FoundationCodeSigningSigner.json')
+  )
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "The Foundation code-signing signer file '$Path' is missing." }
+  $data = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 5 -ErrorAction Stop
+  $text = @('store', 'subject', 'issuer', 'custodianPrincipal', 'computerName', 'identity')
+  $sha1 = @('sha1Thumbprint', 'issuingCaSha1Thumbprint', 'rootSha1Thumbprint')
+  $sha256 = @('sha256Fingerprint', 'issuingCaSha256Fingerprint', 'rootSha256Fingerprint')
+  foreach ($name in $text) { if ([string]::IsNullOrWhiteSpace([string]$data.$name)) { throw "The Foundation code-signing signer file has no '$name'." } }
+  foreach ($name in $sha1) { if ([string]$data.$name -cnotmatch '\A[0-9A-F]{40}\z') { throw "The Foundation code-signing signer file has an invalid '$name'." } }
+  foreach ($name in $sha256) { if ([string]$data.$name -cnotmatch '\A[0-9A-F]{64}\z') { throw "The Foundation code-signing signer file has an invalid '$name'." } }
+  $notBefore = [DateTimeOffset]$data.notBefore
+  $notAfter = [DateTimeOffset]$data.notAfter
+  if ($notAfter -le $notBefore) { throw 'The Foundation code-signing signer file has an invalid validity interval.' }
+  return [pscustomobject]@{
+    Store = [string]$data.store
+    Subject = [string]$data.subject
+    Issuer = [string]$data.issuer
+    NotBefore = $notBefore
+    NotAfter = $notAfter
+    Sha1Thumbprint = [string]$data.sha1Thumbprint
+    Sha256Fingerprint = [string]$data.sha256Fingerprint
+    IssuingCaSha1Thumbprint = [string]$data.issuingCaSha1Thumbprint
+    IssuingCaSha256Fingerprint = [string]$data.issuingCaSha256Fingerprint
+    RootSha1Thumbprint = [string]$data.rootSha1Thumbprint
+    RootSha256Fingerprint = [string]$data.rootSha256Fingerprint
+    CustodianPrincipal = [string]$data.custodianPrincipal
+    ComputerName = [string]$data.computerName
+    Identity = [string]$data.identity
+  }
+}
+
 function Get-CSharpPackageAuthenticodeApproval {
   [CmdletBinding()]
   [OutputType([pscustomobject])]
@@ -309,6 +385,7 @@ function Get-CSharpPackageAuthenticodeApproval {
   $scopeName = ''
   $requiresTask15189Boundary = $false
   $requiresTask15189RecoveryMetadata = $false
+  $requiresFoundationR2Signer = $false
   switch ($taskId) {
     'triple-stream-csharp-signing-contract-45' {
       $expectedPackages = @(Get-CSharpPackageAuthenticodeContract45PackageNames)
@@ -318,11 +395,19 @@ function Get-CSharpPackageAuthenticodeApproval {
       $scopeName = 'current 45-package/119-asset filter release slice'
     }
     'triple-stream-csharp-signing-contract-47' {
-      $expectedPackages = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Sort-Object)
-      $expectedAssetIds = @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+      $expectedPackages = @(Get-CSharpPackageAuthenticodeContract47PackageNames)
+      $expectedAssetIds = @(Get-CSharpPackageAuthenticodeContract47AssetIds)
       $expectedPackageCount = 47
       $expectedAssetCount = 121
       $scopeName = 'current 47-package/121-asset filter release slice'
+    }
+    'triple-stream-csharp-signing-contract-48' {
+      $expectedPackages = @(Get-CSharpPackageAuthenticodeReleasePackageNames | Sort-Object)
+      $expectedAssetIds = @(Get-CSharpPackageAuthenticodeReleaseAssetIds)
+      $expectedPackageCount = 48
+      $expectedAssetCount = 122
+      $scopeName = 'current 48-package/122-asset filter release slice'
+      $requiresFoundationR2Signer = $true
     }
     '15.182.F03' {
       $expectedPackages = @(Get-CSharpPackageAuthenticodeHistoricalF03PackageNames | Sort-Object)
@@ -357,6 +442,35 @@ function Get-CSharpPackageAuthenticodeApproval {
   if ($requiredText | Where-Object { [string]::IsNullOrWhiteSpace($_) }) { throw 'Authenticode private-key use is denied: the approval record is missing required signer, custodian, tool, timestamp, executor, or approver data.' }
   $assetScopeMatches = $taskId -ceq '15.182.F03' -or (($approvedAssetIds -join "`n") -ceq ($expectedAssetIds -join "`n"))
   if ([string]$approval.decision -cne 'Approved' -or [string]$approval.publisher -cne 'ATAP Foundation' -or -not [bool]$approval.privateKeyUseApproved -or [int]$approval.scope.expectedPackageCount -ne $expectedPackageCount -or [int]$approval.scope.expectedAssetCount -ne $expectedAssetCount -or ($approvedPackages -join "`n") -cne ($expectedPackages -join "`n") -or -not $assetScopeMatches -or [string]$approval.certificate.ekuOid -cne '1.3.6.1.5.5.7.3.3' -or [string]$approval.timestampAuthority.protocol -cne 'RFC3161' -or [bool]$approval.certificate.privateKeyExportAllowed) { throw "Authenticode private-key use is denied: the approval does not bind the exact ATAP Foundation $scopeName." }
+  if ($requiresFoundationR2Signer) {
+    $signer = Get-CSharpPackageAuthenticodeFoundationR2Signer
+    $certificateProperties = $approval.certificate.PSObject.Properties
+    $issuingCaSha1 = if ($null -ne $certificateProperties['issuingCaSha1Thumbprint']) { [string]$approval.certificate.issuingCaSha1Thumbprint } else { '' }
+    $issuingCaSha256 = if ($null -ne $certificateProperties['issuingCaSha256Fingerprint']) { [string]$approval.certificate.issuingCaSha256Fingerprint } else { '' }
+    $rootSha256 = if ($null -ne $certificateProperties['rootSha256Fingerprint']) { [string]$approval.certificate.rootSha256Fingerprint } else { '' }
+    $store = if ($null -ne $certificateProperties['store']) { [string]$approval.certificate.store } else { '' }
+    # ConvertFrom-Json may already have produced a DateTime; cast directly (as the recovery pin does) so the offset is kept.
+    $approvedNotBefore = try { [DateTimeOffset]$approval.certificate.notBefore } catch { [DateTimeOffset]::MinValue }
+    $approvedNotAfter = try { [DateTimeOffset]$approval.certificate.notAfter } catch { [DateTimeOffset]::MinValue }
+    $signerMatches =
+      $store -ceq $signer.Store -and
+      [string]$approval.certificate.subject -ceq $signer.Subject -and
+      [string]$approval.certificate.issuer -ceq $signer.Issuer -and
+      $approvedNotBefore -eq $signer.NotBefore -and
+      $approvedNotAfter -eq $signer.NotAfter -and
+      [string]$approval.certificate.sha1Thumbprint -ceq $signer.Sha1Thumbprint -and
+      [string]$approval.certificate.sha256Fingerprint -ceq $signer.Sha256Fingerprint -and
+      $issuingCaSha1 -ceq $signer.IssuingCaSha1Thumbprint -and
+      $issuingCaSha256 -ceq $signer.IssuingCaSha256Fingerprint -and
+      [string]$approval.certificate.rootSha1Thumbprint -ceq $signer.RootSha1Thumbprint -and
+      $rootSha256 -ceq $signer.RootSha256Fingerprint -and
+      [string]$approval.certificate.custodianPrincipal -ceq $signer.CustodianPrincipal -and
+      $approval.certificate.privateKeyExportAllowed -is [bool] -and
+      $approval.certificate.privateKeyExportAllowed -eq $false -and
+      [string]$approval.execution.computerName -ceq $signer.ComputerName -and
+      [string]$approval.execution.identity -ceq $signer.Identity
+    if (-not $signerMatches) { throw "Authenticode private-key use is denied: the approval does not bind the ATAP Foundation R2 code-signing leaf $($signer.Sha1Thumbprint), its Issuing CA R2-1 and Root CA R2 chain, and the UTAT022\SvcBuildmaster custodian for approval task '$taskId'." }
+  }
   if ($requiresTask15189Boundary) {
     $expectedIdentities = if ($requiresTask15189RecoveryMetadata) {
       @(Get-CSharpPackageAuthenticodeTask15189RecoveryPackageIdentities)
@@ -506,6 +620,13 @@ function Get-CSharpPackageAuthenticodeCertificate {
     $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
     if ($root.Thumbprint.ToUpperInvariant() -cne ([string]$Approval.certificate.rootSha1Thumbprint).ToUpperInvariant()) {
       throw 'The approved ATAP Foundation root certificate did not terminate the chain.'
+    }
+    # An approval that names an issuing CA (contract 48, R2 chain) must build leaf -> that CA -> root, exactly.
+    if ($null -ne $Approval.certificate.PSObject.Properties['issuingCaSha1Thumbprint']) {
+      if ($chain.ChainElements.Count -ne 3 -or
+        $chain.ChainElements[1].Certificate.Thumbprint.ToUpperInvariant() -cne ([string]$Approval.certificate.issuingCaSha1Thumbprint).ToUpperInvariant()) {
+        throw 'The approved ATAP Foundation issuing CA certificate is not the leaf''s issuer in the built chain.'
+      }
     }
   }
   finally {

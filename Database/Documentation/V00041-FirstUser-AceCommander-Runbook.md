@@ -16,15 +16,19 @@ not part of the migration: they write tier-specific values, and each one is run 
   | Database | `ATAPUtilities` |
   | Service account | `UTAT022\SvcAceCExperimental` |
 
-- Service accounts by tier:
+- Service accounts by tier come from one place: `Resolve-AceCommanderServiceAccount` in the Ace repository
+  (`AceCommander\Deployment\Resolve-AceCommanderServiceAccount.ps1`, 2026-12-02). The host is the SQL Server host the
+  tier database runs on; the function accepts only UTAT022, UTAT01, NCAT016 and NCAT040. On UTAT022 it gives:
 
-  | Tier | Service account |
-  | --- | --- |
-  | Experimental | `UTAT022\SvcAceCExperimental` |
-  | Development | `UTAT022\SvcAceCDevelopment` |
-  | Integration | `UTAT022\SvcAceCIntegration` |
-  | QA | `UTAT022\SvcAceCQA` |
-  | Production | `UTAT022\SvcAceCommander` |
+  | Tier | Service account | Windows service |
+  | --- | --- | --- |
+  | Experimental | `UTAT022\SvcAceCExperimental` | `ServiceAceCommanderExperimental` |
+  | Development | `UTAT022\SvcAceCDevelopment` | `ServiceAceCommanderDevelopment` |
+  | Integration | `UTAT022\SvcAceCIntegration` | `ServiceAceCommanderIntegration` |
+  | QA | `UTAT022\SvcAceCQA` | `ServiceAceCommanderQA` |
+  | Production | `UTAT022\SvcAceCommander` | `AceCommanderService` |
+
+  If this table and the function ever differ, the function is right.
 
 - Record every ID you mint in the tier's evidence folder (`D:\ATAPArtifacts\AgentWork\Sprint0017\...`) before running
   the step that uses it. Each step is safe to repeat with the same IDs: it answers `ExactReplay` and changes nothing.
@@ -83,18 +87,57 @@ Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ HostId = $ids.Hos
 4. It creates the catalog generation.
 5. It writes the sign-in setup with the fixed values.
 
-The service account must already exist as an enabled Windows login on the instance. It must not be sysadmin.
+The service account must already exist as an enabled Windows login on the instance. It must not be sysadmin. Take the
+account and the service name from `Resolve-AceCommanderServiceAccount`; never type them. Replace
+`${SPRINT_WORKTREE_PATH_ACE}` with the Ace sprint worktree path (or the stable Ace path after the sprint).
 
 ```powershell
+. "${SPRINT_WORKTREE_PATH_ACE}\AceCommander\Deployment\Resolve-AceCommanderServiceAccount.ps1"
+$tier = 'Experimental'
+$svc = Resolve-AceCommanderServiceAccount -TierCode $tier -HostName 'UTAT022'
 $ids.AceCommanderServiceId = [guid]::NewGuid()
 Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ A = $ids.AceCommanderServiceId; H = $ids.HostId
-    N = 'UTAT022\SvcAceCExperimental'; U = $ids.UserId } -Query "EXEC Ace.RegisterAceCommanderService @A, @H,
-    'Experimental', N'ServiceAceCommanderExperimental', @N, @U;"
+    T = $tier; S = $svc.ServiceName; N = $svc.Account; U = $ids.UserId } -Query "EXEC Ace.RegisterAceCommanderService @A, @H,
+    @T, @S, @N, @U;"
 ```
 
-The Windows service name is `ServiceAceCommander<Tier>` for the four non-production tiers. Production's is `AceCommanderService`.
-
 Record the returned `CatalogGenerationId`. AceCommander's configuration (step 6) needs it.
+
+From V00043 on, the `AceCommanderService` role may have exactly one member, this account, and the database may have
+only one registered AceCommander service. Step 3 refuses and changes nothing when:
+
+- `63617`: an AceCommander service is already registered here for another tier;
+- `63618`: the role already has another member: another user, a Windows group or a nested role. The message gives the
+  count, not the names.
+
+A repeat of step 3 with the same values checks the same things, and puts the account back in the role if it was
+removed.
+
+### Step 3a. Check the membership
+
+After step 3, and after every database deploy, run the read-only check over an operator (database owner) connection.
+It writes a new JSON evidence file each time and throws when a condition fails:
+
+```powershell
+. "${SPRINT_WORKTREE_PATH_ACE}\AceCommander\Deployment\Test-AceCommanderServiceRoleMembership.ps1"
+Test-AceCommanderServiceRoleMembership -SecretName '<operator connection SecretName>' -TierCode $tier -OutputPath '<evidence folder>'
+```
+
+It passes only when there is exactly one active `Ace.AceCommanderService` row for the tier, its account is the one
+`Resolve-AceCommanderServiceAccount` gives for the SQL Server host, the role's only member is that Windows user
+(directly, matched by SID), and its login is enabled.
+
+### Step 3b. If the role has another member
+
+Never remove a member without Bill's own yes for that database.
+
+1. Run step 3a and keep its evidence (the "before" file names every member).
+2. Find out how the member was added, and record it in the evidence folder.
+3. With Bill's yes, as the database owner: `ALTER ROLE [AceCommanderService] DROP MEMBER [<member name>];`
+4. Run step 3a again and keep the "after" file.
+
+If the wrong account was registered, or a row exists for another tier, there is no forward fix yet: rows are never
+deleted (63616) and no procedure retires one. Stop that tier's AceCommander service and tell Bill.
 
 ## Step 4. Your Windows account on UTAT022
 

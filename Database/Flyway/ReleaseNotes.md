@@ -1,5 +1,27 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.35 (2026-12-02)
+
+V00042, device commands (BoltOn UI unit U8; Bill's O2 decision of 2026-12-02: a general Ace.DeviceCommand). A forward
+migration on top of V00041; V00010-V00041 and their checksums are unchanged. Design: the V6 note
+`V6-Next-Migration-Pending-Items.md` section 1a (SHA-256 5D436F3D...5832).
+- Tables: Ace.DeviceCommand (the exact command bytes, their SHA-256, the bound fields extracted from the bytes, the
+  delivery state, the device's outcome and the quarantine evidence; never deleted) and the lookups
+  Ace.DeviceCommandKind, Ace.DeviceCommandField, Ace.DeviceCommandOutcome and Ace.DeviceCommandOutcomeRule, seeded for
+  v1 (SetSetting, ResetSetting, InvokeAction).
+- Trigger Ace.TR_DeviceCommand_Guard: bytes, hash, bound fields and owner never change; Signature and SigningKeyId are
+  set once from NULL; only Queued to Delivered, Delivered to Completed, Queued to Expired, Queued or Delivered to
+  Quarantined, and one outcome on a row quarantined after delivery.
+- Procedures: EnqueueDeviceCommand (checks the bytes: UTF-8, one JSON object, no repeated names at any depth, the exact
+  v1 name set and types, lifetime, productCode, and each parameter against the bytes), FetchDeviceCommands (C3,
+  cursor, delivery floor, inline expiry, CursorAhead), ReadDeviceCommand, RecordDeviceCommandResult (C4, rule table,
+  ExactReplay) and QuarantineDeviceCommand (RowIntact when the stored hash still matches).
+- Refusals 63620-63626 (63623 reserved; an unbound certificate is refused by Ace.RaiseDeviceCallerRefusal as on the
+  other device routes). Grants: EXECUTE on fetch, read, result and quarantine to AceCommanderService; enqueue has no
+  grant until the admin enqueue role exists.
+- Database/Verify/RehearsalBoundaries.json pins V00042 (Plain boundary V6C42) and admits the 00041 baseline
+  (admittedBaselines: empty, 00034, 00037, 00040, 00041), because EXPWHERTZING is at 00041.
+
 ## 0.1.34 (2026-12-02)
 
 Rehearsal contract only; no migration changes. V00010-V00041 and their checksums are unchanged.

@@ -92,6 +92,12 @@
       "script": "V00041__V6_Ace_First_User_Bootstrap.sql",
       "description": "V6 Ace First User Bootstrap",
       "checksum": 1792907788
+    },
+    {
+      "version": "00042",
+      "script": "V00042__V6_Ace_Device_Command.sql",
+      "description": "V6 Ace Device Command",
+      "checksum": 304069067
     }
   ],
   "boundaries": [
@@ -135,13 +141,19 @@
       "version": "00041",
       "kind": "Plain",
       "phaseTag": "V6F41"
+    },
+    {
+      "version": "00042",
+      "kind": "Plain",
+      "phaseTag": "V6C42"
     }
   ],
   "admittedBaselines": [
     "empty",
     "00034",
     "00037",
-    "00040"
+    "00040",
+    "00041"
   ],
   "refusedLineages": [
     {

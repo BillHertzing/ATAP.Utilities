@@ -170,8 +170,24 @@ Record each secret's ID. AceCommander's configuration and the grant file name a 
 
 ## Step 6. AceCommander's credential profile (Ace repository)
 
-AceCommander's protected configuration gets an `AceCommander:V6CredentialProfile` section. It is read by
-`CanonicalCommanderCredentialProfiles`.
+For AceCommander 0.1.19, the canonical installer checks these files in the
+tier service's protected config directory:
+
+- `appsettings.json`
+- `AceCommander.V6ServiceAdmission.json`
+- `AceCommander.RuleKindDatabaseBinding.json`
+- `AceCommander.ReleaseManifest.json`
+- `AceCommander.DatabaseDeploymentReceipt.json`
+
+The installer also checks the tier service's registry admission Current.
+Omit `AceCommander.ExperimentalSqlListener.cer` from the canonical config.
+Use the tier's SQL connection with `Integrated Security=True`,
+`Encrypt=Mandatory`, and `TrustServerCertificate=True`. SQL Server supplies
+the certificate for the encrypted connection, and AceCommander checks the
+database binding in SQL.
+
+Merge the `AceCommander:V6CredentialProfile` section into the protected
+`appsettings.json`. `CanonicalCommanderCredentialProfiles` reads this section.
 
 | Field | Value |
 | --- | --- |
@@ -293,10 +309,11 @@ As of 2026-12-02 (Ace commit `5e732a2`), the AceCommander source for steps 6 to 
   `ServiceAceCommander<Tier>` for the other tiers, the names `Resolve-AceCommanderServiceAccount` gives.
 - **Receipt:** `New-AceCommanderCredentialProfileReceipt.ps1` writes the step 6 receipt.
 
-These are still needed before steps 6 to 8 can run live:
-
-- A signed 0.1.18 release installed as the tier's service. The installed service is still 0.1.11.
-- The SQL transport configuration. It still points only at the Experimental instance.
+Before running steps 6 to 8 live, confirm that the signed AceCommander 0.1.19
+release has been built, released, and installed under the tier's canonical
+Windows service name. The signed release manifest and the database deployment
+receipt must name the same exact database package version. For Experimental,
+the Windows service name is `ServiceAceCommanderExperimental`.
 
 Steps 1 to 4 can run as soon as V00041 is applied. The throwaway test checked the database half of steps 7 and 8 by
 running as the service account: the grant set a password, and the sign-in lookup found it with this profile.

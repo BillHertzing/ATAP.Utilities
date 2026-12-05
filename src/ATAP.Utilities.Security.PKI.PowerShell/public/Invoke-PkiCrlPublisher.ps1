@@ -46,6 +46,12 @@ function Invoke-PkiCrlPublisher {
   Organization entries instead of the Pki.Organizations setting.
   .PARAMETER StoreCa
   Store-key CA entries (OrganizationToken, CaFileStem, Thumbprint) instead of the Pki.StoreCas setting.
+  .PARAMETER C3RevocationAggregation
+  Optional explicit store-CA aggregation binding. Supply MaxFeedAge and FutureClockTolerance as
+  TimeSpan values and a Groups dictionary keyed by NonProduction and/or Production. Each group
+  supplies OutputPath (the absolute revoked.json path for a selected store CA),
+  IssuerCertificateSha256, and EnabledFeeds (canonical tier names mapped to absolute feed paths).
+  Omit disabled tiers. The selected aggregates run before the corresponding store-CA due checks.
   .PARAMETER ForwardOnly
   Forward the interception CRL only (an AceOutpost host that is not the issuing host).
   .PARAMETER InterceptionOutboxPath
@@ -85,7 +91,8 @@ function Invoke-PkiCrlPublisher {
     [string] $InterceptionCaCertificatePath,
     [ValidatePattern('(?-i)^[a-z0-9]+(-[a-z0-9]+)*$')] [string] $InterceptionCaFileStem,
     [ValidatePattern('(?-i)^[a-z0-9]+(-[a-z0-9]+)*$')] [string] $InterceptionOrganizationToken = 'foundation',
-    [switch] $SkipHealthCheck
+    [switch] $SkipHealthCheck,
+    [hashtable] $C3RevocationAggregation
   )
   begin {
     $fn = 'Invoke-PkiCrlPublisher'
@@ -102,6 +109,9 @@ function Invoke-PkiCrlPublisher {
     $publishRoot = [string](& $setting 'PublishPath' 'CrlPublishPath' $true)
     $delivery = [string](& $setting 'DeliveryHost' 'CrlDeliveryHost' $true)
     $deliveryIsLocal = $delivery -in @('.', 'localhost', $env:COMPUTERNAME) -or $delivery -eq [System.Net.Dns]::GetHostName()
+    $c3ByOutput = @{}
+    $wantsC3 = $PSBoundParameters.ContainsKey('C3RevocationAggregation')
+    if ($wantsC3 -and $ForwardOnly) { throw '-C3RevocationAggregation requires store CA processing.' }
     if (-not $ForwardOnly) {
       $caRoot = [string](& $setting 'CaBasePath' 'CaBasePath' $true)
       $cadenceValue = [string](& $setting 'Cadence' 'CrlCadence' $true)
@@ -114,6 +124,51 @@ function Invoke-PkiCrlPublisher {
         if ([string](& $get 'OrganizationToken') -notmatch '(?-i)^[a-z0-9]+(-[a-z0-9]+)*$' -or [string](& $get 'CaFileStem') -notmatch '(?-i)^[a-z0-9]+(-[a-z0-9]+)*$' -or [string](& $get 'Thumbprint') -notmatch '^[0-9A-Fa-f]{40}$') {
           throw 'Each Pki.StoreCas entry needs OrganizationToken, CaFileStem (lowercase tokens) and a 40-hex Thumbprint.'
         }
+      }
+    }
+    if ($wantsC3) {
+      $config = $C3RevocationAggregation
+      if ($null -eq $config -or $config.MaxFeedAge -isnot [timespan] -or $config.MaxFeedAge -le [timespan]::Zero -or
+          $config.FutureClockTolerance -isnot [timespan] -or $config.FutureClockTolerance -lt [timespan]::Zero -or
+          $config.Groups -isnot [System.Collections.IDictionary] -or $config.Groups.Count -eq 0) {
+        throw 'C3 requires a positive MaxFeedAge, nonnegative FutureClockTolerance, and at least one explicitly bound group.'
+      }
+      $allowedTiers = @{
+        NonProduction = @('Experimental', 'Development', 'Integration', 'QA')
+        Production = @('Production')
+      }
+      $paths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+      $issuers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+      $storeOutputs = @($storeCas | ForEach-Object {
+        [IO.Path]::GetFullPath((Join-Path $caRoot $_.OrganizationToken $_.CaFileStem 'revoked.json'))
+      })
+      foreach ($name in $config.Groups.Keys) {
+        $group = $config.Groups[$name]
+        if ($name -cnotin $allowedTiers.Keys -or $group -isnot [System.Collections.IDictionary] -or
+            $group.OutputPath -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($group.OutputPath) -or
+            $group.IssuerCertificateSha256 -isnot [string] -or $group.IssuerCertificateSha256 -notmatch '^[0-9A-Fa-f]{64}$' -or
+            $group.IssuerCertificateSha256 -match '^0{64}$' -or $group.EnabledFeeds -isnot [System.Collections.IDictionary] -or
+            $group.EnabledFeeds.Count -eq 0) {
+          throw "C3 group '$name' needs an absolute output path, an issuer SHA-256, and enabled feeds."
+        }
+        $output = [IO.Path]::GetFullPath($group.OutputPath)
+        if (@($storeOutputs -eq $output).Count -ne 1 -or -not $paths.Add($output) -or
+            -not $issuers.Add($group.IssuerCertificateSha256)) {
+          throw "C3 group '$name' must bind to one selected store CA with a distinct output path and issuer."
+        }
+        $feeds = @{}
+        foreach ($tier in $group.EnabledFeeds.Keys) {
+          $path = $group.EnabledFeeds[$tier]
+          if ($tier -cnotin $allowedTiers[$name] -or $path -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($path)) {
+            throw "C3 group '$name' has an invalid enabled tier or feed path for '$tier'."
+          }
+          $path = [IO.Path]::GetFullPath($path)
+          if ($path -in $storeOutputs -or -not $paths.Add($path)) {
+            throw "C3 tier '$tier' must use a distinct input path outside the store CA output paths."
+          }
+          $feeds.Add($tier, $path)
+        }
+        $c3ByOutput.Add($output, @{ IssuerCertificateSha256 = $group.IssuerCertificateSha256; EnabledFeeds = $feeds })
       }
     }
     $wantsInterception = $PSBoundParameters.ContainsKey('InterceptionOutboxPath')
@@ -195,6 +250,24 @@ function Invoke-PkiCrlPublisher {
           $current = Join-Path $statePath "crl\$stem.crl"
           $caCertificate = Join-Path $statePath "$stem.crt"
           $revoked = Join-Path $statePath 'revoked.json'
+          $c3Changed = $false
+          if ($wantsC3) {
+            $c3Output = [IO.Path]::GetFullPath($revoked)
+            $aggregate = $c3ByOutput[$c3Output]
+            if ($null -ne $aggregate) {
+              $aggregation = Update-PkiC3RevocationAggregate @aggregate -OutputPath $c3Output -MaxFeedAge $config.MaxFeedAge -FutureClockTolerance $config.FutureClockTolerance
+              $record['C3Status'] = $aggregation.Status
+              $record['C3AffectedTier'] = $aggregation.AffectedTier
+              $record['C3Detail'] = $aggregation.Detail
+              $c3Changed = $aggregation.Status -eq 'Updated'
+              if (-not $aggregation.HasOutput) {
+                $record.Status = 'AwaitingRevocationAggregate'
+                $record.Reason = 'No last-good C3 aggregate is available.'
+                [PSCustomObject]$record
+                continue
+              }
+            }
+          }
           $validity = [int]$(if ($null -ne (Resolve-PkiSetting -Member 'IssuingCrlValidityDays')) { Resolve-PkiSetting -Member 'IssuingCrlValidityDays' } else { 30 })
 
           if ($cadenceValue -eq 'Daily') {
@@ -203,7 +276,8 @@ function Invoke-PkiCrlPublisher {
             $record.Due = $true; $record.Reason = 'No CRL yet'
           } else {
             $check = Test-PkiCertificateRevocationList -CrlPath $current -CaCertificatePath $caCertificate
-            $revocationChanged = (Test-Path -LiteralPath $revoked -PathType Leaf) -and (Get-Item -LiteralPath $revoked).LastWriteTimeUtc -gt (Get-Item -LiteralPath $current).LastWriteTimeUtc
+            $revocationChanged = $c3Changed -or ((Test-Path -LiteralPath $revoked -PathType Leaf) -and
+              (Get-Item -LiteralPath $revoked).LastWriteTimeUtc -gt (Get-Item -LiteralPath $current).LastWriteTimeUtc)
             if (-not $check.IsValid) { $record.Due = $true; $record.Reason = "Current CRL invalid: $($check.Failures -join ' ')" }
             elseif ($revocationChanged) { $record.Due = $true; $record.Reason = 'revoked.json changed after the CRL was signed' }
             elseif ($check.RemainingDays -lt ($validity - $resign)) { $record.Due = $true; $record.Reason = "$($check.RemainingDays) days left, re-sign below $($validity - $resign)" }

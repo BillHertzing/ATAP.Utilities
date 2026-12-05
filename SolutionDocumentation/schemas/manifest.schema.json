@@ -69,7 +69,7 @@
         "lifecycleCeiling": {
           "enum": [
             "database-experimental", "database-development", "database-integration",
-            "database-qa", "database-stable"
+            "database-qa", "database-stable", "database-production"
           ]
         }
       }

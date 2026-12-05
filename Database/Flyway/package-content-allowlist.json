@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.37",
+  "sourceVersion": "0.1.38",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
@@ -87,6 +87,11 @@
       "path": "SQL/V00044__V6_Ace_Device_Certificate_Revocation_Feed.sql",
       "kind": "migration",
       "sha256": "B3869974BCBD0B4DCBF6F373777F2FE3A675C34229FCD448073B31B543321C5E"
+    },
+    {
+      "path": "SQL/V00045__V6_Ace_Device_Command_V1_Lifetime.sql",
+      "kind": "migration",
+      "sha256": "333DBC84AB393D7CF670FF5BE77C1B39825621C91EFCDB8710F84C391BC6DD7F"
     }
   ]
 }

@@ -1,5 +1,15 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.38 (2026-12-05)
+
+V00045 enforces the approved 24-hour maximum for version 1 device commands (H13). V00010 through V00044 and their
+checksums are unchanged.
+
+- A trusted CHECK constraint prevents any version 1 command kind from setting a maximum above 86,400 seconds.
+  The existing kinds already use that maximum. Narrower limits and limits for other command versions remain valid.
+- Enqueue continues to use each kind's configured range. Existing command rows and enqueue procedure text are unchanged.
+- Rehearsal pins V00045 as a Plain boundary (V6L45) and admits the V00044 baseline.
+
 ## 0.1.37 (2026-12-03)
 
 V00044, the device certificate revocation feed's read (H30 step C1, draft 2). A forward migration on top of V00043;

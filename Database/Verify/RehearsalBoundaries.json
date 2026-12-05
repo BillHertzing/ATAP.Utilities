@@ -110,6 +110,12 @@
       "script": "V00044__V6_Ace_Device_Certificate_Revocation_Feed.sql",
       "description": "V6 Ace Device Certificate Revocation Feed",
       "checksum": 1205587842
+    },
+    {
+      "version": "00045",
+      "script": "V00045__V6_Ace_Device_Command_V1_Lifetime.sql",
+      "description": "V6 Ace Device Command V1 Lifetime",
+      "checksum": -1268629578
     }
   ],
   "boundaries": [
@@ -168,6 +174,11 @@
       "version": "00044",
       "kind": "Plain",
       "phaseTag": "V6V44"
+    },
+    {
+      "version": "00045",
+      "kind": "Plain",
+      "phaseTag": "V6L45"
     }
   ],
   "admittedBaselines": [
@@ -177,7 +188,8 @@
     "00040",
     "00041",
     "00042",
-    "00043"
+    "00043",
+    "00044"
   ],
   "refusedLineages": [
     {

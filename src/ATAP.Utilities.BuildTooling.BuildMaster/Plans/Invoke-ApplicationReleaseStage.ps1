@@ -105,21 +105,34 @@ function Invoke-ApplicationReleaseStage {
     } $boundaryPath $productId $databaseSelector
     # Stable SemVer only; build metadata is allowed because ProGet keys universal packages by the base version.
     $versionMatch = [regex]::Match([string]$context.version, '\A(?<base>(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z')
-    # Unit 845: this exact dependency cannot enter the legacy Production-ceiling path,
-    # even if a caller changes its context ceiling or omits the context reference.
-    $experimentalCommander = $productId -ceq 'AceCommander' -and (
+    # Experimental Commander dependencies cannot enter the Production route through a changed
+    # ceiling, a different database reference, or an omitted context reference.
+    $commander037 = $productId -ceq 'AceCommander' -and (
+      $versionMatch.Groups['base'].Value -ceq '0.1.19' -or $databaseAdmission.PinnedVersion -ceq '0.1.37')
+    $experimentalCommander = $commander037 -or ($productId -ceq 'AceCommander' -and (
       $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1' -or
-      [string]$contextDatabase.pinnedVersion -ceq '0.1.19-Sprint.1' -or $context.ceilingTier -ceq 'Experimental')
+      [string]$contextDatabase.pinnedVersion -ceq '0.1.19-Sprint.1' -or $context.ceilingTier -ceq 'Experimental'))
     if ($experimentalCommander) {
+      if ($commander037 -and ([string]$context.version -cne '0.1.19' -or
+          [string]$context.experimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.37 requires release 0.1.19 and the Experimental application feed.'
+      }
+      $expectedPin = if ($commander037) { '0.1.37' } else { '0.1.19-Sprint.1' }
+      $expectedHash = if ($commander037) {
+        '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36'
+      } else {
+        'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D'
+      }
       if ($context.ceilingTier -cne 'Experimental' -or
           [string]$contextDatabase.id -cne 'ATAPUtilities.Database' -or
-          [string]$contextDatabase.pinnedVersion -cne '0.1.19-Sprint.1' -or
-          [string]$contextDatabase.compatibleVersionRange -cne '[0.1.19-Sprint.1]' -or
+          [string]$contextDatabase.pinnedVersion -cne $expectedPin -or
+          [string]$contextDatabase.compatibleVersionRange -cne "[$expectedPin]" -or
           [string]$contextDatabase.lifecycleCeiling -cne 'database-experimental' -or
           [string]$contextDatabase.feed -cne 'database-experimental' -or
-          [string]$contextDatabase.nupkgSha256 -ine 'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D' -or
+          [string]$contextDatabase.nupkgSha256 -ine $expectedHash -or
+          $databaseAdmission.PinnedVersion -cne $expectedPin -or
           $databaseAdmission.Feed -cne 'database-experimental' -or
-          $databaseAdmission.NupkgSha256 -ine 'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D') {
+          $databaseAdmission.NupkgSha256 -ine $expectedHash) {
         throw 'AceCommander experimental database requires the exact adopted context reference, feed, hash, and Experimental ceiling.'
       }
       if ($Stage -cne 'Experimental') { throw 'AceCommander experimental database dependency permits only the Experimental stage.' }

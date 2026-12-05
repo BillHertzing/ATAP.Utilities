@@ -39,6 +39,18 @@ BeforeAll {
     $Fixture.Context | ConvertTo-Json -Depth 5 | Set-Content $Fixture.Path
     $Fixture.Hash = (Get-FileHash $Fixture.Path).Hash
   }
+  function New-Commander019ContextFixture {
+    $fixture = New-ReleaseContextFixture -Version '0.1.19'
+    $fixture.Context.experimentalFeed = 'releasebundle-experimental'
+    $fixture.Context.feedVersion = '0.1.19'
+    $fixture.Context.databasePackageReference = [ordered]@{
+      id = 'ATAPUtilities.Database'; pinnedVersion = '0.1.37'; compatibleVersionRange = '[0.1.37]'
+      lifecycleCeiling = 'database-experimental'; feed = 'database-experimental'
+      nupkgSha256 = '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36'
+    }
+    Save-FixtureContext $fixture
+    $fixture
+  }
 }
 
 Describe 'Application release fail-closed preparation' {
@@ -258,6 +270,61 @@ Describe 'Unit 845 exact Experimental-only AceCommander database dependency' -Ta
     { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -WhatIf } | Should -Not -Throw
     Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
   }
+  It 'admits the exact 0.1.19/0.1.37 context in Experimental preparation' {
+    $fixture = New-Commander019ContextFixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -WhatIf } | Should -Not -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
+  It 'refuses Commander 0.1.19/0.1.37 in <Stage> before any effects' -ForEach @(
+    @{ Stage = 'Development' }, @{ Stage = 'Integration' }, @{ Stage = 'QA' }, @{ Stage = 'Production' }
+  ) {
+    $fixture = New-Commander019ContextFixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $Stage 42 -Confirm:$false } |
+      Should -Throw '*permits only the Experimental stage*'
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
+  It 'refuses altered 0.1.19/0.1.37 context field <Field>' -ForEach @(
+    @{ Field = 'version'; Value = '0.1.20' },
+    @{ Field = 'version'; Value = '0.1.19+abc' },
+    @{ Field = 'experimentalFeed'; Value = 'releasebundle-stable' },
+    @{ Field = 'ceilingTier'; Value = 'Production' },
+    @{ Field = 'ceilingTier'; Value = 'Development' },
+    @{ Field = 'productId'; Value = 'AceOutpost' }
+  ) {
+    $fixture = New-Commander019ContextFixture
+    $fixture.Context[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
+  It 'refuses altered 0.1.37 database binding <Field> for 0.1.19' -ForEach @(
+    @{ Field = 'id'; Value = 'Other.Database' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.19-Sprint.1' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.20' },
+    @{ Field = 'compatibleVersionRange'; Value = '[0.1.37,0.1.38)' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-stable' },
+    @{ Field = 'feed'; Value = 'database-stable' },
+    @{ Field = 'nupkgSha256'; Value = 'A' * 64 }
+  ) {
+    $fixture = New-Commander019ContextFixture
+    $fixture.Context.databasePackageReference[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw '*exact adopted context*'
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
+  It 'refuses a 0.1.19 context that omits the database binding and claims Production' {
+    $fixture = New-Commander019ContextFixture
+    $fixture.Context.Remove('databasePackageReference')
+    $fixture.Context.ceilingTier = 'Production'
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw '*exact adopted context*'
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
   It 'refuses the retired 018 immutable tuple before any effects' {
     $fixture = New-ReleaseContextFixture
     $fixture.Context.databasePackageReference.pinnedVersion = '0.1.18-Sprint.1'
@@ -384,9 +451,10 @@ Describe 'Exact 020 Commander Production context preparation' -Tag 'Admission020
   }
 }
 
-Describe 'Exact 020 stable feed remains an actual release gate' -Tag 'Admission020' {
+Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'Admission037' {
   BeforeAll {
     function New-ReleaseBundle { param($BundlePath,$VerificationPath,$ManifestSchema) throw 'Unmocked verifier prohibited' }
+    function Get-SecretATAP { throw 'Unmocked secret resolution prohibited' }
   }
   BeforeEach {
     $script:release020Fixture=New-ReleaseContextFixture -ProductionDatabase -Version '0.1.13+23b039f0e2'
@@ -407,7 +475,8 @@ Describe 'Exact 020 stable feed remains an actual release gate' -Tag 'Admission0
     }
     Mock Invoke-WebRequest {
       if ($Uri -like '*/nuget/*') {
-        $Uri | Should -BeExactly 'https://utat022:50000/nuget/database-stable/v3/flatcontainer/ataputilities.database/0.1.20/ataputilities.database.0.1.20.nupkg'
+        $reference = $script:release020Fixture.Context.databasePackageReference
+        $Uri | Should -BeExactly "https://utat022:50000/nuget/$($reference.feed)/v3/flatcontainer/ataputilities.database/$($reference.pinnedVersion)/ataputilities.database.$($reference.pinnedVersion).nupkg"
         if ($script:release020Variant -eq 'MissingStable') { throw 'Synthetic required stable package missing' }
         Set-Content -LiteralPath $OutFile 'synthetic database bytes'
       } else {
@@ -419,12 +488,35 @@ Describe 'Exact 020 stable feed remains an actual release gate' -Tag 'Admission0
       [pscustomobject]@{Hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($selectedPath)))}
     }
     Mock Get-FileHash {
-      [pscustomobject]@{Hash=if($script:release020Variant -eq 'WrongStableBytes'){'A'*64}else{'33850F533FA266705EC017778BD45A35E9067CC57860E798139992C3C674CFF7'}}
+      $hash = if ($script:release020Variant -in 'WrongStableBytes', 'WrongExperimentalBytes') { 'A' * 64 }
+              else { $script:release020Fixture.Context.databasePackageReference.nupkgSha256 }
+      [pscustomobject]@{ Hash = $hash }
     } -ParameterFilter { [IO.Path]::GetFileName($LiteralPath) -ceq 'database-reference.nupkg' }
   }
   AfterEach {
     $global:settings=$script:release020Settings; $global:configRootKeys=$script:release020Keys
     Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+  }
+  It 're-verifies the exact 0.1.37 package in the idempotent Experimental stage' {
+    $script:release020Fixture = New-Commander019ContextFixture
+    $fixture = $script:release020Fixture
+    $receipt = Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false
+    $receipt.success | Should -BeTrue
+    $receipt.feed | Should -BeExactly 'releasebundle-experimental'
+    $receipt.databaseReferenceVerified | Should -BeTrue
+    $receipt.databaseApplied | Should -BeFalse
+    Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+      $Uri -ceq 'https://utat022:50000/nuget/database-experimental/v3/flatcontainer/ataputilities.database/0.1.37/ataputilities.database.0.1.37.nupkg'
+    }
+  }
+  It 'refuses wrong 0.1.37 Experimental bytes before touching the application feed' {
+    $script:release020Fixture = New-Commander019ContextFixture
+    $script:release020Variant = 'WrongExperimentalBytes'
+    $fixture = $script:release020Fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } |
+      Should -Throw '*Downloaded artifact hash conflicts*'
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly -ParameterFilter { $Uri -like '*/upack/*' }
+    Test-Path (Join-Path $fixture.Context.evidenceRoot '42/Experimental.json') | Should -BeFalse
   }
   It 're-downloads the exact stable database at all five ordered idempotent stages' {
     $fixture=$script:release020Fixture

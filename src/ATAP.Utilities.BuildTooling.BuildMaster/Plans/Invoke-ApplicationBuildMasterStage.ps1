@@ -180,6 +180,21 @@ function Invoke-ApplicationBuildMasterStage {
     if ($hostName -ine $env:COMPUTERNAME) { throw "This stage is bound to host '$hostName' but is running on '$env:COMPUTERNAME'." }
 
     # Bind the Commander sign-in release to its exact Experimental database route before effects.
+    $isCommander019 = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '\+', 2)[0] -ceq '0.1.19'
+    $isDatabase037 = $DatabasePackagePinnedVersion -ceq '0.1.37'
+    if ($isCommander019 -or $isDatabase037) {
+      if ($ProductId -cne 'AceCommander' -or $ReleaseVersion -cne '0.1.19' -or -not $isDatabase037) {
+        throw 'AceCommander 0.1.19 and database 0.1.37 must be selected together.'
+      }
+      if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
+        throw 'AceCommander database 0.1.37 permits only the Experimental Build route.'
+      }
+      if ($DatabasePackageId -cne 'ATAPUtilities.Database' -or
+          $DatabasePackageCompatibleVersionRange -cne '[0.1.37]' -or
+          $DatabasePackageLifecycleCeiling -cne 'database-experimental') {
+        throw 'AceCommander 0.1.19 requires the exact Experimental database 0.1.37 reference.'
+      }
+    }
     if ($ProductId -ceq 'AceCommander') {
       $isCommander015 = $ReleaseVersion -ceq '0.1.15'
       $isDatabase027 = $DatabasePackagePinnedVersion -ceq '0.1.27'
@@ -316,7 +331,7 @@ function Invoke-ApplicationBuildMasterStage {
     $publishRoot = [string]$publishResult.publishPath
     $provenancePath = [string]$publishResult.provenancePath
 
-    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36')
+    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37')
     $signRelease = {
       # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
       $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
@@ -381,6 +396,15 @@ function Invoke-ApplicationBuildMasterStage {
           $databaseAdmission.Feed -cne 'database-experimental' -or
           $databaseAdmission.NupkgSha256 -ine 'CA2AAE9F2391C3D30A12F251FD0022FA3CC14B06D742111269B3E9E68775BF6B') {
         throw 'AceCommander 0.1.18 requires the exact source-adopted Experimental 0.1.36 database admission.'
+      }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.37') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.37]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36') {
+        throw 'AceCommander 0.1.19 requires the exact source-adopted Experimental 0.1.37 database admission.'
       }
       $applicationCeiling = 'Experimental'
     } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {

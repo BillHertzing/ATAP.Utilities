@@ -395,6 +395,8 @@ function Get-ApplicationReleaseDatabaseAdmission {
     # 0.1.36 carries V00040-V00043 (V00043 Flyway checksum 717425336, deployed to EXPWHERTZING by BuildMaster
     # deployment 23127). Hash read back from the database-experimental feed bytes on 2026-12-03.
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.36'; CompatibleVersionRange = '[0.1.36]'; LifecycleCeiling = 'database-experimental'; Feed = 'database-experimental'; NupkgSha256 = 'CA2AAE9F2391C3D30A12F251FD0022FA3CC14B06D742111269B3E9E68775BF6B' }
+    # V00044 Experimental feed readback: database release 10489, build 21670, execution 23170.
+    [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.37'; CompatibleVersionRange = '[0.1.37]'; LifecycleCeiling = 'database-experimental'; Feed = 'database-experimental'; NupkgSha256 = '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.20'; CompatibleVersionRange = '[0.1.20]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = '33850F533FA266705EC017778BD45A35E9067CC57860E798139992C3C674CFF7' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.21'; CompatibleVersionRange = '[0.1.21]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = 'PENDING_VERIFIED_0_1_21_DATABASE_STABLE_SHA256' }
   )

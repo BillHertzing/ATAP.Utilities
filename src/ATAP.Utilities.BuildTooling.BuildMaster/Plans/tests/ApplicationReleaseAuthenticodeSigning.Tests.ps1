@@ -62,6 +62,19 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     It 'refuses database 0.1.36 for another product' {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.36' } | Should -Throw '*no admitted release database pin*'
     }
+    It 'selects the immutable 0.1.37 Experimental database package for Commander' {
+      $admission = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.37'
+      $admission.ProductId | Should -BeExactly 'AceCommander'
+      $admission.Id | Should -BeExactly 'ATAPUtilities.Database'
+      $admission.PinnedVersion | Should -BeExactly '0.1.37'
+      $admission.CompatibleVersionRange | Should -BeExactly '[0.1.37]'
+      $admission.LifecycleCeiling | Should -BeExactly 'database-experimental'
+      $admission.Feed | Should -BeExactly 'database-experimental'
+      $admission.NupkgSha256 | Should -BeExactly '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36'
+    }
+    It 'refuses database 0.1.37 for AceOutpost' {
+      { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.37' } | Should -Throw '*no admitted release database pin*'
+    }
     It 'refuses Commander 0.1.21 while the immutable stable package hash is pending' {
       $refusal = { Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.21' } | Should-Throw
       $refusal.Exception.Message | Should -BeExactly 'LF-only database 0.1.21 admission awaits the verified immutable database-stable package hash.'

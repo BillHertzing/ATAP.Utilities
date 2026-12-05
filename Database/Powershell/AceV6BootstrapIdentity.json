@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "identity": {
+    "UserId": "ae7c6997-0dc3-45a2-b269-d19d9b519be6",
+    "AccountPhiloteId": "c806f934-817b-44b8-a5b5-5afc170607ab",
+    "PersonId": "5c13da20-955f-4d2d-b7d1-cd5e8600e3de",
+    "OrganizationId": "dcb6f98f-b069-4900-bacd-279ff0f081fd",
+    "MembershipId": "a47a0810-faea-4f8e-ae9a-5730757348d4",
+    "HostId": "2c262ab3-11d7-4b3e-86bd-feb4d843ad32",
+    "HostOrganizationLinkId": "79e8b919-1f4e-457f-ad9d-b87158760171"
+  },
+  "targets": {
+    "Experimental": {
+      "SqlInstance": "UTAT022\\EXPWHERTZING",
+      "Database": "ATAPUtilities"
+    },
+    "Development": {
+      "SqlInstance": "UTAT022\\DEVWHERTZING",
+      "Database": "ATAPUtilities"
+    }
+  }
+}

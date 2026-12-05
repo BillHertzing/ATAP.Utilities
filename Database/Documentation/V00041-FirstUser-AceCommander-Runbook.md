@@ -1,7 +1,7 @@
 # V00041 runbook: first user, AceCommander service and first password
 
 Draft 2026-12-01, for a tier database after the V00041 package is applied to it through BuildMaster. These steps are
-not part of the migration: they write tier-specific values, and each one is run by hand, once per tier database.
+not part of the migration. Run each step separately under the approval for that tier database.
 
 ## Who runs it and where
 
@@ -30,8 +30,12 @@ not part of the migration: they write tier-specific values, and each one is run 
 
   If this table and the function ever differ, the function is right.
 
-- Record every ID you mint in the tier's evidence folder (`D:\ATAPArtifacts\AgentWork\Sprint0017\...`) before running
-  the step that uses it. Each step is safe to repeat with the same IDs: it answers `ExactReplay` and changes nothing.
+- Use the [V00041 identity record](../Powershell/AceV6BootstrapIdentity.json) for steps 1 and 2. It binds the same
+  person, household and UTAT022 host to `ATAPUtilities` on `UTAT022\EXPWHERTZING` and `UTAT022\DEVWHERTZING`.
+  Integration, QA and Production require an approved identity binding before using this workflow.
+- Keep the service, Windows binding and enrollment request IDs in that tier's evidence folder. Reuse the recorded
+  inputs on an approved repeat. The stored procedures return `ExactReplay` for an exact repeat and refuse conflicting
+  existing data.
 
 ## Fixed values (V00041)
 
@@ -48,34 +52,32 @@ These are fixed in the migration. AceCommander's credential-profile configuratio
 
 ## Step 1. The first user
 
-`Ace.BootstrapFirstUser` creates the account, person, organization, primary membership and Owner role. It works only
-while the database has no user. Mint the five IDs first.
+`Ace.BootstrapFirstUser` creates the account, person, organization, primary membership and Owner role. It creates
+these rows only while the database has no user. Use the five IDs already recorded for Bill Hertzing and the
+Hertzing Household.
 
 ```powershell
-$i = 'UTAT022\EXPWHERTZING'; $db = 'ATAPUtilities'
-$ids = [ordered]@{ UserId = [guid]::NewGuid(); AccountPhiloteId = [guid]::NewGuid(); PersonId = [guid]::NewGuid()
-                   OrganizationId = [guid]::NewGuid(); MembershipId = [guid]::NewGuid() }
-$ids | ConvertTo-Json | Set-Content -LiteralPath '<evidence folder>\FirstUser-Ids.json'
-Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{
-    UserId = $ids.UserId; AccountPhiloteId = $ids.AccountPhiloteId; PersonId = $ids.PersonId
-    PersonDisplayName = 'Bill Hertzing'; OrganizationId = $ids.OrganizationId; OrganizationEntityTypeCode = 'Household'
-    OrganizationDisplayName = 'Hertzing Household'; MembershipId = $ids.MembershipId; TimeZoneId = 'America/Denver'
-    SourceReference = 'V00041 runbook, step 1' } -Query 'EXEC Ace.BootstrapFirstUser @UserId, @AccountPhiloteId, @PersonId,
-    @PersonDisplayName, @OrganizationId, @OrganizationEntityTypeCode, @OrganizationDisplayName, @MembershipId, @TimeZoneId, @SourceReference;'
+$utilitiesRoot = '<ATAP.Utilities worktree root>'
+. (Join-Path $utilitiesRoot 'Database\Powershell\Invoke-AceV6IdentityBootstrap.ps1')
+$tier = 'Experimental' # or 'Development'
+Invoke-AceV6BootstrapFirstUser -Tier $tier -WhatIf
 ```
 
-Expect `Disposition = Created` (or `ExactReplay` on a repeat).
+After Bill approves step 1 for that tier, replace `-WhatIf` with `-Confirm`. Expect `Disposition = Created` or
+`ExactReplay`. If the procedure refuses conflicting existing rows, stop for review before proceeding to step 2.
 
 ## Step 2. The host UTAT022
 
-`Ace.RegisterHost` creates the host, owned by the first organization, with an Active Owner link.
+`Ace.RegisterHost` creates the recorded UTAT022 host and Active Owner link to the same household. Use the tier
+from step 1 after it returns `Created` or `ExactReplay`. If starting a fresh shell, load the same helper and set the
+same tier again.
 
 ```powershell
-$ids.HostId = [guid]::NewGuid(); $ids.HostOrganizationLinkId = [guid]::NewGuid()
-Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ HostId = $ids.HostId; OrganizationId = $ids.OrganizationId
-    HostOrganizationLinkId = $ids.HostOrganizationLinkId; UserId = $ids.UserId } -Query "EXEC Ace.RegisterHost @HostId,
-    N'UTAT022', @OrganizationId, @HostOrganizationLinkId, N'V00041 runbook, step 2', @UserId;"
+Invoke-AceV6RegisterHost -Tier $tier -WhatIf
 ```
+
+After Bill separately approves step 2 for that tier, replace `-WhatIf` with `-Confirm`. Expect `Created` or
+`ExactReplay`. A conflict stops the run. Preserve the existing rows and recorded IDs for review.
 
 ## Step 3. The AceCommander service
 
@@ -91,11 +93,23 @@ The service account must already exist as an enabled Windows login on the instan
 account and the service name from `Resolve-AceCommanderServiceAccount`; never type them. Replace
 `${SPRINT_WORKTREE_PATH_ACE}` with the Ace sprint worktree path (or the stable Ace path after the sprint).
 
+Before running step 3, read the fixed `HostId` and `UserId` for the same Experimental or Development target through
+`Get-AceV6BootstrapIdentity`. The resolver does no SQL work. Use these IDs as the host and registered-by user for
+H35. Mint and record one separate `AceCommanderServiceId` for the target tier's service on its first registration.
+Reuse that tier's recorded service ID on a repeat.
+
 ```powershell
 . "${SPRINT_WORKTREE_PATH_ACE}\AceCommander\Deployment\Resolve-AceCommanderServiceAccount.ps1"
-$tier = 'Experimental'
+$identity = Get-AceV6BootstrapIdentity -Tier $tier
+$i = $identity.SqlInstance
+$db = $identity.Database
+$ids = @{
+    UserId = $identity.UserId
+    OrganizationId = $identity.OrganizationId
+    HostId = $identity.HostId
+    AceCommanderServiceId = [guid] '<recorded service ID for this tier>'
+}
 $svc = Resolve-AceCommanderServiceAccount -TierCode $tier -HostName 'UTAT022'
-$ids.AceCommanderServiceId = [guid]::NewGuid()
 Invoke-DbaQuery -SqlInstance $i -Database $db -SqlParameter @{ A = $ids.AceCommanderServiceId; H = $ids.HostId
     T = $tier; S = $svc.ServiceName; N = $svc.Account; U = $ids.UserId } -Query "EXEC Ace.RegisterAceCommanderService @A, @H,
     @T, @S, @N, @U;"
@@ -315,5 +329,6 @@ Windows service name. The signed release manifest and the database deployment
 receipt must name the same exact database package version. For Experimental,
 the Windows service name is `ServiceAceCommanderExperimental`.
 
-Steps 1 to 4 can run as soon as V00041 is applied. The throwaway test checked the database half of steps 7 and 8 by
+Run steps 1 to 4 only after V00041 is applied and the respective tier and step approvals are recorded. The throwaway
+test checked the database half of steps 7 and 8 by
 running as the service account: the grant set a password, and the sign-in lookup found it with this profile.

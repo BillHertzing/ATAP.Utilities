@@ -179,20 +179,23 @@ function Invoke-ApplicationBuildMasterStage {
     $hostName = if ([string]::IsNullOrWhiteSpace($ExpectedHostName)) { $env:COMPUTERNAME } else { $ExpectedHostName }
     if ($hostName -ine $env:COMPUTERNAME) { throw "This stage is bound to host '$hostName' but is running on '$env:COMPUTERNAME'." }
 
-    # Bind the Commander sign-in release to its exact Experimental database route before effects.
-    $isCommander019 = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '\+', 2)[0] -ceq '0.1.19'
+    # Bind the Commander 0.1.37 releases to their exact database routes before effects.
+    $isCommander037Release = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '\+', 2)[0] -cin @('0.1.19', '0.1.20')
+    $isCommander020 = $ProductId -ceq 'AceCommander' -and $ReleaseVersion -ceq '0.1.20'
     $isDatabase037 = $DatabasePackagePinnedVersion -ceq '0.1.37'
-    if ($isCommander019 -or $isDatabase037) {
-      if ($ProductId -cne 'AceCommander' -or $ReleaseVersion -cne '0.1.19' -or -not $isDatabase037) {
-        throw 'AceCommander 0.1.19 and database 0.1.37 must be selected together.'
+    if ($isCommander037Release -or $isDatabase037) {
+      if ($ProductId -cne 'AceCommander' -or $ReleaseVersion -cnotin @('0.1.19', '0.1.20') -or -not $isDatabase037) {
+        throw 'Database 0.1.37 requires exact AceCommander release 0.1.19 or 0.1.20, and those releases require that pin.'
       }
       if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
         throw 'AceCommander database 0.1.37 permits only the Experimental Build route.'
       }
+      $requiredCeiling = if ($isCommander020) { 'database-production' } else { 'database-experimental' }
       if ($DatabasePackageId -cne 'ATAPUtilities.Database' -or
           $DatabasePackageCompatibleVersionRange -cne '[0.1.37]' -or
-          $DatabasePackageLifecycleCeiling -cne 'database-experimental') {
-        throw 'AceCommander 0.1.19 requires the exact Experimental database 0.1.37 reference.'
+          $DatabasePackageLifecycleCeiling -cne $requiredCeiling) {
+        $tier = if ($isCommander020) { 'Production' } else { 'Experimental' }
+        throw "AceCommander $ReleaseVersion requires the exact $tier database 0.1.37 reference."
       }
     }
     if ($ProductId -ceq 'AceCommander') {
@@ -365,11 +368,13 @@ function Invoke-ApplicationBuildMasterStage {
     if (-not $verifyDatabaseBeforeSigning) { . $signRelease }
 
     # 4. Bind the admitted database bytes BEFORE any bundler/archive/upload boundary.
-    $databaseAdmission = Get-ApplicationReleaseDatabaseAdmission -ProductId $ProductId -DatabasePackagePinnedVersion $DatabasePackagePinnedVersion
+    $databaseAdmission = Get-ApplicationReleaseDatabaseAdmission -ProductId $ProductId -DatabasePackagePinnedVersion $DatabasePackagePinnedVersion -ReleaseVersion $ReleaseVersion
     if ($DatabasePackageId -cne $databaseAdmission.Id -or $DatabasePackagePinnedVersion -cne $databaseAdmission.PinnedVersion -or
         ($databaseAdmission.CompatibleVersionRange -and $DatabasePackageCompatibleVersionRange -cne $databaseAdmission.CompatibleVersionRange) -or
         ($databaseAdmission.LifecycleCeiling -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.LifecycleCeiling) -or
-        $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed) { throw 'Database reference is outside the admitted application release pin.' }
+        (-not $isCommander020 -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed)) {
+      throw 'Database reference is outside the admitted application release pin.'
+    }
     $applicationCeiling = 'Production'
     if ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.27') {
       if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
@@ -399,14 +404,15 @@ function Invoke-ApplicationBuildMasterStage {
       }
       $applicationCeiling = 'Experimental'
     } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.37') {
+      $requiredFeed = if ($isCommander020) { 'database-stable' } else { 'database-experimental' }
+      $requiredCeiling = if ($isCommander020) { 'database-production' } else { 'database-experimental' }
+      $applicationCeiling = if ($isCommander020) { 'Production' } else { 'Experimental' }
       if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
           $databaseAdmission.CompatibleVersionRange -cne '[0.1.37]' -or
-          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
-          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.LifecycleCeiling -cne $requiredCeiling -or $databaseAdmission.Feed -cne $requiredFeed -or
           $databaseAdmission.NupkgSha256 -ine '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36') {
-        throw 'AceCommander 0.1.19 requires the exact source-adopted Experimental 0.1.37 database admission.'
+        throw "AceCommander $ReleaseVersion requires the exact source-adopted $applicationCeiling 0.1.37 database admission."
       }
-      $applicationCeiling = 'Experimental'
     } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {
       if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or $databaseAdmission.PinnedVersion -cne '0.1.19-Sprint.1' -or
           $databaseAdmission.CompatibleVersionRange -cne '[0.1.19-Sprint.1]' -or $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or

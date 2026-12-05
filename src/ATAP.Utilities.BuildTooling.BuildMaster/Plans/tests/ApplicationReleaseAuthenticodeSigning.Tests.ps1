@@ -62,6 +62,18 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     It 'refuses database 0.1.36 for another product' {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.36' } | Should -Throw '*no admitted release database pin*'
     }
+    It 'takes the successor archive from database-stable while retaining its Production lifecycle scope' {
+      $selected = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.37' -ReleaseVersion '0.1.20'
+      $selected.Id | Should -BeExactly 'ATAPUtilities.Database'
+      $selected.CompatibleVersionRange | Should -BeExactly '[0.1.37]'
+      $selected.LifecycleCeiling | Should -BeExactly 'database-production'
+      $selected.Feed | Should -BeExactly 'database-stable'
+      $selected.NupkgSha256 | Should -BeExactly '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36'
+      $historical = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.37' -ReleaseVersion '0.1.19'
+      $historical.Feed | Should -BeExactly 'database-experimental'
+      $historical.LifecycleCeiling | Should -BeExactly 'database-experimental'
+      $historical.NupkgSha256 | Should -BeExactly $selected.NupkgSha256
+    }
     It 'selects the immutable 0.1.37 Experimental database package for Commander' {
       $admission = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.37'
       $admission.ProductId | Should -BeExactly 'AceCommander'

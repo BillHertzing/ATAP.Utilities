@@ -51,6 +51,16 @@ BeforeAll {
     Save-FixtureContext $fixture
     $fixture
   }
+  function New-CommanderSuccessorContextFixture {
+    $fixture = New-Commander019ContextFixture
+    $fixture.Context.version = '0.1.20'
+    $fixture.Context.feedVersion = '0.1.20'
+    $fixture.Context.ceilingTier = 'Production'
+    $fixture.Context.databasePackageReference.lifecycleCeiling = 'database-production'
+    $fixture.Context.databasePackageReference.feed = 'database-stable'
+    Save-FixtureContext $fixture
+    $fixture
+  }
 }
 
 Describe 'Application release fail-closed preparation' {
@@ -421,6 +431,36 @@ Describe 'Exact 020 Commander Production context preparation' -Tag 'Admission020
       { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -WhatIf } | Should -Not -Throw
     }
   }
+  It 'refuses altered successor release coordinate <Field> before effects' -ForEach @(
+    @{ Field = 'version'; Value = '0.1.20+metadata' },
+    @{ Field = 'version'; Value = '0.1.21' },
+    @{ Field = 'feedVersion'; Value = '0.1.19' },
+    @{ Field = 'ceilingTier'; Value = 'Experimental' },
+    @{ Field = 'experimentalFeed'; Value = 'releasebundle-production' },
+    @{ Field = 'productId'; Value = 'AceOutpost' }
+  ) {
+    $fixture = New-CommanderSuccessorContextFixture
+    $fixture.Context[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
+  It 'refuses altered successor database field <Field> before effects' -ForEach @(
+    @{ Field = 'id'; Value = 'Other.Database' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.20' },
+    @{ Field = 'compatibleVersionRange'; Value = '[0.1.37,0.1.38)' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-stable' },
+    @{ Field = 'feed'; Value = 'database-production' },
+    @{ Field = 'nupkgSha256'; Value = 'A' * 64 }
+  ) {
+    $fixture = New-CommanderSuccessorContextFixture
+    $fixture.Context.databasePackageReference[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+
   It 'refuses changed Production context field <Field> before effects' -ForEach @(
     @{Field='id';Value='Other.Database'}, @{Field='pinnedVersion';Value='0.1.21'},
     @{Field='pinnedVersion';Value=''}, @{Field='compatibleVersionRange';Value='[0.1.20,0.1.21)'},
@@ -459,6 +499,7 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
   BeforeEach {
     $script:release020Fixture=New-ReleaseContextFixture -ProductionDatabase -Version '0.1.13+23b039f0e2'
     $script:release020Variant=''
+    $script:successorTransfers = [Collections.Generic.List[hashtable]]::new()
     $script:release020Settings=$global:settings; $script:release020Keys=$global:configRootKeys
     $global:configRootKeys=@{ServicePlacementMapConfigRootKey='Placement'}
     $global:settings=@{Placement=@{ProGet='utat022'}}
@@ -467,7 +508,22 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
     Mock Start-Transcript { }
     Mock Stop-Transcript { }
     Mock Resolve-ApplicationReleaseSecret { 'SYNTHETIC-NOT-A-CREDENTIAL' }
-    Mock Invoke-RestMethod { throw 'Unexpected upload/promotion in already-present fixture' }
+    Mock Invoke-RestMethod {
+      if ($script:release020Variant -cne 'AdvanceSuccessor') {
+        throw 'Unexpected upload or promotion in an already-present fixture.'
+      }
+      if ($Method -ne 'Post') { throw 'Expected POST for the mocked transfer.' }
+      if ($Uri -ceq 'https://utat022:50000/upack/releasebundle-experimental/upload') {
+        $InFile | Should -BeExactly $script:release020Fixture.Context.bundlePath
+        $script:successorTransfers.Add(@{ From = 'local'; To = 'releasebundle-experimental' })
+      } elseif ($Uri -ceq 'https://utat022:50000/api/promotions/promote') {
+        $Body.name | Should -BeExactly 'AceCommander'
+        $Body.version | Should -BeExactly '0.1.20'
+        $script:successorTransfers.Add(@{ From = $Body.fromFeed; To = $Body.toFeed })
+      } else {
+        throw 'Unexpected mocked transfer route.'
+      }
+    }
     Mock New-ReleaseBundle {
       [IO.Directory]::CreateDirectory($VerificationPath) | Out-Null
       @{databasePackageReference=$script:release020Fixture.Context.databasePackageReference; applicationProvenance=@{root=@{qualityTier='Production';version='0.1.13.1+23b039f0e2'};components=@()}} | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $VerificationPath 'manifest.json')
@@ -480,6 +536,11 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
         if ($script:release020Variant -eq 'MissingStable') { throw 'Synthetic required stable package missing' }
         Set-Content -LiteralPath $OutFile 'synthetic database bytes'
       } else {
+        if ($script:release020Variant -ceq 'AdvanceSuccessor' -and
+            [IO.Path]::GetFileName($OutFile) -ceq 'destination-before.upack') {
+          $response = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::NotFound)
+          throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic missing destination.', $response)
+        }
         Copy-Item -LiteralPath $script:release020Fixture.Context.bundlePath -Destination $OutFile
       }
     }
@@ -495,7 +556,9 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
   }
   AfterEach {
     $global:settings=$script:release020Settings; $global:configRootKeys=$script:release020Keys
-    Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    if ($script:release020Variant -cne 'AdvanceSuccessor') {
+      Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    }
   }
   It 're-verifies the exact 0.1.37 package in the idempotent Experimental stage' {
     $script:release020Fixture = New-Commander019ContextFixture
@@ -518,6 +581,44 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
     Should -Invoke Invoke-WebRequest -Times 0 -Exactly -ParameterFilter { $Uri -like '*/upack/*' }
     Test-Path (Join-Path $fixture.Context.evidenceRoot '42/Experimental.json') | Should -BeFalse
   }
+  It 'checks stable 0.1.37 and follows all five successor artifact routes in order' {
+    $script:release020Fixture = New-CommanderSuccessorContextFixture
+    $script:release020Variant = 'AdvanceSuccessor'
+    $fixture = $script:release020Fixture
+    $tiers = @('Experimental', 'Development', 'Integration', 'QA', 'Production')
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Production 42 -Confirm:$false } | Should -Throw
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    for ($index = 0; $index -lt $tiers.Count; $index++) {
+      $stage = $tiers[$index]
+      $dest = 'releasebundle-' + $stage.ToLowerInvariant()
+      $source = if ($index) { 'releasebundle-' + $tiers[$index - 1].ToLowerInvariant() } else { 'local' }
+      $receipt = Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -Confirm:$false
+      $receipt.stage | Should -BeExactly $stage
+      $receipt.feed | Should -BeExactly $dest
+      $receipt.databaseReferenceVerified | Should -BeTrue
+      $receipt.databaseApplied | Should -BeFalse
+      $script:successorTransfers[$index].From | Should -BeExactly $source
+      $script:successorTransfers[$index].To | Should -BeExactly $dest
+    }
+    Should -Invoke Invoke-WebRequest -Times 5 -Exactly -ParameterFilter {
+      $Uri -ceq 'https://utat022:50000/nuget/database-stable/v3/flatcontainer/ataputilities.database/0.1.37/ataputilities.database.0.1.37.nupkg'
+    }
+    Should -Invoke Invoke-WebRequest -Times 4 -Exactly -ParameterFilter {
+      [IO.Path]::GetFileName($OutFile) -ceq 'source.upack'
+    }
+    Should -Invoke Invoke-RestMethod -Times 5 -Exactly
+  }
+
+  It 'leaves the successor application feed untouched if the stable pin bytes differ' {
+    $script:release020Fixture = New-CommanderSuccessorContextFixture
+    $script:release020Variant = 'WrongStableBytes'
+    $fixture = $script:release020Fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } |
+      Should -Throw '*Downloaded artifact hash conflicts*'
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly -ParameterFilter { $Uri -like '*/upack/*' }
+  }
+
   It 're-downloads the exact stable database at all five ordered idempotent stages' {
     $fixture=$script:release020Fixture
     foreach ($stage in @('Experimental','Development','Integration','QA','Production')) {

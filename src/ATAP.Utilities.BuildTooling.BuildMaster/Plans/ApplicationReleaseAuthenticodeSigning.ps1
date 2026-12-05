@@ -379,12 +379,16 @@ function Get-ApplicationReleaseDatabaseAdmission {
     Selects one exact source-admitted version. Omission retains the historical
     product default; explicitly blank, unknown, or differently cased values fail.
     Admission does not prove that the package has reached its required feed.
+  .PARAMETER ReleaseVersion
+    Selects the database 0.1.37 feed and lifecycle ceiling for the exact Commander successor.
+    Omission retains the existing Experimental selection for database 0.1.37.
   #>
   [CmdletBinding()]
   [OutputType([pscustomobject])]
   param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId,
-    [AllowNull()][AllowEmptyString()][string]$DatabasePackagePinnedVersion
+    [AllowNull()][AllowEmptyString()][string]$DatabasePackagePinnedVersion,
+    [string]$ReleaseVersion
   )
 
   $admissions = @(
@@ -420,6 +424,12 @@ function Get-ApplicationReleaseDatabaseAdmission {
       [string]::Equals($selectedVersion, '0.1.21', [StringComparison]::Ordinal) -and
       [string]$match[0].NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
     throw 'LF-only database 0.1.21 admission awaits the verified immutable database-stable package hash.'
+  }
+  if ($ProductId -ceq 'AceCommander' -and $selectedVersion -ceq '0.1.37' -and [string]::Equals($ReleaseVersion, '0.1.20', [StringComparison]::Ordinal)) {
+    # Production received the same immutable V00044 package. Its archive feed and
+    # the runtime lifecycle assertion serve different boundaries.
+    $match[0].Feed = 'database-stable'
+    $match[0].LifecycleCeiling = 'database-production'
   }
   return $match[0]
 }

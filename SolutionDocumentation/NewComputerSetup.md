@@ -1644,6 +1644,37 @@ foreach ($entry in $serviceAccounts) {
 }
 ```
 
+### Dedicated Ace Outpost admission identity
+
+Development-host setup requires a dedicated, non-administrator local Windows account
+with the proposed name `SvcAceAdmission`. Use the established local-account provisioning
+procedure. Follow the `ComputerLogins` convention for the planned host login item
+`SvcAceAdmission.<hostname>`, using the lowercase hostname. Verify the actual local SID
+and non-administrator status on each host. The current service-account provisioning
+helpers and BWS allowlist do not yet include this account.
+
+Using the account or its key for admission, granting private-key access, and registering
+an admission task require an independently assigned admission-runner role for the host.
+In the proposed ATAP Consulting Coordinator BoltOn workflow, BuildMaster requests an
+on-demand admission action on the assigned host. The action starts on request and runs
+under that host's `SvcAceAdmission` SID with the access needed for admission. This
+workflow requires no continuously running Windows service.
+
+Before enabling the approved runner:
+
+1. Verify the action runs as the recorded local SID and has only the access needed
+   for admission. The account must have no access to S-1C signing keys or publisher
+   rights.
+2. Bind a separately held private key and a certificate with a custom admission-only
+   enhanced key usage (EKU). Require the approved EKU and exact public certificate
+   pin before use. Exclude the standard code-signing EKU. Verify private-key access
+   under the dedicated identity and verify that `SvcBuildMaster` cannot use the key.
+
+Actual host credentials and SIDs, the production admission OID, certificate installation
+and pin, and any task registration remain to be bound and verified. Use the
+[dedicated admission provisioning gate](Runbook-NewComputerProvisioning.md#dedicated-admission-provisioning-gate)
+for the setup sequence and runner approval.
+
 ## Step 6: Install SQL Server and Record the Setup Media Path
 
 ### 6.1 Preserve the setup media location

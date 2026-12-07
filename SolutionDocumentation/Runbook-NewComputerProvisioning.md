@@ -361,6 +361,26 @@ and what it must never do.
 - **Exit:** `Status = Success`, `UserCreated = True`, `SeServiceLogonRight = True` per
   account.
 
+#### Dedicated admission provisioning gate
+
+- **Development-host setup** requires the dedicated local `SvcAceAdmission` account.
+  Follow the [dedicated admission identity setup](NewComputerSetup.md#dedicated-ace-outpost-admission-identity).
+  Use the established local-account provisioning procedure and the planned
+  `SvcAceAdmission.<hostname>` login item in `ComputerLogins` under the existing O2
+  naming convention. Record the resolved local SID and non-administrator status.
+  The current O2, O3, and A3 provisioning paths do not yet include this account.
+- **Admission-runner approval** is a separate host-role decision. Using the account or
+  its key for admission, granting private-key access, and registering an admission
+  task require that host's assignment. BuildMaster requests the on-demand action,
+  which runs under the assigned host's local `SvcAceAdmission` SID. The account must
+  have no S-1C key access or publisher rights. `SvcBuildMaster` must have no admission
+  private-key access.
+- **Before first admission** verify the action runs under the recorded local SID,
+  the approved admission-only EKU and certificate pin match, key custody is in place,
+  and any approved task's registered identity and action are correct. Retain
+  metadata-only evidence. Actual host credentials and SIDs, the production OID,
+  certificate installation and pin, and any task registration remain pending.
+
 ### A4 — SQL Server instances and databases
 
 - **Entry:** H4.

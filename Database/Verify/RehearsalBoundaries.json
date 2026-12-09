@@ -116,6 +116,18 @@
       "script": "V00045__V6_Ace_Device_Command_V1_Lifetime.sql",
       "description": "V6 Ace Device Command V1 Lifetime",
       "checksum": -1268629578
+    },
+    {
+      "version": "00046",
+      "script": "V00046__V6_Ace_Product_Catalog.sql",
+      "description": "V6 Ace Product Catalog",
+      "checksum": -581271841
+    },
+    {
+      "version": "00047",
+      "script": "V00047__V6_Ace_Product_Identity_Issuance.sql",
+      "description": "V6 Ace Product Identity Issuance",
+      "checksum": 1001319086
     }
   ],
   "boundaries": [
@@ -179,6 +191,32 @@
       "version": "00045",
       "kind": "Plain",
       "phaseTag": "V6L45"
+    },
+    {
+      "version": "00046",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6PC46",
+      "sessionContextKey": "ATAP.V6ProductCatalog46.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ProductCatalog_V00046.sql",
+          "sha256": "E806F85C5DA19DE0FAC5D05EF067AFDF6E710C5FC91C8C94D9F84BC69E5C2370"
+        }
+      ]
+    },
+    {
+      "version": "00047",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6PI47",
+      "sessionContextKey": "ATAP.V6ProductIssuance47.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ProductIssuance_V00047.sql",
+          "sha256": "203D33C391ED605DC9BE647801EF0110AAB3116E60915C8193CBB94C7FA076E3"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
@@ -189,7 +227,8 @@
     "00041",
     "00042",
     "00043",
-    "00044"
+    "00044",
+    "00045"
   ],
   "refusedLineages": [
     {

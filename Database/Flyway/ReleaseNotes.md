@@ -1,5 +1,28 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.40 (2026-12-08)
+
+V00047 adds the ACE product catalog custodian and permanent issuance records. It seeds the Foundation appointment
+and the first AI Proxy code, GUID and provenance. The registry preserves the issued pair and checks it against
+existing and future product rows. The database owner records future approved issuances through
+`Ace.RecordSoftwareProductIdentityIssuance`. Exact replay preserves the record. Product catalog state, tenant seed,
+release admission and installation follow their existing boundaries.
+
+## 0.1.39 (2026-12-08)
+
+V00046 adds the V6 product catalog identity and lookup foundation.
+
+- Store Philote-backed products, publisher registrations, and effective product state. Preserve the permanent
+  Coordinator Communications and Coordinator Orchestrator code and GUID pairs.
+- Database owners load an approved, additive catalog revision through Ace.SeedSoftwareProductCatalog.
+  The procedure requires an active creator and existing publisher and owner organization bindings. It records
+  source provenance and input digests and preserves the original receipt on exact replay. Built-in seed rows
+  provide kind and status vocabulary. Operational product rows require the approved identity and authority input.
+- Ace.ReadSoftwareProduct resolves an exact GUID, code or matching pair as of a UTC instant. AceCommander has
+  procedure execution permission. The result exposes product metadata and status; release and installation
+  admission are separate. Device file registration and signed commands retain their existing contracts.
+- Rehearsal verifies the V00045 predecessor and V00046 catalog boundary. The V00045 baseline is admitted.
+
 ## 0.1.38 (2026-12-05)
 
 V00045 enforces the approved 24-hour maximum for version 1 device commands (H13). V00010 through V00044 and their

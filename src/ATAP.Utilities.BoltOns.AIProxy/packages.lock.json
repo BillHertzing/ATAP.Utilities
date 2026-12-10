@@ -38,6 +38,15 @@
           "System.Security.Cryptography.ProtectedData": "9.0.4"
         }
       },
+      "ATAP.Utilities.Sqlite.MigrationContract": {
+        "type": "Direct",
+        "requested": "[0.1.0, 0.1.0]",
+        "resolved": "0.1.0",
+        "contentHash": "RzC4FdKQoZLOrcGr2sNiXTjM6GsfyOsWfIBuKxKk4BIl3f5PlBNXcKR7mrjImSbU8QMwIkrHatxZNHNr0xC06w==",
+        "dependencies": {
+          "Microsoft.Data.Sqlite.Core": "10.0.15"
+        }
+      },
       "Microsoft.Extensions.Configuration.Abstractions": {
         "type": "Direct",
         "requested": "[10.0.15, )",
@@ -87,6 +96,12 @@
         "requested": "[3.9.50, )",
         "resolved": "3.9.50",
         "contentHash": "HtOgGF6jZ+WYbXnCUCYPT8Y2d6mIJo9ozjK/FINTRsXdm4Zgv9GehUMa7EFoGQkqrMcDJNOIDwCmENnvXg4UbA=="
+      },
+      "SQLitePCLRaw.core": {
+        "type": "Direct",
+        "requested": "[3.0.2, 3.0.2]",
+        "resolved": "3.0.2",
+        "contentHash": "tnbRf0muOOSJK1RLCfyYK13jynFScgL4xMj7yC3oy8lrrGKXTKmOoWjfdV+cFfBRdppm4qST31hvp8ihgIgvMQ=="
       },
       "BouncyCastle.Cryptography": {
         "type": "Transitive",
@@ -197,6 +212,15 @@
         "contentHash": "5p3fO6SkdneiiiWw/NhqElYZCNburfqxhAg367K2j0sfx/CAAwdKAw879ouVFzplj+d5dB1S1BGetmrh8Uc8xw==",
         "dependencies": {
           "ATAP.Utilities.ETW": "0.1.5"
+        }
+      },
+      "Microsoft.Data.Sqlite.Core": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "mjDz/zleAF78J1KRN9FludN2bzbsMWoXYSLVcawADle7RBhZYpFZYivGRvbvlH/RtXT/gjO0yhG99tzdFiET+A==",
+        "dependencies": {
+          "SQLitePCLRaw.core": "2.1.13"
         }
       },
       "Microsoft.Extensions.Configuration": {

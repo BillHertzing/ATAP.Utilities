@@ -36,11 +36,45 @@ internal sealed class ProxyOwnedTrust(
 internal sealed class AceOutpostProxyProductionTrust : IAceOutpostProxyTrustAdmission
 {
     private static readonly TimeSpan AdmissionTimeout = TimeSpan.FromSeconds(24);
+    private readonly AceOutpostProxyHostedBindingReader? heldReader;
+    private readonly TimeProvider clock;
+    private readonly Action<AceOutpostProxyProductionBinding, CancellationToken>? inertAfterHeldRead;
+
+    private AceOutpostProxyProductionTrust(
+        AceOutpostProxyHostedBindingReader? heldReader,
+        TimeProvider clock,
+        Action<AceOutpostProxyProductionBinding, CancellationToken>? inertAfterHeldRead)
+    {
+        this.heldReader = heldReader;
+        this.clock = clock;
+        this.inertAfterHeldRead = inertAfterHeldRead;
+    }
+
+    internal static AceOutpostProxyProductionTrust ForHostedTier(
+        string releaseVersion,
+        string expectedServiceSid,
+        Action<CancellationToken, Action<ReadOnlyMemory<byte>, string>>? borrow,
+        TimeProvider clock,
+        Action<AceOutpostProxyProductionBinding, CancellationToken>? inertAfterHeldRead)
+    {
+        if (!AceOutpostProxyHostedBindingReader.IsCanonicalVersion(releaseVersion))
+        {
+            throw new InvalidOperationException("The selected AI Proxy release is invalid.");
+        }
+
+        return new(borrow is null ? null : new(releaseVersion, expectedServiceSid, borrow),
+            clock, inertAfterHeldRead);
+    }
+
+    internal bool IsHeldDevelopment => heldReader is not null;
+
+    internal bool CanAcquireHeldDevelopment(string releaseVersion) => IsHeldDevelopment &&
+        string.Equals(heldReader?.ReleaseVersion, releaseVersion, StringComparison.Ordinal);
 
     public async ValueTask<ProxyTrustResult> AcquireAsync(string releaseVersion, CancellationToken cancellationToken)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(AdmissionTimeout);
+        using var budget = new CancellationTokenSource(AdmissionTimeout, clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
         string[] statuses = ["SKIP", "SKIP", "SKIP"];
         var phase = "BINDING_INVALID";
         ProductCredentials? credentials = null;
@@ -48,7 +82,17 @@ internal sealed class AceOutpostProxyProductionTrust : IAceOutpostProxyTrustAdmi
         try
         {
             deadline.Token.ThrowIfCancellationRequested();
-            var binding = AceOutpostProxyProductionBinding.ReadProtected(releaseVersion);
+            var binding = CanAcquireHeldDevelopment(releaseVersion)
+                ? heldReader!.Read(deadline.Token)
+                : throw new InvalidOperationException("The selected AI Proxy tier trust route is unavailable.");
+            deadline.Token.ThrowIfCancellationRequested();
+
+            if (inertAfterHeldRead is { } observe)
+            {
+                observe(binding, deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                return new ProxyTrustResult(null, phase, statuses, false);
+            }
 
             phase = "CREDENTIAL_UNAVAILABLE";
             credentials = new ProductCredentials(binding);

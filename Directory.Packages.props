@@ -241,6 +241,10 @@
     <!-- ATAP-rebuilt Titanium.Web.Proxy; the upstream Titanium.Web.Proxy package is not used. -->
     <PackageVersion Include="ATAP.ThirdParty.Titanium.Web.Proxy" Version="[8.0.0.1]" />
   </ItemGroup>
+  <ItemGroup Label="AI Proxy K-01" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy'">
+    <PackageVersion Include="ATAP.Utilities.Sqlite.MigrationContract" Version="[0.1.0]" />
+    <PackageVersion Include="SQLitePCLRaw.core" Version="[3.0.2]" />
+  </ItemGroup>
   <!-- SQLite engine: the same Microsoft.Data.Sqlite.Core and SQLite3MC bundle that AceOutpost (Core 0.1.26) ships, for
        the AIProxy capture store and schema tests and for ATAP.Utilities.Sqlite.MigrationContract (K-01) and its tests.
        Do not add Microsoft.Data.Sqlite here: it brings SQLitePCLRaw.bundle_e_sqlite3, a second native provider. -->

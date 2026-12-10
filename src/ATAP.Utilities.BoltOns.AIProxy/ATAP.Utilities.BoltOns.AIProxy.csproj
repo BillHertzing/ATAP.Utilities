@@ -7,26 +7,41 @@
     <PackageId>ATAP.Utilities.BoltOns.AIProxy</PackageId>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>7</PatchVersion>
+    <PatchVersion>8</PatchVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ATAP.Utilities.BoltOnFoundation.Interfaces" />
+    <PackageReference Include="ATAP.Utilities.Sqlite.MigrationContract" />
+    <PackageReference Include="SQLitePCLRaw.core" />
     <PackageReference Include="ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="ATAP.ThirdParty.Titanium.Web.Proxy" />
-    <!-- The private store's migrator-managed schema scripts (Option A, schema version 3). The release manifest's boltOn
-         privateData lists them in this order with these files' SHA-256s; AiProxyStoreSchema pins the same hashes.
-         AiProxy.Host.schema.sql (v1) and AiProxy.Host.v2.schema.sql are retired: kept unchanged, no longer packed. -->
-    <None Update="templates/0001-Tables.sql" Pack="true" PackagePath="templates/" TargetPath="templates/0001-Tables.sql"
+    <!-- Project the ordered, approved K-01 store scripts into the BoltOn payload. -->
+    <None Update="templates/V0001__AiProxy_Tables.sql"
+          Pack="true" PackagePath="templates/" TargetPath="templates/V0001__AiProxy_Tables.sql"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="templates/0002-Seed.sql" Pack="true" PackagePath="templates/" TargetPath="templates/0002-Seed.sql"
+    <None Update="templates/V0002__AiProxy_Seed.sql"
+          Pack="true" PackagePath="templates/" TargetPath="templates/V0002__AiProxy_Seed.sql"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="templates/V0003__AiProxy_TierPorts.sql"
+          Pack="true" PackagePath="templates/" TargetPath="templates/V0003__AiProxy_TierPorts.sql"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="templates/V0004__AiProxy_TierPorts_A21.sql"
+          Pack="true" PackagePath="templates/" TargetPath="templates/V0004__AiProxy_TierPorts_A21.sql"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="templates/V0001__AiProxy_Tables.sql" LogicalName="ATAP.Utilities.BoltOns.AIProxy.V0001__AiProxy_Tables.sql" />
+    <EmbeddedResource Include="templates/V0002__AiProxy_Seed.sql" LogicalName="ATAP.Utilities.BoltOns.AIProxy.V0002__AiProxy_Seed.sql" />
+    <EmbeddedResource Include="templates/V0003__AiProxy_TierPorts.sql"
+                      LogicalName="ATAP.Utilities.BoltOns.AIProxy.V0003__AiProxy_TierPorts.sql" />
+    <EmbeddedResource Include="templates/V0004__AiProxy_TierPorts_A21.sql"
+                      LogicalName="ATAP.Utilities.BoltOns.AIProxy.V0004__AiProxy_TierPorts_A21.sql" />
     <EmbeddedResource Include="SanitizerV1.patterns.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.SanitizerV1.patterns.json" />
     <EmbeddedResource Include="HistoricalProxyPolicy.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.HistoricalProxyPolicy.json" />
     <AssemblyMetadata Include="AceOutpost.BoltOnReleaseVersion" Value="$(Version)" />
+    <AssemblyMetadata Include="AceOutpost.BoltOnCatalogProductId" Value="78c470a2-663a-45a9-848a-2fc8ffaa9038" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ATAP.Utilities.BoltOns.AIProxy.UnitTests" />

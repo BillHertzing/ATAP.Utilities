@@ -83,6 +83,14 @@
         "resolved": "2.4.3",
         "contentHash": "kZZSmOmKA8OBlAJaquPXnJJLM9RwQ27H7BMVqfMLUcTi9xHinWGJiWksa3D4NEtz0wZ/nxd2mogObvBgJKCRhQ=="
       },
+      "ATAP.Utilities.Sqlite.MigrationContract": {
+        "type": "Transitive",
+        "resolved": "0.1.0",
+        "contentHash": "RzC4FdKQoZLOrcGr2sNiXTjM6GsfyOsWfIBuKxKk4BIl3f5PlBNXcKR7mrjImSbU8QMwIkrHatxZNHNr0xC06w==",
+        "dependencies": {
+          "Microsoft.Data.Sqlite.Core": "10.0.15"
+        }
+      },
       "BouncyCastle.Cryptography": {
         "type": "Transitive",
         "resolved": "2.6.2",
@@ -244,10 +252,12 @@
           "ATAP.ThirdParty.Titanium.Web.Proxy": "[8.0.0.1, 8.0.0.1]",
           "ATAP.Utilities.BoltOnFoundation.Interfaces": "[0.1.2, 0.1.2]",
           "ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows": "[0.1.6, 0.1.6]",
+          "ATAP.Utilities.Sqlite.MigrationContract": "[0.1.0, 0.1.0]",
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.15, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )"
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
+          "SQLitePCLRaw.core": "[3.0.2, 3.0.2]"
         }
       },
       "ATAP.ThirdParty.Titanium.Web.Proxy": {

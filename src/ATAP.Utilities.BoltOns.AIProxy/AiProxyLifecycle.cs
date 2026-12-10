@@ -1,6 +1,4 @@
 using System;
-using System.Data.Common;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ATAP.Utilities.BoltOnFoundation;
@@ -9,13 +7,15 @@ namespace ATAP.Utilities.BoltOns.AIProxy;
 
 internal sealed class AiProxyLifecycle(
     IBoltOnHostFileConnectionFactory connectionFactory,
-    TitaniumAceOutpostProxyRuntime runtime) : IBoltOnLifecycle
+    AiProxyK01StoreValidator validatedStore,
+    Action<CancellationToken> startRuntime,
+    Func<Task> stopRuntime) : IBoltOnLifecycle
 {
     private readonly Lock lifecycleLock = new();
     private bool startRequested;
     private bool stopRequested;
 
-    public async ValueTask StartAsync(CancellationToken cancellationToken)
+    public ValueTask StartAsync(CancellationToken cancellationToken)
     {
         lock (lifecycleLock)
         {
@@ -28,7 +28,7 @@ internal sealed class AiProxyLifecycle(
             startRequested = true;
         }
 
-        await ValidateDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        validatedStore.RequireSameStore(connectionFactory);
 
         lock (lifecycleLock)
         {
@@ -37,8 +37,10 @@ internal sealed class AiProxyLifecycle(
                 throw new InvalidOperationException("The AI Proxy stopped during activation.");
             }
 
-            runtime.Start(cancellationToken);
+            startRuntime(cancellationToken);
         }
+
+        return ValueTask.CompletedTask;
     }
 
     public ValueTask StopAsync(CancellationToken cancellationToken)
@@ -49,13 +51,7 @@ internal sealed class AiProxyLifecycle(
         }
 
         // Always initiate cleanup, even if the host has already stopped waiting.
-        return new ValueTask(runtime.StopAsync().WaitAsync(cancellationToken));
+        return new ValueTask(stopRuntime().WaitAsync(cancellationToken));
     }
 
-    private async Task ValidateDatabaseAsync(CancellationToken cancellationToken)
-    {
-        // Schema version 3 (0.1.5): the migrator-managed history must name exactly this release's scripts.
-        await using var connection = await connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await AiProxyStoreSchema.ValidateAsync(connection, cancellationToken).ConfigureAwait(false);
-    }
 }

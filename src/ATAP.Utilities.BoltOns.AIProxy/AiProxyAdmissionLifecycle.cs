@@ -15,7 +15,7 @@ internal sealed class AiProxyAdmissionLifecycle(
     AceOutpostProxyRoutePolicy policy,
     ILogger<AiProxyAdmissionLifecycle> logger,
     string releaseVersion,
-    AiProxyCaptureSettings? captureSettings = null) : IBoltOnLifecycle, IAsyncDisposable
+    AiProxyHostedTier hostedTier) : IBoltOnLifecycle, IAsyncDisposable
 {
     // Capture bounds: per-session body bytes, concurrent observed sessions and queued completed exchanges.
     internal const int CaptureMaximumBytes = 1024 * 1024;
@@ -23,7 +23,9 @@ internal sealed class AiProxyAdmissionLifecycle(
     internal const int CaptureQueueCapacity = 256;
     private static readonly TimeSpan CaptureDrainBudget = TimeSpan.FromSeconds(2);
 
-    private readonly AiProxyCaptureSettings capture = captureSettings ?? AiProxyCaptureSettings.Disabled;
+    private readonly AiProxyCaptureSettings capture = AiProxyCaptureSettings.Disabled;
+
+    internal bool IsCaptureActive => capture.IsActive;
     private Task? captureLoop;
     private CancellationTokenSource? captureStop;
 
@@ -70,6 +72,16 @@ internal sealed class AiProxyAdmissionLifecycle(
         var reported = false;
         try
         {
+            // Release the StartAsync state lock before the synchronous host borrow so StopAsync can cancel it.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            linked.Token.ThrowIfCancellationRequested();
+            var validatedStore = await AiProxyK01StoreValidator.ValidateAsync(connectionFactory, hostedTier, linked.Token)
+                .ConfigureAwait(false);
+
+            if (trustAdmission is AceOutpostProxyProductionTrust heldTrust && !heldTrust.CanAcquireHeldDevelopment(releaseVersion))
+                throw new InvalidOperationException("The selected AI Proxy tier trust route is unavailable.");
+
+            linked.Token.ThrowIfCancellationRequested();
             admission = await trustAdmission.AcquireAsync(releaseVersion, linked.Token).ConfigureAwait(false);
             if (admission.Trust is null || !admission.CaChallengeVerified || admission.ClientStatus is not ["PASS", "PASS", "PASS"])
             {
@@ -78,10 +90,10 @@ internal sealed class AiProxyAdmissionLifecycle(
                 throw new InvalidOperationException("The AI Proxy protected admission checks failed.");
             }
 
-            var observer = capture.IsActive
+            var observer = IsCaptureActive
                 ? new AiProxyCaptureObserver(CaptureMaximumBytes, CaptureMaximumSessions, CaptureQueueCapacity, static (_, _) => true)
                 : null;
-            if (!capture.IsActive && capture.Enabled)
+            if (!IsCaptureActive && capture.Enabled)
             {
                 logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is configured but inactive: {Reason}", capture.InactiveReason);
             }
@@ -90,7 +102,7 @@ internal sealed class AiProxyAdmissionLifecycle(
             candidate = new OwnedRuntime(runtime, admission.Trust);
             linked.Token.ThrowIfCancellationRequested();
             LogGate(true, "OK", admission.ClientStatus, admission.CaChallengeVerified);
-            var lifecycle = new AiProxyLifecycle(connectionFactory, runtime);
+            var lifecycle = new AiProxyLifecycle(connectionFactory, validatedStore, runtime.Start, runtime.StopAsync);
             await lifecycle.StartAsync(linked.Token).ConfigureAwait(false);
 
             lock (sync)

@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ATAP.Utilities.BoltOnFoundation;
+using ATAP.Utilities.BoltOns.AIProxy.UnitTests.Development;
 using ATAP.Utilities.BoltOns.AIProxy.UnitTests.TestSupport;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -28,20 +29,21 @@ namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Admission;
 public sealed class AdmissionLifecycleTests
 {
     [Fact]
-    public async Task StartAsync_RejectedAdmission_NeverOpensSqliteOrListenerAndSanitizesClientStatus()
+    public async Task StartAsync_RejectedAdmission_NeverOpensListenerAndSanitizesClientStatus()
     {
         // Arrange
-        var factory = new ThrowingDatabaseFactory();
+        var store = new ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.DevWhertzingAiProxyK01Tests.ReadOnlyStoreFactory(
+            await ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.DevWhertzingAiProxyK01Tests.CreateStoreAsync());
         var logger = new CaptureLogger();
         var port = FindFixturePort();
         var result = new ProxyTrustResult(null, SyntheticRedactionCanary, ["FAIL", SyntheticRedactionCanary, "SKIP"], false);
-        await using var lifecycle = NewLifecycle(Admission(_ => ValueTask.FromResult(result)), factory, logger, port);
+        await using var lifecycle = NewLifecycle(Admission(_ => ValueTask.FromResult(result)), store, logger, port);
 
         // Act
         await ExpectSanitizedStartFailureAsync(lifecycle, CancellationToken.None);
 
         // Assert
-        factory.Calls.Should().Be(0, "rejected admission never opens SQLite");
+        store.OpenCount.Should().Be(1, "store verification precedes trust");
         IsListening(port).Should().BeFalse("rejected admission never opens the listener");
         var gate = ReadEvent(logger, 0, "FAIL", "ADMISSION_UNAVAILABLE");
         gate.GetProperty("clients").EnumerateObject().Select(client => client.Value.GetString())
@@ -50,33 +52,25 @@ public sealed class AdmissionLifecycleTests
     }
 
     [Fact]
-    public async Task StartAsync_DatabaseFailureAfterAdmission_DisposesTrustKeepsListenerClosedAndCorrelates()
+    public async Task StartAsync_DatabaseFailurePrecedesTrustAndKeepsListenerClosed()
     {
-        // Arrange
         var factory = new ThrowingDatabaseFactory();
         var logger = new CaptureLogger();
         var port = FindFixturePort();
-        var disposed = new DisposalProbe();
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=synthetic-admission-fixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
-        var trust = new ProxyOwnedTrust(new AceOutpostProxyTrustAdapters(new NeverAuthenticate(), certificate), disposed);
-        var result = new ProxyTrustResult(trust, "OK", ["PASS", "PASS", "PASS"], true);
-        await using var lifecycle = NewLifecycle(Admission(_ => ValueTask.FromResult(result)), factory, logger, port);
+        int acquisitions = 0;
+        await using var lifecycle = NewLifecycle(Admission(_ =>
+        {
+            acquisitions++;
+            throw new InvalidOperationException("Unexpected trust acquisition");
+        }), factory, logger, port);
 
-        // Act
         await ExpectSanitizedStartFailureAsync(lifecycle, CancellationToken.None);
 
-        // Assert
         factory.Calls.Should().Be(1);
-        disposed.Calls.Should().Be(1, "database failure after trust admission disposes acquired trust");
-        IsListening(port).Should().BeFalse("the listener stays closed");
-        var admission = ReadEvent(logger, 0, "PASS", "OK");
-        var failure = ReadEvent(logger, 1, "FAIL", "START_FAILED");
-        admission.GetProperty("activationId").GetGuid().Should().Be(failure.GetProperty("activationId").GetGuid(),
-            "startup results correlate to the same activation");
-        admission.GetProperty("caChallengeVerified").GetBoolean().Should().BeTrue();
-        logger.Events.Should().HaveCount(2, "admission PASS precedes sanitized start failure without a Ready event");
+        acquisitions.Should().Be(0);
+        IsListening(port).Should().BeFalse();
+        ReadEvent(logger, 0, "FAIL", "ADMISSION_UNAVAILABLE");
+        logger.Events.Should().HaveCount(1);
     }
 
     [Fact]
@@ -117,7 +111,7 @@ public sealed class AdmissionLifecycleTests
 
     private static AiProxyAdmissionLifecycle NewLifecycle(IAceOutpostProxyTrustAdmission admission,
         IBoltOnHostFileConnectionFactory factory, CaptureLogger logger, int port) =>
-        new(admission, factory, new AceOutpostProxyOptions(port: port), AceOutpostProxyRoutePolicy.LoadEmbedded(), logger, FixtureReleaseVersion);
+        new(admission, factory, new AceOutpostProxyOptions(port: port), AceOutpostProxyRoutePolicy.LoadEmbedded(), logger, FixtureReleaseVersion, new("development", 50057, DevActivationFixture.DevelopmentSid));
 
     private static async Task ExpectSanitizedStartFailureAsync(AiProxyAdmissionLifecycle lifecycle, CancellationToken token)
     {

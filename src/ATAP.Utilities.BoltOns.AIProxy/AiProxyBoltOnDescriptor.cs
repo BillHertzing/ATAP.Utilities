@@ -1,6 +1,10 @@
 using System;
+using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Reflection;
+using System.Threading;
 using ATAP.Utilities.BoltOnFoundation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,21 +26,82 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
         ?? throw new InvalidOperationException("The AI Proxy release version metadata is missing.");
 
     /// <inheritdoc />
-    public void ConfigureServices(IServiceCollection services)
+    public void ConfigureServices(IServiceCollection services) =>
+        ConfigureServices(services, TimeProvider.System, null);
+
+    internal void ConfigureServicesForSyntheticActivation(
+        IServiceCollection services,
+        TimeProvider clock,
+        Action<AceOutpostProxyProductionBinding, CancellationToken> inertAfterHeldRead)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(inertAfterHeldRead);
+        ConfigureServices(services, clock, inertAfterHeldRead);
+    }
+
+    private void ConfigureServices(
+        IServiceCollection services,
+        TimeProvider clock,
+        Action<AceOutpostProxyProductionBinding, CancellationToken>? inertAfterHeldRead)
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddSingleton(static _ => new AceOutpostProxyOptions());
+        services.AddSingleton(provider => RequireHostedTier(provider.GetService<IBoltOnContext>()));
+        services.AddSingleton(provider =>
+        {
+            var tier = provider.GetRequiredService<AiProxyHostedTier>();
+            return AceOutpostProxyOptions.ForHostedTier(tier.StoreKey, tier.Port);
+        });
         services.AddSingleton(static _ => AceOutpostProxyRoutePolicy.LoadEmbedded());
-        services.AddSingleton<IAceOutpostProxyTrustAdmission, AceOutpostProxyProductionTrust>();
-        services.AddSingleton<IBoltOnLifecycle>(provider => new AiProxyAdmissionLifecycle(
-            provider.GetRequiredService<IAceOutpostProxyTrustAdmission>(),
-            provider.GetRequiredService<IBoltOnHostFileConnectionFactory>(),
-            provider.GetRequiredService<AceOutpostProxyOptions>(),
-            provider.GetRequiredService<AceOutpostProxyRoutePolicy>(),
-            provider.GetRequiredService<ILogger<AiProxyAdmissionLifecycle>>(),
-            Version,
-            CaptureSettings(provider.GetService<IBoltOnContext>())));
+        services.AddSingleton<IAceOutpostProxyTrustAdmission>(provider =>
+            AceOutpostProxyProductionTrust.ForHostedTier(Version, provider.GetRequiredService<AiProxyHostedTier>().ServiceSid,
+                provider.GetService<Action<CancellationToken, Action<ReadOnlyMemory<byte>, string>>>(), clock, inertAfterHeldRead));
+        services.AddSingleton<IBoltOnLifecycle>(provider =>
+        {
+            if (provider.GetRequiredService<IAceOutpostProxyTrustAdmission>() is not AceOutpostProxyProductionTrust heldTrust)
+                throw new InvalidOperationException("AI Proxy requires the Core-issued trust route.");
+
+            return new AiProxyAdmissionLifecycle(heldTrust,
+                provider.GetRequiredService<IBoltOnHostFileConnectionFactory>(),
+                provider.GetRequiredService<AceOutpostProxyOptions>(),
+                provider.GetRequiredService<AceOutpostProxyRoutePolicy>(),
+                provider.GetRequiredService<ILogger<AiProxyAdmissionLifecycle>>(),
+                Version, provider.GetRequiredService<AiProxyHostedTier>());
+        });
+    }
+
+    internal AiProxyHostedTier RequireHostedTier(IBoltOnContext? context)
+    {
+        if (context is null || context.ProductCode != ProductCode ||
+            context.Version != Version || context.CatalogProductId == Guid.Empty)
+        {
+            throw new InvalidOperationException("AI Proxy requires an admitted Core activation context.");
+        }
+
+        var tier = context.Tier switch
+        {
+            "ExpWhertzing" => ("experimental", "AceOutpostServiceExpWhertzing"),
+            "DevWhertzing" => ("development", "AceOutpostServiceDevWhertzing"),
+            "Integration" => ("integration", "AceOutpostServiceIntegration"),
+            "QA" => ("qa", "AceOutpostServiceQA"),
+            _ => throw new InvalidOperationException("AI Proxy is unavailable for this tier.")
+        };
+
+        string? value = context.BoltOnSettings["Port"];
+        if (context.TierServiceName != tier.Item2 || context.TierAccountName != tier.Item2 ||
+            !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port) ||
+            value != port.ToString(CultureInfo.InvariantCulture) ||
+            port != AceOutpostProxyOptions.HostedPortFor(tier.Item1))
+        {
+            throw new InvalidOperationException("The AI Proxy tier account or Core-approved port does not match.");
+        }
+
+        // Windows virtual account SID algorithm. The protected Core reader supplies the observed SID independently.
+        byte[] digest = SHA1.HashData(Encoding.Unicode.GetBytes(tier.Item2.ToUpperInvariant()));
+        var components = Enumerable.Range(0, 5).Select(index =>
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(digest.AsSpan(index * 4))
+                .ToString(CultureInfo.InvariantCulture));
+        return new AiProxyHostedTier(tier.Item1, port, "S-1-5-80-" + string.Join('-', components));
     }
 
     /// <summary>
@@ -56,3 +121,5 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
             context.DeviceInstallationId);
     }
 }
+
+internal sealed record AiProxyHostedTier(string StoreKey, int Port, string ServiceSid);

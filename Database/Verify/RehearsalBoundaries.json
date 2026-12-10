@@ -140,6 +140,18 @@
       "script": "V00049__V6_Ace_Device_Claim_Reject_And_Pickup_License.sql",
       "description": "V6 Ace Device Claim Reject And Pickup License",
       "checksum": -470680439
+    },
+    {
+      "version": "00050",
+      "script": "V00050__V6_Ace_Organization_Creation_Completeness.sql",
+      "description": "V6 Ace Organization Creation Completeness",
+      "checksum": -542092628
+    },
+    {
+      "version": "00051",
+      "script": "V00051__V6_Ace_Organization_Tier_Safeguards.sql",
+      "description": "V6 Ace Organization Tier Safeguards",
+      "checksum": 1765097088
     }
   ],
   "boundaries": [
@@ -253,6 +265,32 @@
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_DeviceClaimRejection_V00049.sql",
           "sha256": "3B524B2327B9889D7EABA1276B1B5AAD8A0413DF35E539CA88CB50E09C9BBAC9"
+        }
+      ]
+    },
+    {
+      "version": "00050",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6OC50",
+      "sessionContextKey": "ATAP.V6OrganizationCompleteness50.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OrganizationCompleteness_V00050.sql",
+          "sha256": "F4A43F319A91CA30BA55B3DCFA84AB6D6BE12CF4224D93F7707D4DEA0DE057ED"
+        }
+      ]
+    },
+    {
+      "version": "00051",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6TS51",
+      "sessionContextKey": "ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OrganizationTierSafeguards_V00051.sql",
+          "sha256": "D338C9160BC7ADC36D2EE611BFAF2BE05DA8CAEB43C08B429C21B189E334E192"
         }
       ]
     }

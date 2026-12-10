@@ -1,5 +1,17 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.43 (2026-12-10)
+
+V00050 makes an organization's creator a member and its Owner when the organization is created (R2).
+New `Ace.CompleteOrganizationCreator` adds, in the caller's transaction and only where missing, the organization's validity
+period, the creator person's membership and its validity period, and Owner through `Ace.SetOrganizationRole`.
+`Ace.CreateProvisionalOrganizationAndHost` calls it on create and on exact replay, adds the host's validity period and
+gains an optional `@CreatorMembershipId`. New `Ace.SeedOrganization` (database owner only) creates or completes one
+organization from seed data; existing rows are never changed. V00051 adds R1's two safeguards to
+`Ace.DefineOrganizationTier`: the acting user must be an Owner or Administrator (63792), and the name `Production` goes
+with the Production level and that level with it (63793). New refusal numbers 63790 to 63797; the verifiers use 63800 to
+63809. Rehearsal verifies the V00049 predecessor and the V00050 and V00051 boundaries. V00038 to V00049 are unchanged.
+
 ## 0.1.42 (2026-12-09)
 
 V00049 adds device claim rejection and the pickup license read for AceCommander's claim page and certificate pickup.

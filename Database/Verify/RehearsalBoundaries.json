@@ -128,6 +128,12 @@
       "script": "V00047__V6_Ace_Product_Identity_Issuance.sql",
       "description": "V6 Ace Product Identity Issuance",
       "checksum": 1001319086
+    },
+    {
+      "version": "00048",
+      "script": "V00048__V6_Ace_Release_Sidecar_Registry.sql",
+      "description": "V6 Ace Release Sidecar Registry",
+      "checksum": -828844519
     }
   ],
   "boundaries": [
@@ -215,6 +221,19 @@
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_ProductIssuance_V00047.sql",
           "sha256": "203D33C391ED605DC9BE647801EF0110AAB3116E60915C8193CBB94C7FA076E3"
+        }
+      ]
+    },
+    {
+      "version": "00048",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6RS48",
+      "sessionContextKey": "ATAP.V6ReleaseSidecar48.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ReleaseSidecarRegistry_V00048.sql",
+          "sha256": "0217FB1A27883B2F19313E6C04CCFB11A647076197904A592506F9D6C701BA8F"
         }
       ]
     }

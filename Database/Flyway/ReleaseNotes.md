@@ -1,5 +1,13 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.41 (2026-12-09)
+
+V00048 adds the release and sidecar registry: `Ace.SoftwareProductRelease`, `Ace.ReleaseSidecar`,
+`Ace.ReleaseSidecarComponent` and `Ace.SoftwareProductPublisherSource`, each append-only. The database owner records
+releases and sidecars through `Ace.RecordSoftwareProductRelease` and `Ace.RecordReleaseSidecar`; `Ace.ReadReleaseSidecar`
+reads them back. The `AceReleaseRecorder` role may execute only those three procedures. Sidecars stay unauthenticated
+in this phase. Rehearsal verifies the V00047 predecessor and the V00048 boundary. V00046 and V00047 are unchanged.
+
 ## 0.1.40 (2026-12-08)
 
 V00047 adds the ACE product catalog custodian and permanent issuance records. It seeds the Foundation appointment

@@ -507,9 +507,10 @@ TCP range was start 1024, 64511 ports.
 **Where the per-port allocation lives.** See `_Planning`
 `InformationForTheFuture/DAB-Ports-And-Windows-Dynamic-Port-Reservations.md` and the
 AceCommander port allocation in AceCommander `Deployment/INDEX.md`. The AIProxy
-per-tier ports are: Production 50055, Experimental 50056, Integration 50057,
-Development 50058 and QA 50059. The Experimental, Integration and QA moves into the
-range are Bill's 2026-12-09 decision; the code change is still pending.
+per-tier ports are: Production 50055, Experimental 50056, Development 50057,
+Integration 50058 and QA 50059. Production keeps its port; the moves of the four
+non-production tiers into the range are Bill's 2026-12-09 decision (A21), and the code
+change is done in commit 164195788.
 
 **Do not remove or narrow the range.** Removing a port from it lets Windows reserve
 that port dynamically.

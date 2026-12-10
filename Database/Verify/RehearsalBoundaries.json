@@ -277,7 +277,7 @@
         {
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_OrganizationCompleteness_V00050.sql",
-          "sha256": "F4A43F319A91CA30BA55B3DCFA84AB6D6BE12CF4224D93F7707D4DEA0DE057ED"
+          "sha256": "3CA80C59684D5B82FFE607C2AAD356C5D0C2D2332C690500F9405C419F388516"
         }
       ]
     },

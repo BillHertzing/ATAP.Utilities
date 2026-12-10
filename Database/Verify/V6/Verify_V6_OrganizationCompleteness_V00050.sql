@@ -31,7 +31,7 @@ IF NOT EXISTS (SELECT 1 FROM [dbo].[flyway_schema_history] WHERE [version] = N'0
 IF OBJECT_ID(N'Ace.CompleteOrganizationCreator', N'P') IS NULL OR OBJECT_ID(N'Ace.SeedOrganization', N'P') IS NULL
    OR OBJECT_ID(N'Ace.CreateProvisionalOrganizationAndHost', N'P') IS NULL
    OR NOT EXISTS (SELECT 1 FROM sys.parameters WHERE [object_id] = OBJECT_ID(N'Ace.CreateProvisionalOrganizationAndHost')
-                  AND [name] = N'@CreatorMembershipId' AND [has_default_value] = 1)
+                  AND [name] = N'@CreatorMembershipId')
    OR NOT EXISTS (SELECT 1 FROM sys.database_permissions AS p
        WHERE p.[grantee_principal_id] = DATABASE_PRINCIPAL_ID(N'AceDeviceGateway') AND p.[class] = 1
          AND p.[permission_name] = N'EXECUTE' AND p.[state] = 'G'

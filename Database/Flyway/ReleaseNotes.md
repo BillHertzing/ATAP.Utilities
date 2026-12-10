@@ -1,5 +1,14 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.42 (2026-12-09)
+
+V00049 adds device claim rejection and the pickup license read for AceCommander's claim page and certificate pickup.
+`Ace.RejectClaimedDevice` records a refused claim in the append-only `Ace.DeviceRegistrationClaimRejection` and ends
+the claimed, unenrolled registration now, so it cannot be enrolled and the device's next register gets a new claim code.
+`Ace.ReadDevicePickupLicense` returns the latest unexpired license recorded for an installation in an active
+organization. `AceDeviceGateway` may execute both. New refusal numbers 63770 and 63771; the verifier uses 63772 to 63776.
+Rehearsal verifies the V00048 predecessor and the V00049 boundary. V00038 to V00048 are unchanged.
+
 ## 0.1.41 (2026-12-09)
 
 V00048 adds the release and sidecar registry: `Ace.SoftwareProductRelease`, `Ace.ReleaseSidecar`,

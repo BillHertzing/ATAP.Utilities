@@ -134,6 +134,12 @@
       "script": "V00048__V6_Ace_Release_Sidecar_Registry.sql",
       "description": "V6 Ace Release Sidecar Registry",
       "checksum": -828844519
+    },
+    {
+      "version": "00049",
+      "script": "V00049__V6_Ace_Device_Claim_Reject_And_Pickup_License.sql",
+      "description": "V6 Ace Device Claim Reject And Pickup License",
+      "checksum": -470680439
     }
   ],
   "boundaries": [
@@ -234,6 +240,19 @@
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_ReleaseSidecarRegistry_V00048.sql",
           "sha256": "0217FB1A27883B2F19313E6C04CCFB11A647076197904A592506F9D6C701BA8F"
+        }
+      ]
+    },
+    {
+      "version": "00049",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6DR49",
+      "sessionContextKey": "ATAP.V6DeviceClaimRejection49.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_DeviceClaimRejection_V00049.sql",
+          "sha256": "3B524B2327B9889D7EABA1276B1B5AAD8A0413DF35E539CA88CB50E09C9BBAC9"
         }
       ]
     }

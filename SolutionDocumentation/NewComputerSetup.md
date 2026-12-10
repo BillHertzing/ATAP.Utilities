@@ -448,6 +448,72 @@ this stage, and organization scripts, PowerShell modules, and the Chocolatey pac
 manifest all live under `C:\Dropbox\whertzing\` once Dropbox syncs (Step 3). The remaining
 tools are installed with Chocolatey below.
 
+### 2.0.b Reserve the ATAP fixed-port range 50000-50059 (required)
+
+ATAP reserves TCP and UDP ports 50000-50059 for its fixed services (AceOutpost,
+AceCommander and the other fixed ATAP services) through an *administered* port
+exclusion. Create it on every new host before any ATAP service is installed.
+
+**What it is.** 50000-50059 is an administered port exclusion. An operator created
+it deliberately, at Bill's direction, with `netsh`, and saved it permanently
+(`store=persistent`). `netsh int ipv4 show excludedportrange protocol=tcp` marks it
+with `*`. Windows reapplies it at every boot from its own persistent store; no ATAP
+script or scheduled task does.
+
+**What it does.** Windows' dynamic allocator (Hyper-V, WinNAT, WSL and similar) never
+reserves ports inside it, and ATAP applications can still bind those ports explicitly.
+In Sprint 0015 all 60 ports were bind-tested on IPv4 and IPv6 loopback. ProGet 50000,
+BuildMaster 50017, the SQL instances 50020/50025/50030/50035/50040 and the AceOutpost
+proxy 50055 listen there today.
+
+**Why it matters.** On this host family the dynamic TCP range starts at 1024
+(`netsh int ipv4 show dynamicport tcp` reports start port 1024, 64511 ports). Windows
+can therefore reserve blocks almost anywhere outside the administered range, for
+example 50060-50159 or 50360-50459, and a fixed port there fails with socket error
+10013. Fixed ATAP ports belong inside 50000-50059.
+
+**Create it on a new computer.** Use an elevated PowerShell 7 shell, before any ATAP
+service is installed:
+
+```powershell
+netsh int ipv4 add excludedportrange protocol=tcp startport=50000 numberofports=60 store=persistent
+netsh int ipv6 add excludedportrange protocol=tcp startport=50000 numberofports=60 store=persistent
+netsh int ipv4 add excludedportrange protocol=udp startport=50000 numberofports=60 store=persistent
+netsh int ipv6 add excludedportrange protocol=udp startport=50000 numberofports=60 store=persistent
+```
+
+The add fails if Windows already holds a dynamic reservation that overlaps the block.
+In that case, stop `winnat` first, add the exclusion, then start `winnat` again:
+
+```powershell
+net stop winnat
+# run the four netsh add commands above
+net start winnat
+```
+
+**Verify.** Run each table and look for the `*` on 50000-50059:
+
+```powershell
+netsh int ipv4 show excludedportrange protocol=tcp
+netsh int ipv6 show excludedportrange protocol=tcp
+netsh int ipv4 show excludedportrange protocol=udp
+netsh int ipv6 show excludedportrange protocol=udp
+netsh int ipv4 show dynamicport tcp
+```
+
+On UTAT022 on 2026-12-09 all four tables showed `50000  50059  *`, and the dynamic
+TCP range was start 1024, 64511 ports.
+
+**Where the per-port allocation lives.** See `_Planning`
+`InformationForTheFuture/DAB-Ports-And-Windows-Dynamic-Port-Reservations.md` and the
+AceCommander port allocation in AceCommander `Deployment/INDEX.md`. The AIProxy
+per-tier ports are: Production 50055, Experimental 50056, Integration 50057,
+Development 50058 and QA 50059. The Experimental, Integration and QA moves into the
+range are Bill's 2026-12-09 decision; the code change is still pending.
+
+**Do not remove or narrow the range.** Removing a port from it lets Windows reserve
+that port dynamically.
+
 ### 2.1 Install Chocolatey
 
 Chocolatey is the organization's standard Windows package manager and a prerequisite for

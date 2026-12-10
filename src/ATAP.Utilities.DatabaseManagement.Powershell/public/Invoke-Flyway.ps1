@@ -443,25 +443,33 @@ function Invoke-Flyway {
     }
 
 
-    # Git metadata
+    # Git metadata. Informational only: it fills the GITTAG/GITCOMMIT placeholders. A current
+    # directory that is not a git working tree (git prints nothing and exits non-zero), a missing
+    # git, or any lookup failure yields marker values and is never a run error (V6-040-EXP-01: a
+    # null .Trim() here once failed a rehearsal whose Flyway validate had succeeded).
     function Get-GitMeta {
       param([string]$StartDir)
-      $git = Get-Command git -ErrorAction SilentlyContinue
-      if (-not $git) { return @{ Tag = '(no-git)'; Commit = '(no-git)' } }
-      $tag = $null; try { $tag = (git -C $StartDir describe --tags --abbrev=0 2>$null).Trim() } catch { $null = $_ }
-      if (-not $tag) { $tag = '(untagged)' }
-      $commit = (git -C $StartDir rev-parse --short HEAD 2>$null).Trim(); if (-not $commit) { $commit = '(no-commit)' }
-      @{ Tag = $tag; Commit = $commit }
+      if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return @{ Tag = '(no-git)'; Commit = '(no-git)' } }
+      $tag = $null
+      try { $tag = [string](@(git -C $StartDir describe --tags --abbrev=0 2>$null) | Select-Object -First 1) } catch { $null = $_ }
+      $commit = $null
+      try { $commit = [string](@(git -C $StartDir rev-parse --short HEAD 2>$null) | Select-Object -First 1) } catch { $null = $_ }
+      @{
+        Tag    = $(if ([string]::IsNullOrWhiteSpace($tag)) { '(untagged)' } else { $tag.Trim() })
+        Commit = $(if ([string]::IsNullOrWhiteSpace($commit)) { '(no-commit)' } else { $commit.Trim() })
+      }
     }
 
-    try {
-      $gitMeta = Get-GitMeta -StartDir (Resolve-Path .)
-      if (-not $GitTag) { $GitTag = $gitMeta.Tag }
-      if (-not $GitCommit) { $GitCommit = $gitMeta.Commit }
-    } catch {
-      $msg = "Failed obtaining git metadata. Exception: $($_.Exception.Message)"
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message $msg
-      $script:errors.Add($msg) | Out-Null
+    if (-not $GitTag -or -not $GitCommit) {
+      try {
+        $gitMeta = Get-GitMeta -StartDir ([string](Resolve-Path .))
+        if (-not $GitTag) { $GitTag = $gitMeta.Tag }
+        if (-not $GitCommit) { $GitCommit = $gitMeta.Commit }
+      } catch {
+        if (-not $GitTag) { $GitTag = '(unknown)' }
+        if (-not $GitCommit) { $GitCommit = '(unknown)' }
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Git metadata unavailable; using '(unknown)'. Exception: $($_.Exception.Message)"
+      }
     }
 
     # Pre-compute manifest values list (used later as env var)

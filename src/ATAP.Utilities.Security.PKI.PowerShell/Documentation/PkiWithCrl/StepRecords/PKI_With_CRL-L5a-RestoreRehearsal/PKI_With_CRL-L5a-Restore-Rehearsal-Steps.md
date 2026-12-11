@@ -9,7 +9,7 @@ Run in one **elevated** PowerShell 7 window with your normal profile. Networking
 passphrases come from Secrets Manager (`Get-SecretATAP`). Nothing is changed on the drives or in Bitwarden.
 
 ```powershell
-Set-Location -LiteralPath '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L5a-RestoreRehearsal'
+Set-Location -LiteralPath '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L5a-RestoreRehearsal'
 ```
 
 ## What each run checks

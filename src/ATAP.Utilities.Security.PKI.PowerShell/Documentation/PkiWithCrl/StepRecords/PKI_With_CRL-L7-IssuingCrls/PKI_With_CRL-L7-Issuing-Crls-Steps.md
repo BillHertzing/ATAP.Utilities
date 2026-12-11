@@ -50,7 +50,7 @@ interception CRL is L-6a.
 From an elevated PowerShell 7 with the normal profile:
 
 ```powershell
-pwsh -NonInteractive -File '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L7-IssuingCrls\Invoke-L7-IssuingCrls.ps1'
+pwsh -NonInteractive -File '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L7-IssuingCrls\Invoke-L7-IssuingCrls.ps1'
 ```
 
 Expected last line: `L-7 LIVE: ALL CHECKS PASSED`. Evidence: `Evidence\L-7\L-7-Live-<stamp>.json` and `.log`.

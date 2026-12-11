@@ -1,6 +1,6 @@
 @{
   RootModule = 'ATAP.Utilities.Security.PKI.PowerShell.psm1'
-  ModuleVersion = '0.1.10'
+  ModuleVersion = '0.1.11'
   GUID = '6529747a-4cf9-4b31-9c0e-8c9d85ab7f41'
   Author = 'Bill Hertzing for ATAP Foundation'
   CompanyName = 'ATAP Foundation'
@@ -21,6 +21,8 @@
     'Install-SSLCertificate'
     'Install-TrustedPublisherCertificate'
     'Invoke-PkiCrlPublisher'
+    'Invoke-PkiIssuingCrlRenewal'
+    'Invoke-PkiRootRestoreRehearsal'
     'List-CodeSigningCertificates'
     'New-CACertificate'
     'New-CertificateRequest'
@@ -46,6 +48,9 @@
     'Revoke-PkiCertificate'
     'Start-PkiCrlServer'
     'Test-PkiCertificateRevocationList'
+    'Test-PkiCrlServer'
+    'Test-PkiCrlServerBootStart'
+    'Test-PkiIssuingCaReadiness'
     'Uninstall-PkiTrustCertificate'
     'Unregister-PkiCrlServer'
     'Update-KeySecurestringFile'
@@ -58,7 +63,7 @@
     PSData = @{
       Tags = @('ATAP', 'Security', 'PKI', 'Certificates', 'TLS')
       ProjectUri = 'https://github.com/whertzing/ATAP.Utilities'
-      ReleaseNotes = '0.1.10: test isolation from the host Pki.StoreCas setting; first release of the 0.1.9 changes. 0.1.9: CRLs for store-key CAs (New-PkiStoreCaCertificateRevocationList, Invoke-PkiCrlPublisher -StoreCa / Pki.StoreCas), DER CA certificates verify under any OpenSSL, R-39 endpoint passthrough in New-PkiWindowsCodeSigningCertificate. 0.1.7: New-PkiCaConfiguration finds its default template in the installed layout. 0.1.6: Two-tier PKI with revocation: per-CA configurations with CDP and AIA, subordinate-CA signing, client and e-mail profiles, 730-day TLS leaves. See ReleaseNotes.md.'
+      ReleaseNotes = '0.1.11: repeatable PKI-with-CRL operations as functions: Test-PkiIssuingCaReadiness, Invoke-PkiIssuingCrlRenewal, Test-PkiCrlServer, Test-PkiCrlServerBootStart, Invoke-PkiRootRestoreRehearsal. 0.1.10: test isolation from the host Pki.StoreCas setting; first release of the 0.1.9 changes. 0.1.9: CRLs for store-key CAs (New-PkiStoreCaCertificateRevocationList, Invoke-PkiCrlPublisher -StoreCa / Pki.StoreCas), DER CA certificates verify under any OpenSSL, R-39 endpoint passthrough in New-PkiWindowsCodeSigningCertificate. 0.1.7: New-PkiCaConfiguration finds its default template in the installed layout. 0.1.6: Two-tier PKI with revocation: per-CA configurations with CDP and AIA, subordinate-CA signing, client and e-mail profiles, 730-day TLS leaves. See ReleaseNotes.md.'
     }
   }
 }

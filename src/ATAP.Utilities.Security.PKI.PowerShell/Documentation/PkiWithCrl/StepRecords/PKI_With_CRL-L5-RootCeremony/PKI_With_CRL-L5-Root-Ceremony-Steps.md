@@ -22,10 +22,10 @@ Drive A is `F:` (label `CAONSITE`, stays at home). Drive B is `H:` (label `CAOFF
 check the labels and stop if they differ.
 
 The scripts are in this folder:
-`<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L5-RootCeremony\`
+`<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L5-RootCeremony\`
 
 ```powershell
-Set-Location -LiteralPath '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L5-RootCeremony'
+Set-Location -LiteralPath '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L5-RootCeremony'
 ```
 
 ## While still online

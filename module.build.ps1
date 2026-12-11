@@ -390,7 +390,15 @@ Task BuildManifest {
 # ---------------------------------------------------------------------------
 Task StageContent BuildPSM1, BuildManifest, {
   $moduleContentDirectories = @('scripts', 'Resources', 'Documentation', 'Profiles', 'CertificateRequestConfigurations', 'schemas')
+  # Per-module payload folders that stay in source but never ship. The PKI module's Documentation holds
+  # historical one-time ceremony records (Documentation/PkiWithCrl/StepRecords), not module code.
+  $moduleContentExclusions = @{ 'ATAP.Utilities.Security.PKI.PowerShell' = @('Documentation') }
+  $excludedContentDirectories = @()
+  if (-not [string]::IsNullOrWhiteSpace($script:ModuleName) -and $moduleContentExclusions.ContainsKey($script:ModuleName)) {
+    $excludedContentDirectories = @($moduleContentExclusions[$script:ModuleName])
+  }
   foreach ($contentDirectoryName in $moduleContentDirectories) {
+    if ($contentDirectoryName -in $excludedContentDirectories) { continue }
     $sourceContentDirectory = Join-Path $script:ModuleRoot $contentDirectoryName
     if (Test-Path -LiteralPath $sourceContentDirectory -PathType Container) {
       Copy-Item -LiteralPath $sourceContentDirectory -Destination $script:PackageSrcDir `

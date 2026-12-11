@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.1.11
+
+- The repeatable PKI-with-CRL step operations are now public functions, parameterized (no host
+  paths), with optional or required evidence folders:
+  - `Test-PkiIssuingCaReadiness` (L-7 preflight): files, chain to the root, key decrypts in memory
+    and matches the certificate, `ca.cnf` present; reports the current CRL.
+  - `Invoke-PkiIssuingCrlRenewal` (L-7 repeated / manual L-11): re-signs each issuing CRL with
+    `New-PkiCertificateRevocationList`, verifies it independently, and optionally stages
+    (`-CopyToStaging`, rollback-protected) and publishes (`-Publish`). Writes evidence JSON.
+  - `Test-PkiCrlServer` (L-8): every published file served byte for byte with the right content
+    type, plus the HEAD/POST/path negative cases, over a raw socket.
+  - `Test-PkiCrlServerBootStart` (L-8 after reboot): the server task started at boot before any
+    user logon and is running.
+  - `Invoke-PkiRootRestoreRehearsal` (L-5a): restores one backup copy (folder or 7-Zip archive) into
+    a restricted throwaway folder, checks it against the ceremony manifest, proves each root key, and
+    destroys the copy.
+- The one-time ceremony scripts are kept as records under `Documentation\PkiWithCrl\StepRecords`.
+
 ## 0.1.10
 
 - Test fix only: the `Invoke-PkiCrlPublisher` cadence and failure tests now bind `-StoreCa @()`. Once

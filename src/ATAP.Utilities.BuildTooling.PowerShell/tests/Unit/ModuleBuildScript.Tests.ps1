@@ -155,6 +155,26 @@ Describe 'module.build.ps1 genuine isolated StageContent task' {
     $sourceAfter | Should -BeExactly $sourceBefore
   }
 
+  It 'leaves the PKI module Documentation folder out of the package and still stages its other payload' {
+    $null = New-StageContentFixture
+    $script:ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'
+    try {
+      foreach ($directory in @('Documentation', 'CertificateRequestConfigurations')) {
+        $nested = Join-Path $script:ModuleRoot "$directory/nested"
+        $null = [IO.Directory]::CreateDirectory($nested)
+        [IO.File]::WriteAllText((Join-Path $nested 'record.fixture'), 'x', $script:stageUtf8)
+      }
+
+      & $script:stageContentBody
+
+      Test-Path -LiteralPath (Join-Path $script:PackageSrcDir 'Documentation') | Should -BeFalse
+      Test-Path -LiteralPath (Join-Path $script:PackageSrcDir 'CertificateRequestConfigurations/nested/record.fixture') -PathType Leaf | Should -BeTrue
+      Test-Path -LiteralPath (Join-Path $script:ModuleRoot 'Documentation/nested/record.fixture') -PathType Leaf | Should -BeTrue
+    } finally {
+      $script:ModuleName = $null
+    }
+  }
+
   It 'normalizes only generated staged psm1 and psd1 to exact UTF8 LF bytes before Sign' {
     $null = New-StageContentFixture
     $sourcePath = Join-Path $script:ModuleRoot 'SourceOnly.psm1'

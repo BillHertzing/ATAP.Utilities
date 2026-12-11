@@ -30,7 +30,7 @@ Script: `Invoke-L8-CrlServer.ps1` in this folder. Run it from an elevated PowerS
 Command (needs Bill's go):
 
 ```powershell
-pwsh -NonInteractive -File '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L8-CrlServer\Invoke-L8-CrlServer.ps1'
+pwsh -NonInteractive -File '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L8-CrlServer\Invoke-L8-CrlServer.ps1'
 ```
 
 Expected last line: `L-8 LIVE: ALL CHECKS PASSED`. Evidence: `Evidence\L-8\L-8-Live-<stamp>.json` and `.log`.
@@ -41,7 +41,7 @@ Expected last line: `L-8 LIVE: ALL CHECKS PASSED`. Evidence: `Evidence\L-8\L-8-L
 2. Then run the read-only check:
 
 ```powershell
-pwsh -NonInteractive -File '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L8-CrlServer\Invoke-L8-CrlServer.ps1' -AfterReboot
+pwsh -NonInteractive -File '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L8-CrlServer\Invoke-L8-CrlServer.ps1' -AfterReboot
 ```
 
 It passes only if the server's start event (ATAP.PKI 4110) is earlier than the first interactive logon after the

@@ -23,6 +23,8 @@ Describe 'ATAP.Utilities.Security.PKI.PowerShell module contract' -Tag 'Unit' {
       'Install-SSLCertificate',
       'Install-TrustedPublisherCertificate',
       'Invoke-PkiCrlPublisher',
+      'Invoke-PkiIssuingCrlRenewal',
+      'Invoke-PkiRootRestoreRehearsal',
       'List-CodeSigningCertificates',
       'New-CACertificate',
       'New-CertificateRequest',
@@ -48,6 +50,9 @@ Describe 'ATAP.Utilities.Security.PKI.PowerShell module contract' -Tag 'Unit' {
       'Revoke-PkiCertificate',
       'Start-PkiCrlServer',
       'Test-PkiCertificateRevocationList',
+      'Test-PkiCrlServer',
+      'Test-PkiCrlServerBootStart',
+      'Test-PkiIssuingCaReadiness',
       'Uninstall-PkiTrustCertificate',
       'Unregister-PkiCrlServer',
       'Update-KeySecurestringFile',
@@ -88,7 +93,13 @@ Describe 'ATAP.Utilities.Security.PKI.PowerShell module contract' -Tag 'Unit' {
   }
 
   It 'contains no expression evaluation or direct console logging' {
-    $commandNames = foreach ($file in Get-ChildItem -LiteralPath $script:ModuleRoot -Filter '*.ps1' -Recurse) {
+    # Documentation/** holds historical one-time ceremony records (PkiWithCrl/StepRecords), not module code,
+    # and is not packaged; scan only the module's code.
+    $documentationPrefix = (Join-Path $script:ModuleRoot 'Documentation') + [IO.Path]::DirectorySeparatorChar
+    $moduleCodeFiles = Get-ChildItem -LiteralPath $script:ModuleRoot -Filter '*.ps1' -Recurse |
+      Where-Object { -not $_.FullName.StartsWith($documentationPrefix, [StringComparison]::OrdinalIgnoreCase) }
+    $moduleCodeFiles | Should -Not -BeNullOrEmpty
+    $commandNames = foreach ($file in $moduleCodeFiles) {
       $tokens = $null
       $parseErrors = $null
       $ast = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)

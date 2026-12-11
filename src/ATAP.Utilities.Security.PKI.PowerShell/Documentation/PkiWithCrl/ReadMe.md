@@ -15,5 +15,5 @@ run evidence stay in that ATAPArtifacts folder.
 | [PKI-Q1to4-Device-Issuance-Answers-2026-12-01.md](PKI-Q1to4-Device-Issuance-Answers-2026-12-01.md) | Answers on device certificate issuance |
 | [Design-Summary-For-Bill.md](Design-Summary-For-Bill.md) | One-page summary of the decisions |
 
-The step scripts that carried out the plan rows are in [`../../scripts/PkiWithCrl/`](../../scripts/PkiWithCrl/ReadMe.md).
+The step records (scripts and runbooks) that carried out the plan rows are in [`StepRecords/`](StepRecords/ReadMe.md).
 No secret, key or passphrase is part of these documents.

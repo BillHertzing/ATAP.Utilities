@@ -35,7 +35,7 @@ The keys stay non-exportable. The script checks this by asking Windows to export
 In an **elevated** PowerShell 7 window with your normal profile:
 
 ```powershell
-& '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\scripts\PkiWithCrl\PKI_With_CRL-L6-AcceptAndKeyRead\Invoke-L6-AcceptAndKeyRead.ps1'
+& '<ATAP.Utilities sprint worktree>\src\ATAP.Utilities.Security.PKI.PowerShell\Documentation\PkiWithCrl\StepRecords\PKI_With_CRL-L6-AcceptAndKeyRead\Invoke-L6-AcceptAndKeyRead.ps1'
 ```
 
 Expect one line per certificate with `export policy None; export refused True`, then `L-6: ALL CHECKS PASSED`.

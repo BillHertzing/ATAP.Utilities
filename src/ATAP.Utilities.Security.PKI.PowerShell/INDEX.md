@@ -10,6 +10,8 @@ sibling: ATAP.Utilities.Security.Secrets.PowerShell
 - [ReadMe](ReadMe.md)
 - [PKI for a new organization](Documentation/PKIForNewOrg.md)
 - [Release notes](ReleaseNotes.md)
+- [PKI with revocation: design record](Documentation/PkiWithCrl/ReadMe.md)
+- [PKI with revocation: step scripts](scripts/PkiWithCrl/ReadMe.md) - operator run scripts, not loaded by the module
 - `CertificateRequestConfigurations/AUdefault.cnf` - flat-root profiles, kept until the old roots retire
 - `CertificateRequestConfigurations/PkiCaTemplate.cnf` - two-tier template (root and issuing roles, CDP and AIA tokens, `crl_ext`)
 - `public/` - exported commands, including two-tier CA configuration and subordinate-CA signing, PKCS#12 creation, multi-host trust, and Windows code-signing issuance

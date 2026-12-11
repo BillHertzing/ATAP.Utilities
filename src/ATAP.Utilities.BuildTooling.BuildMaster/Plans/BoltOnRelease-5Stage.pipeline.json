@@ -1,0 +1,170 @@
+{
+  "Name": "BoltOnRelease-5Stage",
+  "Description": "BoltOn release signing as the BuildMaster service identity: Prepare, then five tiers. One manual approval by Bill on Experimental covers signing and promotion up to the release variable CeilingTier.",
+  "Stages": [
+    {
+      "Name": "Prepare",
+      "Description": "Build, test, freeze the unsigned payload and write the approval request. No key, no feed.",
+      "Targets": [
+        {
+          "ScriptId": "global::BoltOnRelease-5Stage.otter",
+          "EnvironmentName": "Experimental",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Experimental",
+      "Description": "GATED: manual approval by Bill (add the user approval in BuildMaster; no AI chat may approve or force). Sign, verify, pack, upload.",
+      "Targets": [
+        {
+          "ScriptId": "global::BoltOnRelease-5Stage.otter",
+          "EnvironmentName": "Experimental",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Development",
+      "Description": "Promote the same bytes one hop; refused above CeilingTier.",
+      "Targets": [
+        {
+          "ScriptId": "global::BoltOnRelease-5Stage.otter",
+          "EnvironmentName": "Development",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Integration",
+      "Description": "Promote the same bytes one hop; refused above CeilingTier.",
+      "Targets": [
+        {
+          "ScriptId": "global::BoltOnRelease-5Stage.otter",
+          "EnvironmentName": "Integration",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "QA",
+      "Description": "Promote the same bytes one hop; refused above CeilingTier.",
+      "Targets": [
+        {
+          "ScriptId": "global::BoltOnRelease-5Stage.otter",
+          "EnvironmentName": "QA",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Production",
+      "Description": "Held: the runner refuses this stage.",
+      "Targets": [
+        {
+          "ScriptId": "global::BoltOnRelease-5Stage.otter",
+          "EnvironmentName": "Production",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    }
+  ],
+  "TemplateVariables": [],
+  "EventListeners": []
+}

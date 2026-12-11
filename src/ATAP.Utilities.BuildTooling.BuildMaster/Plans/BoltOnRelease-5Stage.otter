@@ -1,0 +1,73 @@
+##########################################################################
+# BoltOnRelease-5Stage - BuildMaster OtterScript Plan (thin-runner shape)
+#
+# !! EDITING THIS FILE IS NOT ENOUGH - SYNC IT TO THE RAFT !!
+#   BuildMaster executes the copy of this plan stored in its raft, NOT this
+#   file. Committing a change here does nothing until you run:
+#       Sync-BuildMasterPlans -Path <thisFile> -IncludePipelines
+#   The paired stage runner (Invoke-BoltOnReleaseBuildMasterStage.ps1) IS read
+#   from disk at run time. See BuildMaster-Plan-Raft-Sync-Requirement.md.
+#
+# !! STANDING RULE (Bill, 2026-12-10) !!
+#   No AI chat may call Approve-BuildMasterStage, or use
+#   Start-BuildMasterDeployment -Force, on this pipeline or its applications.
+#   Only Bill approves the gated Experimental stage, in BuildMaster.
+#
+# Release signing of BoltOns AS THE BUILDMASTER SERVICE IDENTITY, with one
+# approval per release that names the highest tier.
+#
+# Stages (pipeline BoltOnRelease-5Stage: Prepare, then the five tiers):
+#   Prepare       - build from $SourceTag, test, freeze the unsigned payload,
+#                   write Approval-Request.json and Approval-Request.md.
+#                   No key is used and no feed is written.
+#   Experimental  - GATED: manual approval by Bill. Clock preflight, one
+#                   SignTool attempt per allowlisted file, independent
+#                   verification in a separate process (+/- 2 second RFC 3161
+#                   rule, pinned chain, PE equivalence), deterministic .upack
+#                   and schema-3 manifest, upload to releasebundle-experimental.
+#   Development, Integration, QA
+#                 - promote the same bytes one hop. Refused when the stage is
+#                   above $CeilingTier.
+#   Production    - refused while Production is held.
+#
+# Variables (Application Variables - set in BuildMaster Application config):
+#   $ApplicationName         - BuildMaster application name, e.g. "AIProxy-BoltOn"
+#   $ProductId               - Admitted product id, e.g. ATAP.Utilities.BoltOns.AIProxy
+#   $SourcePath              - Committed worktree of the product's repository
+#   $BuildToolingSourcePath  - Committed ATAP.Utilities worktree (runner, boundary, pack library)
+#   $Branch                  - Source branch recorded in the evidence
+#   $ArtifactsRoot           - Host artifact root (D:\ATAPArtifacts on utat022)
+#   $ProGetBaseUrl           - e.g. https://utat022:50000
+#   $ProGetApiKeySecretName  - SecretName only, e.g. ProGet.BuildMaster.API.Key.utat022 (never a value)
+#   $SignToolPath            - signtool.exe; version and hash are checked against the boundary
+#   $NuGetConfigPath         - offline NuGet configuration the product restores with
+#                              (the win-x64 lock file is committed beside the project; the boundary names it)
+#   $HostAssemblyDirectories - semicolon-separated folders of host-provided assemblies (descriptor probe only)
+#   $BoltOnReleaseExpectedHostName - Host this application is bound to (utat022)
+# Release variables (set per release):
+#   $ReleaseVersion          - Immutable release version, 0.1.N
+#   $SourceTag               - Git tag that peels to HEAD of $SourcePath
+#   $CeilingTier             - Highest tier this release may reach: the tier Bill named.
+#                              Written into the approval request; cannot change after Prepare.
+#   $DryRun                  - "true" signs nothing, uploads nothing, promotes nothing.
+#
+# Never put $Decrypt(...) or any secret value in this plan; the runner resolves
+# SecretNames with Get-SecretATAP immediately before the authenticated call.
+# pwsh runs WITH profiles (no -NoProfile), per the repository shell rule.
+##########################################################################
+
+set $BuildToolingModuleManifest = $PathCombine($BuildToolingSourcePath, src\ATAP.Utilities.BuildTooling.PowerShell\ATAP.Utilities.BuildTooling.PowerShell.psd1);
+set $BuildMasterPlanScriptDir = $PathCombine($BuildToolingSourcePath, src\ATAP.Utilities.BuildTooling.BuildMaster\Plans);
+set $InvokeBoltOnReleaseStageScript = $PathCombine($BuildMasterPlanScriptDir, Invoke-BoltOnReleaseBuildMasterStage.ps1);
+
+set $BuildMasterBuildId = $BuildMasterId(build);
+set $BuildMasterBuildNumber = $BuildNumber;
+set $BuildMasterExecutionId = $ExecutionId;
+
+InedoCore::Exec
+(
+    FileName: pwsh,
+    Arguments: >>-NoLogo -NonInteractive -File "$InvokeBoltOnReleaseStageScript" -BuildToolingModulePath "$BuildToolingModuleManifest" -SourcePath "$SourcePath" -BuildMasterBuildId "$BuildMasterBuildId" -BuildNumber "$BuildMasterBuildNumber" -ExecutionId "$BuildMasterExecutionId" -ApplicationName "$ApplicationName" -ProductId "$ProductId" -Branch "$Branch" -Stage "$PipelineStageName" -ArtifactsRoot "$ArtifactsRoot" -ReleaseVersion "$ReleaseVersion" -SourceTag "$SourceTag" -CeilingTier "$CeilingTier" -ProGetUrl "$ProGetBaseUrl" -ProGetApiKeySecretName "$ProGetApiKeySecretName" -SignToolPath "$SignToolPath" -NuGetConfigPath "$NuGetConfigPath" -HostAssemblyDirectories "$HostAssemblyDirectories" -ExpectedHostName "$BoltOnReleaseExpectedHostName" -DryRun "$DryRun">>,
+    WorkingDirectory: $BuildToolingSourcePath,
+    SuccessExitCode: 0
+);

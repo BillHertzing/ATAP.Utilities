@@ -32,8 +32,8 @@ public sealed class AdmissionLifecycleTests
     public async Task StartAsync_RejectedAdmission_NeverOpensListenerAndSanitizesClientStatus()
     {
         // Arrange
-        var store = new ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.DevWhertzingAiProxyK01Tests.ReadOnlyStoreFactory(
-            await ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.DevWhertzingAiProxyK01Tests.CreateStoreAsync());
+        var store = new ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.DevelopmentAiProxyK01Tests.ReadOnlyStoreFactory(
+            await ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.DevelopmentAiProxyK01Tests.CreateStoreAsync());
         var logger = new CaptureLogger();
         var port = FindFixturePort();
         var result = new ProxyTrustResult(null, SyntheticRedactionCanary, ["FAIL", SyntheticRedactionCanary, "SKIP"], false);

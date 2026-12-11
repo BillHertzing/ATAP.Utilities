@@ -56,7 +56,7 @@ public sealed class HostedAiProxyEligibilityTests
         var valid = fixture.SelectedContext;
         var invalid = mismatch switch
         {
-            "Tier" => valid with { Tier = "DevWhertzing-Other" },
+            "Tier" => valid with { Tier = "Development-Other" },
             "Service" => valid with { Service = "OtherService" },
             "Account" => valid with { Account = "OtherService" },
             "Product" => valid with { Product = "atap-foundation.other" },
@@ -252,8 +252,8 @@ public sealed class HostedAiProxyEligibilityTests
         Assert.Equal(0, fixture.ReadyCount);
     }
 
-    private static async Task<DevWhertzingAiProxyK01Tests.ReadOnlyStoreFactory> CreateStoreAsync() =>
-        new(await DevWhertzingAiProxyK01Tests.CreateStoreAsync());
+    private static async Task<DevelopmentAiProxyK01Tests.ReadOnlyStoreFactory> CreateStoreAsync() =>
+        new(await DevelopmentAiProxyK01Tests.CreateStoreAsync());
 
     private sealed class UnopenedStore : IBoltOnHostFileConnectionFactory
     {
@@ -336,7 +336,7 @@ internal sealed class DevActivationFixture(Func<int> countCompletedOpens, TimePr
     internal sealed record ContextSelection(string Tier, string Service, string Account, string Product, string Release, string? Port, Guid? Catalog = null);
 
     internal ContextSelection SelectedContext =>
-        new("DevWhertzing", ServiceName, ServiceName, descriptor.ProductCode, descriptor.Version, "50057");
+        new("Development", ServiceName, ServiceName, descriptor.ProductCode, descriptor.Version, "50057");
 
     internal int WitnessResolutionCount { get; private set; }
     internal int BorrowCount { get; private set; }

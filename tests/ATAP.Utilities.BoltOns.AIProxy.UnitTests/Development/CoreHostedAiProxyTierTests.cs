@@ -11,17 +11,17 @@ namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Development;
 public sealed class CoreHostedAiProxyTierTests
 {
     [Theory]
-    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", "experimental", 50056)]
-    [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", "development", 50057)]
+    [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "experimental", 50056)]
+    [InlineData("Development", "AceOutpostServiceDevWhertzing", "development", 50057)]
     [InlineData("Integration", "AceOutpostServiceIntegration", "integration", 50058)]
     [InlineData("QA", "AceOutpostServiceQA", "qa", 50059)]
     public async Task IssuedTier_UsesItsOwnStoreAndBindingAndStopsTheRuntime(
         string tier, string account, string key, int port)
     {
-        string path = await DevWhertzingAiProxyK01Tests.CreateStoreAsync();
+        string path = await DevelopmentAiProxyK01Tests.CreateStoreAsync();
         byte[] before = System.IO.File.ReadAllBytes(path);
 
-        var store = new DevWhertzingAiProxyK01Tests.ReadOnlyStoreFactory(path);
+        var store = new DevelopmentAiProxyK01Tests.ReadOnlyStoreFactory(path);
         var fixture = new DevActivationFixture(() => store.OpenCount);
         var issued = fixture.SelectedContext with
         {
@@ -62,12 +62,12 @@ public sealed class CoreHostedAiProxyTierTests
 
     [Theory]
     [InlineData("Production", "AceOutpostService", true)]
-    [InlineData("ExpWhertzing", "AceOutpostServiceDevWhertzing", true)]
-    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", false)]
+    [InlineData("Experimental", "AceOutpostServiceDevWhertzing", true)]
+    [InlineData("Experimental", "AceOutpostServiceExpWhertzing", false)]
     public async Task UnissuedOrCrossedService_RefusesBeforeOpeningTheStore(string tier, string service, bool issued)
     {
-        string path = await DevWhertzingAiProxyK01Tests.CreateStoreAsync();
-        var store = new DevWhertzingAiProxyK01Tests.ReadOnlyStoreFactory(path);
+        string path = await DevelopmentAiProxyK01Tests.CreateStoreAsync();
+        var store = new DevelopmentAiProxyK01Tests.ReadOnlyStoreFactory(path);
         var fixture = new DevActivationFixture(() => store.OpenCount);
         var context = fixture.SelectedContext with
         {
@@ -80,15 +80,15 @@ public sealed class CoreHostedAiProxyTierTests
     }
 
     [Theory]
-    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", "50057")]
+    [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "50057")]
     [InlineData("Integration", "AceOutpostServiceIntegration", "50059")]
     [InlineData("QA", "AceOutpostServiceQA", "50056")]
     [InlineData("QA", "AceOutpostServiceQA", "50060")]
-    [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", "50058")]
-    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", "50055")]
-    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", "050056")]
+    [InlineData("Development", "AceOutpostServiceDevWhertzing", "50058")]
+    [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "50055")]
+    [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "050056")]
     // The 0.1.7 ports (before decision A21) are refused for every tier.
-    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", "50360")]
+    [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "50360")]
     [InlineData("Integration", "AceOutpostServiceIntegration", "50361")]
     [InlineData("QA", "AceOutpostServiceQA", "50362")]
     public async Task WrongHostedPort_RefusedBeforeOpeningTheStore(string tier, string service, string port)
@@ -100,6 +100,27 @@ public sealed class CoreHostedAiProxyTierTests
         await using var provider = fixture.CreateProvider(store.Object, context: context);
 
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<AiProxyHostedTier>());
+        store.VerifyNoOtherCalls();
+        Assert.Equal(0, fixture.BorrowCount);
+    }
+
+    // 0.1.9 (option B): the pre-0.1.9 developer tier names are refused even with the right service, account and port,
+    // so a Core that was not renamed fails closed instead of matching. Level-cased spellings are refused too.
+    [Theory]
+    [InlineData("ExpWhertzing", "AceOutpostServiceExpWhertzing", "50056")]
+    [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", "50057")]
+    [InlineData("experimental", "AceOutpostServiceExpWhertzing", "50056")]
+    [InlineData("DEVELOPMENT", "AceOutpostServiceDevWhertzing", "50057")]
+    public async Task PreRenameTierNames_RefusedBeforeOpeningTheStore(string tier, string service, string port)
+    {
+        var fixture = new DevActivationFixture(() => throw new InvalidOperationException("No store access expected."));
+        var context = fixture.SelectedContext with { Tier = tier, Service = service, Account = service, Port = port };
+
+        var store = new Moq.Mock<IBoltOnHostFileConnectionFactory>(Moq.MockBehavior.Strict);
+        await using var provider = fixture.CreateProvider(store.Object, context: context);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<AiProxyHostedTier>());
+        Assert.Equal("AI Proxy is unavailable for this tier.", refused.Message);
         store.VerifyNoOtherCalls();
         Assert.Equal(0, fixture.BorrowCount);
     }

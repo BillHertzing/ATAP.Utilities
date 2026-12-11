@@ -18,7 +18,7 @@ using Xunit.Abstractions;
 
 namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite;
 
-public sealed class DevWhertzingAiProxyK01Tests(ITestOutputHelper output)
+public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData("experimental", 50056)]
@@ -206,11 +206,11 @@ public sealed class DevWhertzingAiProxyK01Tests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("devwhertzing", "AceOutpostServiceDevWhertzing", "50057")]
-    [InlineData("DevWhertzing", "AceOutpostServiceExpWhertzing", "50057")]
-    [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", null)]
-    [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", "50055")]
-    [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", "50058")]
+    [InlineData("development", "AceOutpostServiceDevWhertzing", "50057")]
+    [InlineData("Development", "AceOutpostServiceExpWhertzing", "50057")]
+    [InlineData("Development", "AceOutpostServiceDevWhertzing", null)]
+    [InlineData("Development", "AceOutpostServiceDevWhertzing", "50055")]
+    [InlineData("Development", "AceOutpostServiceDevWhertzing", "50058")]
     public void RequireHostedTier_IncompleteDevelopmentRefuses(string tier, string account, string? port)
     {
         var descriptor = new AiProxyBoltOnDescriptor();

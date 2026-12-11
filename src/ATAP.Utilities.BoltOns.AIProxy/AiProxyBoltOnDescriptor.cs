@@ -80,8 +80,9 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
 
         var tier = context.Tier switch
         {
-            "ExpWhertzing" => ("experimental", "AceOutpostServiceExpWhertzing"),
-            "DevWhertzing" => ("development", "AceOutpostServiceDevWhertzing"),
+            // 0.1.9 (option B): the tier name is the level; only the service names still carry the developer.
+            "Experimental" => ("experimental", "AceOutpostServiceExpWhertzing"),
+            "Development" => ("development", "AceOutpostServiceDevWhertzing"),
             "Integration" => ("integration", "AceOutpostServiceIntegration"),
             "QA" => ("qa", "AceOutpostServiceQA"),
             _ => throw new InvalidOperationException("AI Proxy is unavailable for this tier.")

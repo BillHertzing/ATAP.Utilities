@@ -96,8 +96,8 @@ stale replacement. This DTO is a display-input contract, not custody authority.
 
 No producer hook or resident action has been added. A future adapter must build
 this redacted snapshot only after the existing durable operation commits and
-must report chart failures separately from an Applied task result. See the
-Orchestration module's `Documentation/StreamProgress-Refresh-Design-Note.md`.
+must report chart failures separately from an Applied task result. See the full design in the
+planning repository at `InformationForTheFuture/Sprint0017/StreamProgress/README.md`.
 
 ## Verification
 

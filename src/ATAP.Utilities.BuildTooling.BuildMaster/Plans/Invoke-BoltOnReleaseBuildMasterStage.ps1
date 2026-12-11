@@ -506,6 +506,9 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       $environment = @{
         DOTNET_CLI_HOME = "$buildRoot\Cli"; TEMP = "$buildRoot\Tmp"; TMP = "$buildRoot\Tmp"; NUGET_PACKAGES = "$buildRoot\NuGet"; NUGET_HTTP_CACHE_PATH = "$buildRoot\HttpCache"
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; DOTNET_CLI_USE_MSBUILD_SERVER = '0'; MSBUILDDISABLENODEREUSE = '1'
+        # A per-run DOTNET_CLI_HOME makes the .NET first-run step append '<home>\.dotnet\tools' to the
+        # account's persistent user PATH, one dead entry per run. '0' turns that step off.
+        DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
       }
       $project = Join-Path $sourceFull $product.ProjectPath
       $rootForward = $artifactsFull.Replace('\', '/')
@@ -530,7 +533,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       $phases = [ordered]@{}
       foreach ($name in $steps.Keys) {
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "dotnet $name for $ProductId $ReleaseVersion"
-        $stepEnvironment = ($name -ceq 'Test') ? @{ DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1' } : $environment
+        $stepEnvironment = ($name -ceq 'Test') ? @{ DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0' } : $environment
         if ($name -ceq 'Test' -and -not [string]::IsNullOrEmpty($product.TestFixtureRootVariable)) {
           # The tests refuse to run without a fully qualified, existing, disposable fixture folder.
           $fixtureRoot = "$testRoot-fixtures"

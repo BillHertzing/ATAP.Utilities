@@ -224,6 +224,16 @@ Describe 'BoltOn release boundary' {
     $runner | Should -Match '\$stepEnvironment\[\$product\.TestFixtureRootVariable\] = \$fixtureRoot'
   }
 
+  It 'stops dotnet adding a per-run tools folder to the user PATH, in the build and the test environment' {
+    $runner = Get-Content -LiteralPath (Join-Path $script:Plans 'Invoke-BoltOnReleaseBuildMasterStage.ps1') -Raw
+    # Every table that is handed to dotnet must carry the switch: the build table, which sets a
+    # per-run DOTNET_CLI_HOME, and the separate table the Test step uses.
+    $tables = [regex]::Matches($runner, '(?s)@\{[^{}]*DOTNET_NOLOGO[^{}]*\}')
+    $tables.Count | Should -Be 2
+    foreach ($table in $tables) { $table.Value | Should -Match "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'" }
+    ([regex]::Matches($runner, 'DOTNET_CLI_HOME\s*=')).Count | Should -Be 1
+  }
+
   It 'pins the pack library files as they are on disk' {
     $pins = Get-BoltOnReleasePackLibraryPins
     foreach ($name in $pins.Keys) {

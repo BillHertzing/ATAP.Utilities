@@ -16,4 +16,5 @@ run evidence stay in that ATAPArtifacts folder.
 | [Design-Summary-For-Bill.md](Design-Summary-For-Bill.md) | One-page summary of the decisions |
 
 The step records (scripts and runbooks) that carried out the plan rows are in [`StepRecords/`](StepRecords/ReadMe.md).
+The repeatable L-5a, L-7 and L-8 steps are module functions; see [CRL operations](../../ReadMe.md#crl-operations-0111).
 No secret, key or passphrase is part of these documents.

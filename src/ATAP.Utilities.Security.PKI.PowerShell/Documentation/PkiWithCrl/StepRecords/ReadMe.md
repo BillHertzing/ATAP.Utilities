@@ -10,8 +10,10 @@ evidence remain.
 - Most write evidence to a hard-coded ATAPArtifacts root
   (`D:\ATAPArtifacts\AgentWork\Sprint0017\UTAT022\PkiDesign-20261129\Evidence\...`), and the L-5 scripts also use a
   rehearsal folder there. That root is left unchanged so each record matches the evidence it produced.
-- Reusable steps are to become module functions in a separate task. Until then, re-running a record means changing
-  its evidence root first, from an elevated PowerShell 7 with the normal profile, and only on Bill's go for that step.
+- The reusable L-5a, L-7 and L-8 steps are now module functions (0.1.11); see
+  [CRL operations](../../../ReadMe.md#crl-operations-0111). Use those for repeat runs. Re-running a record itself
+  means changing its evidence root first, from an elevated PowerShell 7 with the normal profile, and only on Bill's go
+  for that step.
 - They contain no secrets. Passphrases are read by SecretName through `Get-SecretATAP` and passed only through
   short-lived, ACL-restricted files.
 

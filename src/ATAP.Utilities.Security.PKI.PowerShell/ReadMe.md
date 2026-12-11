@@ -83,6 +83,23 @@ from the `Pki` host settings, for example `http://atap-pki/pki/foundation/issuin
   Consulting device issuing CAs) gets its CRL from `New-PkiStoreCaCertificateRevocationList`. The
   publisher signs and publishes the CAs listed in the `Pki.StoreCas` host setting on the same run.
 
+## CRL operations (0.1.11)
+
+Repeatable checks and the manual renewal path, made from the L-5a, L-7 and L-8 step records in
+[Documentation/PkiWithCrl/StepRecords](Documentation/PkiWithCrl/StepRecords/ReadMe.md). Every
+evidence root is a parameter; none has a default.
+
+- `Test-PkiIssuingCaReadiness` - read-only check that each issuing CA's certificate, key,
+  configuration and public copy are present, chain to the root and match.
+- `Invoke-PkiIssuingCrlRenewal` - manual, evidenced CRL re-sign with independent checks, optional
+  copy to staging and publication. Use it when the scheduled `Invoke-PkiCrlPublisher` cannot run.
+- `Test-PkiCrlServer` - read-only check that the CRL server returns every published file
+  unchanged and refuses bad requests.
+- `Test-PkiCrlServerBootStart` - read-only check that the CRL server task started at boot,
+  before any user logon.
+- `Invoke-PkiRootRestoreRehearsal` - restores a root CA backup folder or archive into a scratch
+  folder, proves it against a manifest and a throwaway signature, then wipes the scratch folder.
+
 ## Certificate profiles
 
 `CertificateRequestConfigurations/AUdefault.cnf` defines separate CA, Server Authentication,

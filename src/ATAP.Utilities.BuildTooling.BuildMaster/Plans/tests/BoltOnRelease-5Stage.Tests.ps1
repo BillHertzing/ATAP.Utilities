@@ -385,6 +385,20 @@ Describe 'BoltOnRelease-5Stage plan, pipeline and runner contract' {
     foreach ($stage in $script:Pipeline.Stages) { @($stage.Gate.AutomaticApprovals).Count | Should -Be 0 }
   }
 
+  It 'gates only Experimental, with one user approval' {
+    foreach ($stage in $script:Pipeline.Stages) {
+      @($stage.Gate.GroupApprovals).Count | Should -Be 0
+      @($stage.Gate.UserApprovals).Count | Should -Be ($stage.Name -ceq 'Experimental' ? 1 : 0)
+    }
+    $approval = @($script:Pipeline.Stages | Where-Object Name -CEQ 'Experimental')[0].Gate.UserApprovals[0]
+    $approval.Name | Should -BeExactly 'Admin'
+    $approval.Description | Should -BeExactly 'Bill Approves signing'
+  }
+
+  It 'sets AutoPromote on every stage so one approval carries the release to its ceiling' {
+    foreach ($stage in $script:Pipeline.Stages) { $stage.AutoPromote | Should -BeTrue }
+  }
+
   It 'accepts exactly the pipeline stage names as runner stages' {
     $script:RunnerText | Should -Match "ValidateSet\('Prepare', 'Experimental', 'Development', 'Integration', 'QA', 'Production'\)"
   }

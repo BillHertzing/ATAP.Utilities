@@ -27,11 +27,12 @@
         },
         "AutomaticApprovals": []
       },
+      "AutoPromote": true,
       "AllowMultipleActiveBuilds": false
     },
     {
       "Name": "Experimental",
-      "Description": "GATED: manual approval by Bill (add the user approval in BuildMaster; no AI chat may approve or force). Sign, verify, pack, upload.",
+      "Description": "GATED: manual approval by Bill in BuildMaster; no AI chat may approve or force. Sign, verify, pack, upload.",
       "Targets": [
         {
           "ScriptId": "global::BoltOnRelease-5Stage.otter",
@@ -44,7 +45,12 @@
         }
       ],
       "Gate": {
-        "UserApprovals": [],
+        "UserApprovals": [
+          {
+            "Name": "Admin",
+            "Description": "Bill Approves signing"
+          }
+        ],
         "GroupApprovals": [],
         "DeploymentWindows": [],
         "AutomatedChecks": {
@@ -54,6 +60,7 @@
         },
         "AutomaticApprovals": []
       },
+      "AutoPromote": true,
       "AllowMultipleActiveBuilds": false
     },
     {
@@ -81,6 +88,7 @@
         },
         "AutomaticApprovals": []
       },
+      "AutoPromote": true,
       "AllowMultipleActiveBuilds": false
     },
     {
@@ -108,6 +116,7 @@
         },
         "AutomaticApprovals": []
       },
+      "AutoPromote": true,
       "AllowMultipleActiveBuilds": false
     },
     {
@@ -135,11 +144,12 @@
         },
         "AutomaticApprovals": []
       },
+      "AutoPromote": true,
       "AllowMultipleActiveBuilds": false
     },
     {
       "Name": "Production",
-      "Description": "Held: the runner refuses this stage.",
+      "Description": "Promote the same bytes one hop, only for a product admitted to Production and only when CeilingTier is Production; refused otherwise.",
       "Targets": [
         {
           "ScriptId": "global::BoltOnRelease-5Stage.otter",
@@ -162,6 +172,7 @@
         },
         "AutomaticApprovals": []
       },
+      "AutoPromote": true,
       "AllowMultipleActiveBuilds": false
     }
   ],

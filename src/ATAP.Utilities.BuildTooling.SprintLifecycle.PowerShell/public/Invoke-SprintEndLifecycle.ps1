@@ -36,6 +36,11 @@ function Invoke-SprintEndLifecycle {
   .PARAMETER ApplyBoundary
   Applies the SprintEnd AIAdapter/template boundary reset.
 
+  .PARAMETER EvidenceRoot
+    Explicit working directory under configured ATAP Artifacts, outside repository
+    worktrees. Required before requested boundary, cleanup, or handoff effects and
+    forwarded to those routes. Read-only/WhatIf runs do not invent a fallback.
+
   .PARAMETER SkipSharedVSCodeSettings
   Defers the shared settings render and symlink retarget during the boundary
   pass, for a premerge close. Stable settings must be reasserted after merge;
@@ -98,7 +103,7 @@ function Invoke-SprintEndLifecycle {
   Generates HANDOFF.SprintNNNN.md.
 
   .PARAMETER CloseOverview
-  Updates Overview.code-workspace and archives Overview.Sprint.NNNN.code-workspace.
+    Updates Overview.code-workspace and archives the selected Overview.SprintNNNN.code-workspace.
 
   .PARAMETER CleanupInfrastructure
   Drops sprint databases, clears BuildMaster variables, and reasserts stable boundary.
@@ -155,6 +160,8 @@ function Invoke-SprintEndLifecycle {
 
     [Parameter()]
     [switch]$ApplyBoundary,
+
+    [string]$EvidenceRoot,
 
     [Parameter()]
     [switch]$SkipSharedVSCodeSettings,
@@ -227,6 +234,17 @@ function Invoke-SprintEndLifecycle {
   )
 
   begin {
+    if (($ApplyBoundary -or $CleanupInfrastructure -or $WriteHandoff) -and -not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Invoke-SprintEndLifecycle requires an explicit absolute EvidenceRoot before requested boundary, cleanup, or handoff effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -376,6 +394,7 @@ function Invoke-SprintEndLifecycle {
 
     if ($failures.Count -eq 0 -and $ApplyBoundary) {
       $boundaryParameters = @{
+        EvidenceRoot = $EvidenceRoot
         Boundary                    = 'End'
         GitRoot                     = $gitRootFull
         SharedVSCodeWorktreePath    = [IO.Path]::GetFullPath($SharedVSCodeWorktreePath)
@@ -582,6 +601,7 @@ function Invoke-SprintEndLifecycle {
 
     if ($failures.Count -eq 0 -and $WriteHandoff) {
       $handoffParameters = @{
+        EvidenceRoot = $EvidenceRoot
         GitRoot       = $gitRootFull
         WorktreePaths = $worktreeFullPaths
         SprintNumber  = $phases.Context.ClosedSprintNumber
@@ -608,6 +628,7 @@ function Invoke-SprintEndLifecycle {
 
     if ($failures.Count -eq 0 -and $CleanupInfrastructure) {
       $cleanupParameters = @{
+        EvidenceRoot = $EvidenceRoot
         GitRoot = $gitRootFull
         WorktreePaths = $worktreeFullPaths
         ProfiledRemotingPolicy = $ProfiledRemotingPolicy

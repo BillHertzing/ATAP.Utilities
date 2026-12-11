@@ -17,13 +17,14 @@ BeforeAll {
   function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
   function Set-SprintBoundaryContext {
     [CmdletBinding(SupportsShouldProcess)]
-    param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy)
+    param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy, [string]$EvidenceRoot)
   }
 }
 
 Describe 'SprintEnd exact database cleanup and failure gates' -Tag 'Unit' {
   BeforeEach {
-    $script:parameters = @{ GitRoot = $TestDrive; BuildMasterAdminApiKeySecretName = 'fixture'; Apply = $true; Confirm = $false; DeveloperNames = @('WHERTZING') }
+    # Live Apply requires an absolute working evidence root outside every repository worktree.
+    $script:parameters = @{ GitRoot = $TestDrive; EvidenceRoot = (Join-Path $TestDrive 'evidence'); BuildMasterAdminApiKeySecretName = 'fixture'; Apply = $true; Confirm = $false; DeveloperNames = @('WHERTZING') }
     Mock Write-PSFMessage {}
     Mock Set-SprintLoginScheduledTaskTarget { [pscustomobject]@{ Ok = $true } }
     Mock Test-SprintInfrastructureHealth { [pscustomobject]@{ AllOk = $true; Failures = @() } }

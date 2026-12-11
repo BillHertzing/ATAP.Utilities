@@ -65,11 +65,12 @@ function Invoke-SprintEndRehearsal {
     Which rehearsal scenarios to run. Defaults to all four.
 
   .PARAMETER EvidenceRoot
-    Directory that receives the rehearsal evidence. Defaults to
-    '<PlanningRoot>\_generated\SprintEnd-Rehearsal\<timestamp>'.
+    Explicit absolute working root outside repository worktrees. Required when
+    writing evidence and forwarded to every lifecycle preview. No root is inferred.
 
   .PARAMETER SkipEvidence
-    Run the rehearsal without writing evidence files.
+    Run without writing evidence files. An omitted EvidenceRoot remains unbound
+    for the read-only lifecycle previews; a supplied root must still be external.
 
   .PARAMETER ThrowOnFailure
     Throw a terminating error when any scenario or invariant fails.
@@ -80,7 +81,7 @@ function Invoke-SprintEndRehearsal {
 
   .EXAMPLE
     Invoke-SprintEndRehearsal -GitRoot 'C:\Repos' -PlanningRoot $planning `
-      -SharedVSCodeWorktreePath $shared -WorktreePaths $worktrees -ThrowOnFailure
+      -SharedVSCodeWorktreePath $shared -WorktreePaths $worktrees -EvidenceRoot $OutputRoot -ThrowOnFailure
 
   .NOTES
     AI assisted using ./.claude/rules/Powershell.md as guidelines.
@@ -138,6 +139,17 @@ function Invoke-SprintEndRehearsal {
   )
 
   begin {
+    if (-not $SkipEvidence -or $PSBoundParameters.ContainsKey('EvidenceRoot')) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Invoke-SprintEndRehearsal requires an explicit absolute EvidenceRoot before writing evidence.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     $fn = 'Invoke-SprintEndRehearsal'
     $mn = 'ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
@@ -202,6 +214,7 @@ function Invoke-SprintEndRehearsal {
     $beforeSnapshots = @(Get-SprintEndStableWorktreeSnapshot -RepositoryPath $stableRepositoryPaths)
 
     $lifecycleParameters = @{
+      EvidenceRoot             = $EvidenceRoot
       GitRoot                  = $gitRootFull
       PlanningRoot             = $planningRootFull
       SharedVSCodeWorktreePath = [IO.Path]::GetFullPath($SharedVSCodeWorktreePath)
@@ -364,14 +377,8 @@ function Invoke-SprintEndRehearsal {
     }
 
     if (-not $SkipEvidence) {
-      # SC-0033: generated evidence belongs under a repository _generated folder.
-      $evidenceDirectory = if ($PSBoundParameters.ContainsKey('EvidenceRoot')) {
-        $EvidenceRoot
-      } else {
-        Join-Path $planningRootFull '_generated' |
-          Join-Path -ChildPath 'SprintEnd-Rehearsal' |
-          Join-Path -ChildPath ([DateTimeOffset]::Now.ToString('yyyyMMdd-HHmmss'))
-      }
+      # New working evidence uses only the caller-bound external root.
+      $evidenceDirectory = $EvidenceRoot
       try {
         if (-not (Test-Path -LiteralPath $evidenceDirectory -PathType Container)) {
           New-Item -ItemType Directory -Path $evidenceDirectory -Force | Out-Null

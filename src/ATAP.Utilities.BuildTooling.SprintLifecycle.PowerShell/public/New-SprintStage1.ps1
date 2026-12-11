@@ -42,13 +42,17 @@ function New-SprintStage1 {
   .PARAMETER DryRun
     Preview all sprint-start actions without creating GitHub issues, branches,
     worktrees, junctions, SharedVSCode context, or NuGet.config files.
+  .PARAMETER EvidenceRoot
+    Caller-bound working directory under configured ATAP Artifacts, outside
+    repository worktrees. Required before startup effects and forwarded to the
+    boundary adapter route. DryRun/WhatIf do not select a guessed directory.
   .OUTPUTS
     PSCustomObject — see the return structure in the code.
   .EXAMPLE
-    $stage1 = New-SprintStage1
+    $stage1 = New-SprintStage1 -EvidenceRoot $OutputRoot
     $stage1 | ConvertTo-Json -Depth 4
   .EXAMPLE
-    $stage1 = New-SprintStage1 -SprintNumber '0006'
+    $stage1 = New-SprintStage1 -SprintNumber '0006' -EvidenceRoot $OutputRoot
   .NOTES
     AI assisted using Powershell.instructions.md as guidelines
   .LINK
@@ -69,7 +73,9 @@ function New-SprintStage1 {
 
     [switch]$Force,
 
-    [switch]$DryRun
+    [switch]$DryRun,
+
+    [string]$EvidenceRoot
   )
 
   begin {
@@ -87,6 +93,18 @@ function New-SprintStage1 {
       }
       $WhatIfPreference = $true
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'DryRun enabled — no external side effects will be performed.'
+    }
+
+    if (-not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'New-SprintStage1 requires an explicit absolute EvidenceRoot before startup effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
     }
 
     # --- Resolve configuration via Get-PVal (FSS-02): param > env > settings >
@@ -411,6 +429,7 @@ function New-SprintStage1 {
       if ($PSCmdlet.ShouldProcess($planWorktreePath, 'Set-SprintBoundaryContext -Boundary Start (junctions -> context -> adapters)')) {
         $templateRef = "SharedVSCode-wt-$svIssueNum-Sprint-$sprintNum-work-items"
         $boundaryResult = Set-SprintBoundaryContext `
+          -EvidenceRoot $EvidenceRoot `
           -Boundary Start `
           -WorktreePaths @($planWorktreePath) `
           -SharedVSCodeWorktreePath $svWorktreePath `

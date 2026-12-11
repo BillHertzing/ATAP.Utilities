@@ -1,5 +1,5 @@
 # Task 10.14.a — New-SprintStage2 must generate and verify the sprint Overview
-# workspace (OverviewSprintNNNN.code-workspace) so a fresh sprint start always
+# workspace (Overview.SprintNNNN.code-workspace) so a fresh sprint start always
 # produces the manifest that Build-CLAUDEPerRepository / CLAUDE.md propagation
 # (Task 10.3) depend on, with no manual agent step.
 BeforeAll {
@@ -96,7 +96,7 @@ BeforeAll {
     param(
       [string]$Boundary, [string]$SharedVSCodeWorktreePath, [string[]]$WorktreePaths = @(),
       [string]$TemplateRef, [string]$Profile, [string[]]$JunctionFolderNames,
-      [string[]]$StableJunctionFolderNames, [string]$GitRoot,
+      [string[]]$StableJunctionFolderNames, [string]$GitRoot, [string]$EvidenceRoot,
       [switch]$SkipSharedVSCodeSettings, [switch]$SkipProfileSymlinks, [switch]$SkipLoginScheduledTasks,
       [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle
     )
@@ -181,7 +181,7 @@ BeforeAll {
     )
     $global:overviewStubCalls.Add('New-OverviewSprintWorkspace') | Out-Null
     $sprintText = '{0:D4}' -f $SprintNumber
-    $outputPath = Join-Path $GitRoot ("Overview.Sprint.{0}.code-workspace" -f $sprintText)
+    $outputPath = Join-Path $GitRoot ("Overview.Sprint{0}.code-workspace" -f $sprintText)
 
     switch ($global:overviewStubMode) {
       'nofile' { }
@@ -260,13 +260,14 @@ Describe 'New-SprintStage2 Overview workspace generation (Task 10.14.a)' -Tag 'U
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
+      -EvidenceRoot (Join-Path $script:tempGitRoot 'AdapterEvidence') `
       -Owner 'owner' `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
       -Confirm:$false
 
     $global:overviewStubCalls | Should -Contain 'New-OverviewSprintWorkspace'
-    $expected = Join-Path $script:tempGitRoot 'Overview.Sprint.0008.code-workspace'
+    $expected = Join-Path $script:tempGitRoot 'Overview.Sprint0008.code-workspace'
     $result.infrastructure.overviewWorkspacePath | Should -Be $expected
     $result.infrastructure.overviewWorkspaceVerified | Should -BeTrue
     $result.infrastructure.overviewWorkspaceError | Should -BeNullOrEmpty
@@ -285,6 +286,7 @@ Describe 'New-SprintStage2 Overview workspace generation (Task 10.14.a)' -Tag 'U
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
+      -EvidenceRoot (Join-Path $script:tempGitRoot 'AdapterEvidence') `
       -Owner 'owner' `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
@@ -303,6 +305,7 @@ Describe 'New-SprintStage2 Overview workspace generation (Task 10.14.a)' -Tag 'U
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
+      -EvidenceRoot (Join-Path $script:tempGitRoot 'AdapterEvidence') `
       -Owner 'owner' `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
@@ -317,6 +320,7 @@ Describe 'New-SprintStage2 Overview workspace generation (Task 10.14.a)' -Tag 'U
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
+      -EvidenceRoot (Join-Path $script:tempGitRoot 'AdapterEvidence') `
       -Owner 'owner' `
       -DryRun
 
@@ -325,6 +329,6 @@ Describe 'New-SprintStage2 Overview workspace generation (Task 10.14.a)' -Tag 'U
     $result.infrastructure.overviewWorkspaceVerified | Should -BeFalse
     $result.infrastructure.aiInstructions.DryRun | Should -BeTrue
     $result.infrastructure.aiInstructionsError | Should -BeNullOrEmpty
-    Test-Path -LiteralPath (Join-Path $script:tempGitRoot 'Overview.Sprint.0008.code-workspace') | Should -BeFalse
+    Test-Path -LiteralPath (Join-Path $script:tempGitRoot 'Overview.Sprint0008.code-workspace') | Should -BeFalse
   }
 }

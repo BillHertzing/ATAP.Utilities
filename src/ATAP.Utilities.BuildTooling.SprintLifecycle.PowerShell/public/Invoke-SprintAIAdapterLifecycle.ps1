@@ -23,7 +23,8 @@ function Invoke-SprintAIAdapterLifecycle {
   .PARAMETER CheckpointConfirmed
     Confirms a checkpoint completed before live user/global replacement.
   .PARAMETER EvidenceRoot
-    Optional _generated evidence and backup directory.
+    Explicit caller-bound task/worktree directory under configured ATAP Artifacts,
+    outside repository worktrees. Holds working evidence, backups and intent ledgers.
   .PARAMETER OmitSprintWorktrees
     For SprintEnd shared-settings renders, resolves sprint-worktree placeholders
     to their stable/closed-state form. This is a render-only recovery path: it
@@ -34,7 +35,8 @@ function Invoke-SprintAIAdapterLifecycle {
   .EXAMPLE
     Invoke-SprintAIAdapterLifecycle -Boundary Start `
       -TargetRoot $worktreePath `
-      -SharedVSCodeWorktreePath $sharedVSCodeSprintPath
+      -SharedVSCodeWorktreePath $sharedVSCodeSprintPath `
+      -EvidenceRoot (Join-Path $OutputRoot 'AIAdapterLifecycle')
   .LINK
     Initialize-SprintAIAdapters
   .LINK
@@ -72,6 +74,19 @@ function Invoke-SprintAIAdapterLifecycle {
 
     $TargetRoot = [IO.Path]::GetFullPath($TargetRoot)
     $SharedVSCodeWorktreePath = [IO.Path]::GetFullPath($SharedVSCodeWorktreePath)
+    if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
+      if (-not $WhatIfPreference) {
+        throw 'Invoke-SprintAIAdapterLifecycle requires an explicit absolute EvidenceRoot in the assigned ATAP Artifacts OutputRoot.'
+      }
+    } else {
+      if (-not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) { throw 'EvidenceRoot must be an absolute path.' }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     if ($OmitSprintWorktrees -and $AllowUserGlobalWrite -and -not $FixtureMode -and -not $CheckpointConfirmed) {
       throw 'Live user/global stable-only adapter replacement requires -CheckpointConfirmed after a successful sprint checkpoint.'
     }
@@ -95,9 +110,7 @@ function Invoke-SprintAIAdapterLifecycle {
         CheckpointConfirmed = $CheckpointConfirmed
         Confirm = $false
       }
-      if (-not [string]::IsNullOrWhiteSpace($EvidenceRoot)) {
-        $parameters.EvidenceRoot = $EvidenceRoot
-      }
+      $parameters.EvidenceRoot = $EvidenceRoot
 
       if ($OmitSprintWorktrees) {
         if ($Boundary -eq 'Start') {
@@ -121,11 +134,7 @@ function Invoke-SprintAIAdapterLifecycle {
             'toolsets'
           )
           $callerOrder = @('AntigravityCli', 'AntigravityApp', 'Codex', 'ClaudeCode', 'Copilot')
-          $effectiveEvidenceRoot = if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
-            Join-Path $TargetRoot '_generated/AIAdapterLifecycle'
-          } else {
-            [IO.Path]::GetFullPath($EvidenceRoot)
-          }
+          $effectiveEvidenceRoot = $EvidenceRoot
           $renderParameters = @{
             RegistryPath = $registryPath
             Domain = $lifecycleDomains

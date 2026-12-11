@@ -1,5 +1,23 @@
 # ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell
 
+## Working evidence and overview names (0.1.66)
+
+Live sprint start and end commands require an absolute `-EvidenceRoot` outside
+every repository worktree: `New-SprintStage1`, `New-SprintStage2`,
+`Set-SprintBoundaryContext`, `Initialize-SprintAIAdapters`,
+`Invoke-SprintAIAdapterLifecycle`, `Invoke-SprintEndLifecycle`,
+`Invoke-SprintEndRehearsal`, `New-SprintEndHandoff` and
+`Invoke-SprintEndInfrastructureCleanup`. Callers pass a directory under ATAP
+Artifacts (`ARTIFACTS_PATH` or the `ArtifactsPath` setting); the commands never
+fall back to a repository `_generated` folder. DryRun and `-WhatIf` previews do
+not need it. The sprint-start and sprint-end agents resolve this `OutputRoot`.
+
+New sprint overview output uses `Overview.SprintNNNN.code-workspace`. Discovery
+compares integer sprint numbers across the new and existing dotted names,
+validates duplicate bindings and rejects an invalid highest manifest. Existing
+files remain in place.
+
+
 Sprint lifecycle commands for SprintStart, SprintEnd, worktree teardown, checkpoint archival, and sprint-boundary validation.
 
 ## BuildMaster application variables

@@ -101,7 +101,8 @@ BeforeAll {
       [string]$TemplateRef, [string]$Profile, [string[]]$JunctionFolderNames,
       [string[]]$StableJunctionFolderNames, [string]$GitRoot,
       [switch]$SkipSharedVSCodeSettings, [switch]$SkipProfileSymlinks, [switch]$SkipLoginScheduledTasks,
-      [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle
+      [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle,
+      [string]$EvidenceRoot
     )
     $global:stage2DatabaseResetCalls.Add('Set-SprintBoundaryContext') | Out-Null
     [PSCustomObject]@{
@@ -269,6 +270,8 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
     $global:stage2DatabaseResetCalls = [System.Collections.Generic.List[string]]::new()
     $global:stage2DatabaseResetParameters = @{}
     $script:tempGitRoot = Join-Path ([System.IO.Path]::GetTempPath()) "stage2_dbreset_$([guid]::NewGuid().ToString('N'))"
+    # Working evidence is caller-bound and must sit outside any repository worktree.
+    $script:evidenceRoot = Join-Path $script:tempGitRoot 'Stage2Evidence'
     $repoPath = Join-Path $script:tempGitRoot 'ATAP.Utilities'
     New-Item -ItemType Directory -Path (Join-Path $repoPath '.git') -Force | Out-Null
 
@@ -321,6 +324,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
+      -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' `
       -SkipPowerShellProfileRetarget `
       -SkipDatabaseReset `
@@ -343,7 +347,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
     $result = New-SprintStage2 `
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
-      -GitRoot $script:tempGitRoot `
+      -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' `
       -SkipPowerShellProfileRetarget `
       -Confirm:$false `
@@ -374,7 +378,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
       New-SprintStage2 `
         -Stage1Result $script:stage1 `
         -TasksFilePath $script:tasksPath `
-        -GitRoot $script:tempGitRoot `
+        -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
         -Owner 'owner' `
         -SkipPowerShellProfileRetarget `
         -Confirm:$false `
@@ -393,7 +397,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
     $result = New-SprintStage2 `
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
-      -GitRoot $script:tempGitRoot `
+      -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
@@ -417,7 +421,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
       New-SprintStage2 `
         -Stage1Result $script:stage1 `
         -TasksFilePath $script:tasksPath `
-        -GitRoot $script:tempGitRoot `
+        -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
         -Owner 'owner' `
         -SkipDatabaseReset `
         -SkipPowerShellProfileRetarget `
@@ -434,7 +438,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
     $result = New-SprintStage2 `
       -Stage1Result $script:stage1 `
       -TasksFilePath $script:tasksPath `
-      -GitRoot $script:tempGitRoot `
+      -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' `
       -IncludeRepos 'ATAP.IAC' `
       -SkipDatabaseReset `
@@ -454,7 +458,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
           JunctionsRetargeted = $true; ContextError = $null; AdapterError = $null
         }); Errors = @() }
     }
-    $result = New-SprintStage2 -Stage1Result $script:stage1 -TasksFilePath $script:tasksPath -GitRoot $script:tempGitRoot `
+    $result = New-SprintStage2 -Stage1Result $script:stage1 -TasksFilePath $script:tasksPath -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' -SkipDatabaseReset -SkipPowerShellProfileRetarget -Confirm:$false
     $result.infrastructure.loginScheduledTaskError | Should -BeNullOrEmpty
     $result.infrastructure.loginScheduledTasks.Ok | Should -BeTrue
@@ -467,7 +471,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
 
   It 'surfaces helper pair failure in Stage2 infrastructure while preserving the structured result' {
     Mock Set-SprintLoginScheduledTaskTarget { [PSCustomObject]@{ Ok = $false; Failures = @('readback mismatch'); Rollback = @{ Attempted = $true; Succeeded = $false } } }
-    $result = New-SprintStage2 -Stage1Result $script:stage1 -TasksFilePath $script:tasksPath -GitRoot $script:tempGitRoot `
+    $result = New-SprintStage2 -Stage1Result $script:stage1 -TasksFilePath $script:tasksPath -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' -SkipDatabaseReset -SkipPowerShellProfileRetarget -LoginScriptPath (Join-Path $script:tempGitRoot 'Development/LoginScript.ps1') -Confirm:$false
     $result.infrastructure.loginScheduledTaskError | Should -Match 'readback mismatch'
     $result.infrastructure.loginScheduledTasks.Rollback.Succeeded | Should -BeFalse
@@ -476,7 +480,7 @@ Describe 'New-SprintStage2 database reset wiring' -Tag 'Unit' {
 
   It 'reports zero candidates before global maintenance when no downstream repository is selected' {
     Mock Get-SprintTaskRepositoryNames { @() }
-    $result = New-SprintStage2 -Stage1Result $script:stage1 -TasksFilePath $script:tasksPath -GitRoot $script:tempGitRoot `
+    $result = New-SprintStage2 -Stage1Result $script:stage1 -TasksFilePath $script:tasksPath -GitRoot $script:tempGitRoot -EvidenceRoot $script:evidenceRoot `
       -Owner 'owner' -SkipDatabaseReset -SkipPowerShellProfileRetarget -Confirm:$false
     $result.infrastructure.loginScheduledTaskError | Should -Match 'found 0'
     $result.repoResults | Should -BeNullOrEmpty

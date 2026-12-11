@@ -403,4 +403,85 @@ function Set-UserScopeProfile {
     ($result.Profiles | Where-Object Kind -EQ 'ServiceAccount').SourcePath |
       Should -Be (Join-Path $script:iacRoot 'Windows\ProfileTemplates\ProfileForServiceAccountUsers.ps1')
   }
+  Context 'numeric overview discovery' {
+    BeforeEach {
+      Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Get-LocalUser { $null }
+      $script:selectionRoot = Join-Path $script:testRoot ('Selection-' + [guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Path $script:selectionRoot -Force | Out-Null
+    }
+
+    AfterEach {
+      Remove-Item -LiteralPath $script:selectionRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'selects numeric 10 over newer numeric 9 across new and dotted names' {
+      foreach ($item in @(
+        @{ File = 'Overview.Sprint9.code-workspace'; Number = '9' }
+        @{ File = 'Overview.Sprint.10.code-workspace'; Number = '10' }
+      )) {
+        @{
+          folders = @(@{ path = $script:utilRoot })
+          developers = @(@{ username = 'alice'; host = $env:COMPUTERNAME })
+          sprintEphemeral = @{ sprintNumber = $item.Number }
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $script:selectionRoot $item.File)
+      }
+      (Get-Item -LiteralPath (Join-Path $script:selectionRoot 'Overview.Sprint9.code-workspace')).LastWriteTimeUtc = [datetime]'2030-01-01'
+      $result = Set-SprintBoundaryUserProfiles -ATAPUtilitiesRoot $script:utilRoot -ATAPIACRoot $script:iacRoot -GitRoot $script:selectionRoot -HomeDirectoryOverrides @{ alice = $script:developerHome } -WhatIf -Confirm:$false
+      Split-Path -Leaf $result.OverviewWorkspacePath | Should -Be 'Overview.Sprint.10.code-workspace'
+    }
+
+    It 'prefers the new spelling when highest-sprint bindings agree' {
+      foreach ($file in @('Overview.Sprint0011.code-workspace', 'Overview.Sprint.0011.code-workspace')) {
+        @{
+          folders = @(@{ path = $script:utilRoot })
+          developers = @(@{ username = 'alice'; host = $env:COMPUTERNAME })
+          sprintEphemeral = @{ sprintNumber = '0011' }
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $script:selectionRoot $file)
+      }
+      $result = Set-SprintBoundaryUserProfiles -ATAPUtilitiesRoot $script:utilRoot -ATAPIACRoot $script:iacRoot -GitRoot $script:selectionRoot -HomeDirectoryOverrides @{ alice = $script:developerHome } -WhatIf -Confirm:$false
+      Split-Path -Leaf $result.OverviewWorkspacePath | Should -Be 'Overview.Sprint0011.code-workspace'
+    }
+
+    It 'rejects conflicting highest-sprint folder bindings' {
+      foreach ($item in @(
+        @{ File = 'Overview.Sprint0011.code-workspace'; Folder = 'first' }
+        @{ File = 'Overview.Sprint.0011.code-workspace'; Folder = 'other' }
+      )) {
+        @{
+          folders = @(@{ path = $item.Folder })
+          developers = @()
+          sprintEphemeral = @{ sprintNumber = '0011' }
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $script:selectionRoot $item.File)
+      }
+      { Set-SprintBoundaryUserProfiles -ATAPUtilitiesRoot $script:utilRoot -ATAPIACRoot $script:iacRoot -GitRoot $script:selectionRoot -WhatIf -Confirm:$false } |
+        Should -Throw '*Conflicting overview bindings*'
+    }
+
+    It 'rejects invalid highest metadata without selecting an older valid sprint' {
+      foreach ($item in @(
+        @{ File = 'Overview.Sprint0010.code-workspace'; Number = '0010' }
+        @{ File = 'Overview.Sprint0011.code-workspace'; Number = '0009' }
+      )) {
+        @{
+          folders = @()
+          developers = @()
+          sprintEphemeral = @{ sprintNumber = $item.Number }
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $script:selectionRoot $item.File)
+      }
+      { Set-SprintBoundaryUserProfiles -ATAPUtilitiesRoot $script:utilRoot -ATAPIACRoot $script:iacRoot -GitRoot $script:selectionRoot -WhatIf -Confirm:$false } |
+        Should -Throw '*Invalid highest sprint overview*'
+    }
+
+    It 'does not fall back to a valid older sprint when the highest JSON is malformed' {
+      @{
+        folders = @()
+        developers = @()
+        sprintEphemeral = @{ sprintNumber = '0010' }
+      } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $script:selectionRoot 'Overview.Sprint0010.code-workspace')
+      '{ invalid json' | Set-Content -LiteralPath (Join-Path $script:selectionRoot 'Overview.Sprint0011.code-workspace')
+      { Set-SprintBoundaryUserProfiles -ATAPUtilitiesRoot $script:utilRoot -ATAPIACRoot $script:iacRoot -GitRoot $script:selectionRoot -WhatIf -Confirm:$false } |
+        Should -Throw
+    }
+  }
+
 }

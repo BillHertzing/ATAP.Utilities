@@ -10,6 +10,10 @@ function New-SprintEndHandoff {
   and self-removal. Bitwarden secret deletion and SQL-instance removal are
   deliberately absent.
 
+  .PARAMETER EvidenceRoot
+  Caller-bound absolute working root outside repository worktrees. Required before
+  adapter reset or handoff generation; the generated boundary command retains it.
+
   .PARAMETER GitRoot
   Parent directory containing stable repositories and sprint worktrees.
 
@@ -37,7 +41,7 @@ function New-SprintEndHandoff {
   FileInfo for the generated handoff, or a planned result under WhatIf.
 
   .EXAMPLE
-  New-SprintEndHandoff -GitRoot C:\Repos -WorktreePaths $paths
+  New-SprintEndHandoff -GitRoot C:\Repos -WorktreePaths $paths -EvidenceRoot $OutputRoot
 
   .NOTES
   AI assisted using Powershell.instructions.md as guidelines.
@@ -45,6 +49,9 @@ function New-SprintEndHandoff {
   [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
   [OutputType([PSCustomObject])]
   param(
+    [Parameter()]
+    [string]$EvidenceRoot,
+
     [Parameter(Mandatory)]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$GitRoot,
@@ -76,6 +83,17 @@ function New-SprintEndHandoff {
   )
 
   begin {
+    if (-not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'New-SprintEndHandoff requires an explicit absolute EvidenceRoot before requested effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -205,6 +223,7 @@ function New-SprintEndHandoff {
     $lines.Add('# stable repository path for a sprint worktree.')
     $lines.Add('$boundaryParams = @{')
     $lines.Add("  Boundary = 'End'")
+    $lines.Add("  EvidenceRoot = $(ConvertTo-SprintEndHandoffSingleQuotedLiteral -Value $EvidenceRoot)")
     $lines.Add("  SharedVSCodeWorktreePath = Join-Path $gitRootLiteral 'SharedVSCode'")
     $lines.Add("  ProfiledRemotingPolicy = '$ProfiledRemotingPolicy'")
     $lines.Add('  WorktreePaths = @(')
@@ -250,6 +269,7 @@ function New-SprintEndHandoff {
     $lines.Add('# Infrastructure cleanup: databases only; never SQL instances or Bitwarden secrets.')
     $lines.Add('$cleanupParams = @{')
     $lines.Add("  GitRoot = $gitRootLiteral")
+    $lines.Add("  EvidenceRoot = $(ConvertTo-SprintEndHandoffSingleQuotedLiteral -Value $EvidenceRoot)")
     $lines.Add('  DeveloperNames = @($env:USERNAME)')
     $lines.Add('  Apply = $true')
     $lines.Add('  Confirm = $false')

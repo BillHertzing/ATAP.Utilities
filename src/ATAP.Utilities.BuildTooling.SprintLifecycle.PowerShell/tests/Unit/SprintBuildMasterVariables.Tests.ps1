@@ -29,7 +29,7 @@ BeforeAll {
   }
   function Set-SprintBoundaryContext {
     [CmdletBinding(SupportsShouldProcess)]
-    param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy)
+    param($EvidenceRoot, $Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy)
   }
 
   function New-FixtureRepository {
@@ -135,7 +135,7 @@ Describe 'SprintEnd returns BuildMaster variables to the stable worktrees' -Tag 
     New-FixtureRepository (Join-Path $script:gitRoot 'ATAP.Utilities') | Out-Null
     New-FixtureRepository (Join-Path $script:gitRoot 'Ace') | Out-Null
     $script:parameters = @{
-      GitRoot = $script:gitRoot
+      GitRoot = $script:gitRoot; EvidenceRoot = (Join-Path $TestDrive 'evidence')
       BuildMasterAdminApiKeySecretName = 'fixture'; Apply = $true; Confirm = $false; DeveloperNames = @('WHERTZING')
     }
     $script:writes = @{}

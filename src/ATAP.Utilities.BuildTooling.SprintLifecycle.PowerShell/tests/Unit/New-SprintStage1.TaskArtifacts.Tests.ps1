@@ -40,7 +40,8 @@ BeforeAll {
       [string]$TemplateRef, [string]$Profile, [string[]]$JunctionFolderNames,
       [string[]]$StableJunctionFolderNames, [string]$GitRoot,
       [switch]$SkipSharedVSCodeSettings, [switch]$SkipProfileSymlinks, [switch]$SkipLoginScheduledTasks,
-      [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle
+      [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle,
+      [string]$EvidenceRoot
     )
     [PSCustomObject]@{
       Boundary = $Boundary; DryRun = $false; Concerns = @(); Errors = @()
@@ -86,6 +87,8 @@ Describe 'New-SprintStage1 task artifact templating (Task 10.11)' -Tag 'Unit', '
     $script:tempGitRoot = Join-Path ([System.IO.Path]::GetTempPath()) "stage1_tasks_$([guid]::NewGuid().ToString('N'))"
     $script:sharedWorktree = Join-Path $script:tempGitRoot 'SharedVSCode-wt-999-Sprint-0010-work-items'
     $script:planningWorktree = Join-Path $script:tempGitRoot '_Planning-wt-999-Sprint-0010-work-items'
+    # Live runs require an absolute EvidenceRoot outside every repository worktree.
+    $script:evidenceRoot = Join-Path $script:tempGitRoot 'Evidence'
 
     New-Item -ItemType Directory -Path $script:sharedWorktree -Force | Out-Null
     New-Item -ItemType Directory -Path $script:planningWorktree -Force | Out-Null
@@ -127,6 +130,7 @@ Describe 'New-SprintStage1 task artifact templating (Task 10.11)' -Tag 'Unit', '
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
       -SprintNumber '0010' `
+      -EvidenceRoot $script:evidenceRoot `
       -Confirm:$false
 
     $result.planning.error | Should -BeNullOrEmpty
@@ -161,6 +165,7 @@ Describe 'New-SprintStage1 task artifact templating (Task 10.11)' -Tag 'Unit', '
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
       -SprintNumber '0010' `
+      -EvidenceRoot $script:evidenceRoot `
       -Confirm:$false | Out-Null
 
     Test-Path -LiteralPath (Join-Path $script:planningWorktree 'Tasks.Sprint0009.md') | Should -BeFalse

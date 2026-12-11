@@ -35,6 +35,8 @@ function Invoke-AIAdapterLifecycle {
 
 Describe 'Invoke-SprintAIAdapterLifecycle normal Start result evidence' {
   BeforeEach {
+    # Working evidence must be outside every repository worktree; TestDrive is.
+    $script:evidenceRoot = Join-Path $TestDrive 'EvidenceRoot'
     $script:renderResult = [pscustomobject]@{
       ErrorCount = 0
       ChangedCount = 1
@@ -55,7 +57,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle normal Start result evidence' {
   }
 
   It 'returns the original valid result and preserves its raw renderer evidence after one delegate call' {
-    $result = Invoke-SprintAIAdapterLifecycle -Boundary Start -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -Confirm:$false
+    $result = Invoke-SprintAIAdapterLifecycle -Boundary Start -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -EvidenceRoot $script:evidenceRoot -Confirm:$false
 
     $result.PreservedMarker | Should -Be 'original-delegate-object'
     $result.DriftClean | Should -BeTrue
@@ -71,7 +73,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle normal Start result evidence' {
     $script:response.ChangedCount = 0
     $script:response.Results = @()
 
-    $result = Invoke-SprintAIAdapterLifecycle -Boundary Start -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -Confirm:$false
+    $result = Invoke-SprintAIAdapterLifecycle -Boundary Start -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -EvidenceRoot $script:evidenceRoot -Confirm:$false
 
     $result.ChangedCount | Should -Be 0
     $result.RenderResult.Results | Should -HaveCount 0
@@ -127,7 +129,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle normal Start result evidence' {
     $caught = $null
 
     try {
-      $null = Invoke-SprintAIAdapterLifecycle -Boundary Start -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -Confirm:$false
+      $null = Invoke-SprintAIAdapterLifecycle -Boundary Start -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -EvidenceRoot $script:evidenceRoot -Confirm:$false
     } catch { $caught = $_ }
 
     $caught | Should -Not -BeNullOrEmpty
@@ -151,7 +153,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle normal Start result evidence' {
   It 'preserves normal End result behavior without requiring Start render evidence' {
     $script:response = [pscustomobject]@{ Boundary = 'End'; DriftClean = $false; PreservedMarker = 'end-audit' }
 
-    $result = Invoke-SprintAIAdapterLifecycle -Boundary End -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -Confirm:$false
+    $result = Invoke-SprintAIAdapterLifecycle -Boundary End -TargetRoot $script:targetRoot -SharedVSCodeWorktreePath $script:sourceRoot -FixtureMode -EvidenceRoot $script:evidenceRoot -Confirm:$false
 
     $result.PreservedMarker | Should -Be 'end-audit'
     $result.DriftClean | Should -BeFalse

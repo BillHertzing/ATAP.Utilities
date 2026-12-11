@@ -43,6 +43,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
       -Boundary Start `
       -TargetRoot $target `
       -SharedVSCodeWorktreePath $script:root `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -FixtureMode `
       -Confirm:$false
 
@@ -58,6 +59,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
       -Boundary Start `
       -TargetRoot (Join-Path $TestDrive 'live-target') `
       -SharedVSCodeWorktreePath $script:root `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -AllowUserGlobalWrite `
       -CheckpointConfirmed `
       -Confirm:$false
@@ -147,6 +149,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
       -Boundary Start `
       -TargetRoot (Join-Path $TestDrive 'three-pass-target') `
       -SharedVSCodeWorktreePath $script:root `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -OmitSprintWorktrees `
       -Confirm:$false
 
@@ -178,6 +181,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
         -Boundary Start `
         -TargetRoot (Join-Path $TestDrive 'unstable-target') `
         -SharedVSCodeWorktreePath $script:root `
+        -EvidenceRoot (Join-Path $TestDrive 'evidence') `
         -OmitSprintWorktrees `
         -Confirm:$false
     } | Should -Throw '*did not converge within 5 passes*final pass changed 1*'
@@ -189,6 +193,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
         -Boundary Start `
         -TargetRoot (Join-Path $TestDrive 'live-stable-target') `
         -SharedVSCodeWorktreePath $script:root `
+        -EvidenceRoot (Join-Path $TestDrive 'evidence') `
         -AllowUserGlobalWrite `
         -OmitSprintWorktrees `
         -Confirm:$false
@@ -203,6 +208,7 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
         -Boundary End `
         -TargetRoot (Join-Path $TestDrive 'target') `
         -SharedVSCodeWorktreePath $script:root `
+        -EvidenceRoot (Join-Path $TestDrive 'evidence') `
         -Confirm:$false
     } | Should -Throw '*Invoke-AIAdapterLifecycle.ps1 not found*'
   }

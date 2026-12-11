@@ -153,6 +153,8 @@ Describe 'New-SprintStage1 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
     $script:tempGitRoot = Join-Path ([System.IO.Path]::GetTempPath()) "stage1_junctionscope_$([guid]::NewGuid().ToString('N'))"
     $script:sharedWorktree = Join-Path $script:tempGitRoot 'SharedVSCode-wt-999-Sprint-0010-work-items'
     $script:planningWorktree = Join-Path $script:tempGitRoot '_Planning-wt-999-Sprint-0010-work-items'
+    # Live runs require an absolute EvidenceRoot outside every repository worktree.
+    $script:evidenceRoot = Join-Path $script:tempGitRoot 'Evidence'
 
     New-Item -ItemType Directory -Path $script:sharedWorktree -Force | Out-Null
     New-Item -ItemType Directory -Path $script:planningWorktree -Force | Out-Null
@@ -195,6 +197,7 @@ Describe 'New-SprintStage1 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
       -SprintNumber '0010' `
+      -EvidenceRoot $script:evidenceRoot `
       -Confirm:$false | Out-Null
 
     $global:stage1JunctionCalls | Should -HaveCount 1
@@ -206,6 +209,7 @@ Describe 'New-SprintStage1 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
       -SprintNumber '0010' `
+      -EvidenceRoot $script:evidenceRoot `
       -JunctionFolderNames @('.claude', '.github', '.vscode') `
       -Confirm:$false | Out-Null
 
@@ -218,6 +222,7 @@ Describe 'New-SprintStage1 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
       -SprintNumber '0010' `
+      -EvidenceRoot $script:evidenceRoot `
       -Confirm:$false | Out-Null
 
     @($global:stage1CallOrder) | Should -Contain 'junctions'

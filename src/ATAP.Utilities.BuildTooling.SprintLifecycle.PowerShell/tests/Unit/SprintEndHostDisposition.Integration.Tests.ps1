@@ -144,7 +144,7 @@ Describe 'SprintEnd cleanup validates and forwards policy before effects' {
   }
 
   It 'passes normalized metadata to login and health before database effects and final boundary reassertion' {
-    $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $script:fixtureRoot -HostDisposition $script:policy -BuildMasterAdminApiKeySecretName 'fixture.secret' -DatabaseCleanupTargets @(@{ InstanceName='QA'; Databases=@('fixture') }) -Apply -Confirm:$false
+    $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $script:fixtureRoot -HostDisposition $script:policy -BuildMasterAdminApiKeySecretName 'fixture.secret' -DatabaseCleanupTargets @(@{ InstanceName='QA'; Databases=@('fixture') }) -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Apply -Confirm:$false
     $result.Ok | Should -BeTrue
     $result.Applied | Should -BeTrue
     @($script:callOrder) | Should -Be @('Login', 'Health', 'Database')
@@ -166,7 +166,7 @@ Describe 'SprintEnd cleanup validates and forwards policy before effects' {
 
   It 'stops at a policy-qualified failed login audit before health or database effects' {
     Mock Set-SprintLoginScheduledTaskTarget { @{ Ok=$false; Tasks=@(); Failures=@('Task visibility unavailable') } }
-    $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $script:fixtureRoot -HostDisposition $script:policy -BuildMasterAdminApiKeySecretName 'fixture.secret' -Apply -Confirm:$false
+    $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $script:fixtureRoot -HostDisposition $script:policy -BuildMasterAdminApiKeySecretName 'fixture.secret' -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Apply -Confirm:$false
     $result.Ok | Should -BeFalse
     $result.Failures | Should -Contain 'LoginScheduledTasks'
     $result.HostDisposition.Identity | Should -Be 'UTAT01\whertzing'
@@ -176,7 +176,7 @@ Describe 'SprintEnd cleanup validates and forwards policy before effects' {
 
   It 'stops at policy-qualified failed health before database effects' {
     Mock Test-SprintInfrastructureHealth { @{ AllOk=$false; Failures=@('SecretEnvironmentVariables') } }
-    { Invoke-SprintEndInfrastructureCleanup -GitRoot $script:fixtureRoot -HostDisposition $script:policy -BuildMasterAdminApiKeySecretName 'fixture.secret' -Apply -Confirm:$false } | Should -Throw '*infrastructure health failed*'
+    { Invoke-SprintEndInfrastructureCleanup -GitRoot $script:fixtureRoot -HostDisposition $script:policy -BuildMasterAdminApiKeySecretName 'fixture.secret' -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Apply -Confirm:$false } | Should -Throw '*infrastructure health failed*'
     Should -Invoke Test-SprintInfrastructureHealth -Times 1 -Exactly -ParameterFilter { $HostDisposition.Identity -eq 'UTAT01\whertzing' }
     Should -Invoke Remove-SprintDatabases -Times 0 -Exactly
   }
@@ -208,7 +208,7 @@ Describe 'Generated SprintEnd handoff executes policy-qualified calls under effe
 
   It 'parses and executes the complete generated block with explicit policy forwarded to all three calls' {
     $output = Join-Path $script:fixtureRoot ('handoff-' + [guid]::NewGuid().ToString('N') + '.md')
-    $result = New-SprintEndHandoff -GitRoot $script:fixtureRoot -WorktreePaths @((Join-Path $script:fixtureRoot 'Ace-wt-45-Sprint-0015-work-items')) -SprintNumber 15 -HostDisposition $script:policy -OutputPath $output -Confirm:$false
+    $result = New-SprintEndHandoff -GitRoot $script:fixtureRoot -WorktreePaths @((Join-Path $script:fixtureRoot 'Ace-wt-45-Sprint-0015-work-items')) -SprintNumber 15 -HostDisposition $script:policy -OutputPath $output -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false
     $result.HostDisposition.PersonalVaultSessionScopes | Should -Be @('User', 'Process')
     $content = Get-Content -LiteralPath $result.Path -Raw
     $code = [regex]::Match($content, '(?s)```powershell\r?\n(.*?)\r?\n```').Groups[1].Value
@@ -227,7 +227,7 @@ Describe 'Generated SprintEnd handoff executes policy-qualified calls under effe
 
   It 'keeps the complete no-policy handoff execution strict without injecting a declaration' {
     $output = Join-Path $script:fixtureRoot ('strict-' + [guid]::NewGuid().ToString('N') + '.md')
-    $result = New-SprintEndHandoff -GitRoot $script:fixtureRoot -WorktreePaths @((Join-Path $script:fixtureRoot 'Ace-wt-45-Sprint-0015-work-items')) -SprintNumber 15 -OutputPath $output -Confirm:$false
+    $result = New-SprintEndHandoff -GitRoot $script:fixtureRoot -WorktreePaths @((Join-Path $script:fixtureRoot 'Ace-wt-45-Sprint-0015-work-items')) -SprintNumber 15 -OutputPath $output -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false
     $code = [regex]::Match((Get-Content -LiteralPath $result.Path -Raw), '(?s)```powershell\r?\n(.*?)\r?\n```').Groups[1].Value
     & ([scriptblock]::Create($code))
     foreach ($command in @('Set-SprintBoundaryContext', 'Invoke-SprintEndInfrastructureCleanup', 'Test-SprintEndBoundaryState')) {
@@ -239,7 +239,7 @@ Describe 'Generated SprintEnd handoff executes policy-qualified calls under effe
   It 'rejects an injection-shaped declaration before writing a handoff' {
     $script:policy.DispositionId = 'bad''; throw "injection"; #'
     $output = Join-Path $script:fixtureRoot 'must-not-exist.md'
-    { New-SprintEndHandoff -GitRoot $script:fixtureRoot -HostDisposition $script:policy -OutputPath $output -SprintNumber 15 -Confirm:$false } | Should -Throw '*safe identifier*'
+    { New-SprintEndHandoff -GitRoot $script:fixtureRoot -HostDisposition $script:policy -OutputPath $output -SprintNumber 15 -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*safe identifier*'
     Test-Path -LiteralPath $output | Should -BeFalse
     Should -Invoke Set-SprintBoundaryContext -Times 0 -Exactly
     Should -Invoke Invoke-SprintEndInfrastructureCleanup -Times 0 -Exactly
@@ -284,6 +284,8 @@ Describe 'All six public entry points reject explicit null before dependencies' 
     if ($FunctionName -ne 'Test-SprintInfrastructureHealth') { $parameters.GitRoot=$script:fixtureRoot }
     if ($FunctionName -in @('Set-SprintBoundaryContext', 'Invoke-SprintEndLifecycle')) { $parameters.SharedVSCodeWorktreePath=$script:fixtureRoot }
     if ($FunctionName -eq 'Set-SprintBoundaryContext') { $parameters.Boundary='End' }
+    # Live boundary and handoff runs require an absolute evidence root outside every repository.
+    if ($FunctionName -in @('Set-SprintBoundaryContext', 'New-SprintEndHandoff')) { $parameters.EvidenceRoot=(Join-Path $TestDrive 'Evidence') }
     if ($FunctionName -eq 'Invoke-SprintEndLifecycle') {
       $parameters.PlanningRoot=$script:fixtureRoot
       $parameters.WorktreePaths=@((Join-Path $script:fixtureRoot 'Ace-wt-45-Sprint-0015-work-items'))
@@ -306,17 +308,17 @@ Describe 'ExpectedAbsent boundary rejects known invalid modes before effects' {
   }
   It 'rejects an unelevated absence declaration before boundary work' {
     Mock Get-SprintEndHostContext { [PSCustomObject]@{ HostName='UTAT01'; Identity='UTAT01\whertzing'; IsElevated=$false } }
-    { Set-SprintBoundaryContext -Boundary End -GitRoot $script:fixtureRoot -SharedVSCodeWorktreePath $script:fixtureRoot -HostDisposition $script:policy -Confirm:$false } | Should -Throw '*requires an elevated*'
+    { Set-SprintBoundaryContext -Boundary End -GitRoot $script:fixtureRoot -SharedVSCodeWorktreePath $script:fixtureRoot -HostDisposition $script:policy -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*requires an elevated*'
     Should -Invoke Write-PSFMessage -Times 0 -Exactly -ParameterFilter { $FunctionName -eq 'Set-SprintBoundaryContext' }
     Should -Invoke Set-SprintLoginScheduledTaskTarget -Times 0 -Exactly
   }
   It 'rejects a conflicting script override before boundary work' {
-    { Set-SprintBoundaryContext -Boundary End -GitRoot $script:fixtureRoot -SharedVSCodeWorktreePath $script:fixtureRoot -HostDisposition $script:policy -LoginScriptPath 'C:\fixture.ps1' -Confirm:$false } | Should -Throw '*does not permit a LoginScriptPath*'
+    { Set-SprintBoundaryContext -Boundary End -GitRoot $script:fixtureRoot -SharedVSCodeWorktreePath $script:fixtureRoot -HostDisposition $script:policy -LoginScriptPath 'C:\fixture.ps1' -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*does not permit a LoginScriptPath*'
     Should -Invoke Write-PSFMessage -Times 0 -Exactly -ParameterFilter { $FunctionName -eq 'Set-SprintBoundaryContext' }
     Should -Invoke Set-SprintLoginScheduledTaskTarget -Times 0 -Exactly
   }
   It 'rejects absence at SprintStart before boundary work' {
-    { Set-SprintBoundaryContext -Boundary Start -GitRoot $script:fixtureRoot -SharedVSCodeWorktreePath $script:fixtureRoot -HostDisposition $script:policy -Confirm:$false } | Should -Throw '*End-boundary disposition*'
+    { Set-SprintBoundaryContext -Boundary Start -GitRoot $script:fixtureRoot -SharedVSCodeWorktreePath $script:fixtureRoot -HostDisposition $script:policy -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*End-boundary disposition*'
     Should -Invoke Write-PSFMessage -Times 0 -Exactly -ParameterFilter { $FunctionName -eq 'Set-SprintBoundaryContext' }
     Should -Invoke Set-SprintLoginScheduledTaskTarget -Times 0 -Exactly
   }

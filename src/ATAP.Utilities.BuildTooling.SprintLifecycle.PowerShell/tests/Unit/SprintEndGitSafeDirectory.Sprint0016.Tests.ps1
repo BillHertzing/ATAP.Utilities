@@ -165,7 +165,7 @@ Describe 'Task 16.55.d infrastructure caller forwards exact worktree paths' {
     function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
     function Get-DbaDatabase { [CmdletBinding()] param($SqlInstance, $Database, [switch]$EnableException) }
     function Remove-SprintDatabases { [CmdletBinding(SupportsShouldProcess)] param($DeveloperNames, $InstanceNames, $Databases, [switch]$Force) }
-    function Set-SprintBoundaryContext { [CmdletBinding(SupportsShouldProcess)] param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy) }
+    function Set-SprintBoundaryContext { [CmdletBinding(SupportsShouldProcess)] param($Boundary, $SharedVSCodeWorktreePath, $GitRoot, $WorktreePaths, [switch]$SkipLoginScheduledTasks, $ProfiledRemotingPolicy, [string]$EvidenceRoot) }
   }
   It 'passes the supplied exact paths to End without rescanning' {
     Mock Set-SprintLoginScheduledTaskTarget { [pscustomobject]@{ Ok = $true } }
@@ -175,7 +175,7 @@ Describe 'Task 16.55.d infrastructure caller forwards exact worktree paths' {
     Mock Remove-SprintDatabases { [pscustomobject]@{ instanceName = 'QA'; database = 'fixture'; instanceReady = $true; dropped = $true; skipped = $false; error = $null } }
     Mock Set-SprintBoundaryContext { [pscustomobject]@{ Errors = @() } }
     $paths = @('C:/fixture/Ace-wt-1-Sprint-0016-work-items', 'C:/fixture/_Planning-wt-2-Sprint-0016-work-items')
-    $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $TestDrive -WorktreePaths $paths -BuildMasterAdminApiKeySecretName 'fixture' -DatabaseCleanupTargets @(@{ InstanceName = 'QA'; Databases = @('fixture') }) -Apply -Confirm:$false
+    $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $TestDrive -WorktreePaths $paths -BuildMasterAdminApiKeySecretName 'fixture' -DatabaseCleanupTargets @(@{ InstanceName = 'QA'; Databases = @('fixture') }) -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Apply -Confirm:$false
     $result.Ok | Should -BeTrue
     Should -Invoke Set-SprintBoundaryContext -Times 1 -Exactly -ParameterFilter { $Boundary -eq 'End' -and $WorktreePaths.Count -eq 2 -and $WorktreePaths[0] -eq $paths[0] -and $WorktreePaths[1] -eq $paths[1] }
   }

@@ -308,6 +308,7 @@ Describe 'New-SprintStage dry-run support' -Tag 'Unit', 'PromotedModuleHostSensi
           -TasksFilePath $tasksPath `
           -GitRoot $script:tempGitRoot `
           -Owner 'owner' `
+          -EvidenceRoot (Join-Path $script:tempGitRoot 'Evidence') `
           -SkipPowerShellProfileRetarget
       } | Should -Throw -ExpectedMessage '*developer onboarding SQL Server instance setup*'
 

@@ -10,6 +10,10 @@ function Invoke-SprintEndInfrastructureCleanup {
   This cmdlet never calls Remove-SprintBitwardenSecrets or any SQL-instance
   removal command.
 
+  .PARAMETER EvidenceRoot
+  Caller-bound absolute working root outside repository worktrees. Required before
+  adapter reset or handoff generation; the generated boundary command retains it.
+
   .PARAMETER GitRoot
   Parent directory containing stable repositories.
 
@@ -51,6 +55,9 @@ function Invoke-SprintEndInfrastructureCleanup {
   [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
   [OutputType([PSCustomObject])]
   param(
+    [Parameter()]
+    [string]$EvidenceRoot,
+
     [Parameter(Mandatory)]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$GitRoot,
@@ -85,6 +92,17 @@ function Invoke-SprintEndInfrastructureCleanup {
   )
 
   begin {
+    if ($Apply -and -not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Invoke-SprintEndInfrastructureCleanup requires an explicit absolute EvidenceRoot before requested effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -303,6 +321,7 @@ function Invoke-SprintEndInfrastructureCleanup {
       if ($failures.Count -eq 0 -and $PSCmdlet.ShouldProcess($stableSharedVSCode, 'Reassert stable SprintEnd boundary')) {
         try {
           $boundaryResult = Set-SprintBoundaryContext @hostDispositionParameters `
+            -EvidenceRoot $EvidenceRoot `
             -Boundary End `
             -SharedVSCodeWorktreePath $stableSharedVSCode `
             -GitRoot $GitRoot `

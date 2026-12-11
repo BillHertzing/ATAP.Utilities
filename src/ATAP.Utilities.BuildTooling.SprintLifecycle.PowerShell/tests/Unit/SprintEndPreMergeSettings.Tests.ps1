@@ -28,7 +28,7 @@ BeforeAll {
     [CmdletBinding(SupportsShouldProcess)]
     param($Boundary, $GitRoot, $SharedVSCodeWorktreePath, $WorktreePaths,
       $ProfiledRemotingPolicy, $AllowUserGlobalWrite, $CheckpointConfirmed,
-      [switch]$SkipSharedVSCodeSettings)
+      [switch]$SkipSharedVSCodeSettings, [string]$EvidenceRoot)
     throw 'Unmocked boundary mutation'
   }
   function Assert-MainBranchTemplateRef {
@@ -43,13 +43,13 @@ BeforeAll {
   function New-SprintEndHandoff {
     [CmdletBinding(SupportsShouldProcess)]
     param($GitRoot, $WorktreePaths, $SprintNumber, $ProfiledRemotingPolicy,
-      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets)
+      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets, [string]$EvidenceRoot)
     throw 'Unmocked handoff write'
   }
   function Invoke-SprintEndInfrastructureCleanup {
     [CmdletBinding(SupportsShouldProcess)]
     param($GitRoot, $WorktreePaths, $ProfiledRemotingPolicy, [switch]$Apply,
-      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets)
+      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets, [string]$EvidenceRoot)
     throw 'Unmocked infrastructure mutation'
   }
   . (Join-Path $PSScriptRoot '../../public/Invoke-SprintEndLifecycle.ps1')
@@ -73,6 +73,8 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
       PlanningRoot = $planning
       SharedVSCodeWorktreePath = $shared
       WorktreePaths = @($planning, $shared)
+      # Live lifecycle effects require an absolute evidence root outside every repository.
+      EvidenceRoot = (Join-Path $TestDrive 'Evidence')
       ApplyBoundary = $true
       VerifyCheckpoints = $true
       Confirm = $false

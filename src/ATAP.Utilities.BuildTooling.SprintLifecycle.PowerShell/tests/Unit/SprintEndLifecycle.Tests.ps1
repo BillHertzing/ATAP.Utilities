@@ -173,8 +173,8 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
       New-Item -ItemType Directory -Path $worktree -Force | Out-Null
       $output = Join-Path $gitRoot 'HANDOFF.Sprint0010.md'
 
-      $first = New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @($worktree) -Confirm:$false
-      $second = New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @($worktree) -Confirm:$false
+      $first = New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @($worktree) -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false
+      $second = New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @($worktree) -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false
       $text = Get-Content -Raw -LiteralPath $output
       $code = [regex]::Match($text, '(?s)```powershell\s*(.*?)\s*```').Groups[1].Value
       $tokens = $null
@@ -215,7 +215,7 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
       New-Item -ItemType Directory -Path $worktreeOne, $worktreeTwo -Force | Out-Null
       $output = Join-Path $gitRoot 'HANDOFF.Sprint0011.md'
 
-      $result = New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @($worktreeOne, $worktreeTwo) -Confirm:$false
+      $result = New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @($worktreeOne, $worktreeTwo) -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false
       $text = Get-Content -Raw -LiteralPath $output
       $code = [regex]::Match($text, '(?s)```powershell\s*(.*?)\s*```').Groups[1].Value
       $tokens = $null
@@ -251,9 +251,9 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
       $parameterAttributes = @($worktreeParameter.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] })
       @($parameterAttributes | Where-Object Mandatory).Count | Should -Be 0
 
-      { New-SprintEndHandoff -GitRoot $gitRoot -Confirm:$false } | Should -Throw '*requires at least one WorktreePaths entry*'
-      { New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @() -Confirm:$false } | Should -Throw '*requires at least one WorktreePaths entry*'
-      { New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @('') -Confirm:$false } | Should -Throw '*must not be null, empty, or whitespace*'
+      { New-SprintEndHandoff -GitRoot $gitRoot -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*requires at least one WorktreePaths entry*'
+      { New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @() -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*requires at least one WorktreePaths entry*'
+      { New-SprintEndHandoff -GitRoot $gitRoot -WorktreePaths @('') -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false } | Should -Throw '*must not be null, empty, or whitespace*'
     }
   }
 
@@ -776,7 +776,7 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
     }
 
     It 'runs database and BuildMaster cleanup but never secret or instance removal' {
-      $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $TestDrive -Apply -ProfiledRemotingPolicy Disabled -Confirm:$false
+      $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $TestDrive -Apply -ProfiledRemotingPolicy Disabled -EvidenceRoot (Join-Path $TestDrive 'Evidence') -Confirm:$false
 
       $result.Ok | Should -BeTrue
       $result.BitwardenSecretsRemoved | Should -BeFalse
@@ -1143,7 +1143,8 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
 
       $partial = Invoke-SprintEndLifecycle `
         -GitRoot $TestDrive -PlanningRoot $planning -SharedVSCodeWorktreePath $shared `
-        -WorktreePaths @($planning, $shared) -ApplyBoundary -VerifyCheckpoints -WriteHandoff -CleanupInfrastructure
+        -WorktreePaths @($planning, $shared) -ApplyBoundary -VerifyCheckpoints -WriteHandoff -CleanupInfrastructure `
+        -EvidenceRoot (Join-Path $TestDrive 'Evidence')
 
       $partial.Ok | Should -BeFalse
       $partial.Phases.BoundaryReset.Errors | Should -BeNullOrEmpty
@@ -1161,7 +1162,8 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
 
       $resumed = Invoke-SprintEndLifecycle `
         -GitRoot $TestDrive -PlanningRoot $planning -SharedVSCodeWorktreePath $shared `
-        -WorktreePaths @($shared) -ApplyBoundary -VerifyCheckpoints -WriteHandoff -CleanupInfrastructure
+        -WorktreePaths @($shared) -ApplyBoundary -VerifyCheckpoints -WriteHandoff -CleanupInfrastructure `
+        -EvidenceRoot (Join-Path $TestDrive 'Evidence')
 
       $resumed.Ok | Should -BeTrue
       $resumed.Phases.ClosePlan.WorktreePath | Should -Contain $planning

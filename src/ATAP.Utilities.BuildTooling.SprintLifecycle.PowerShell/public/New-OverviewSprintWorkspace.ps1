@@ -15,7 +15,7 @@ function New-OverviewSprintWorkspace {
   .PARAMETER SourceWorkspacePath
     Source Overview workspace file. Defaults to Overview.code-workspace under GitRoot.
   .PARAMETER OutputWorkspacePath
-    Output sprint workspace file. Defaults to Overview.Sprint.NNNN.code-workspace under GitRoot.
+    Output sprint workspace file. Defaults to Overview.SprintNNNN.code-workspace under GitRoot.
   .PARAMETER DeveloperUsername
     Developer username used in sprint metadata and ephemeral SQL instance names.
   .PARAMETER DeveloperAssignments
@@ -215,7 +215,7 @@ function New-OverviewSprintWorkspace {
     }
 
     if (-not $OutputWorkspacePath) {
-      $OutputWorkspacePath = Join-Path -Path $GitRoot -ChildPath ('Overview.Sprint.{0}.code-workspace' -f $sprintText)
+      $OutputWorkspacePath = Join-Path -Path $GitRoot -ChildPath ('Overview.Sprint{0}.code-workspace' -f $sprintText)
     }
 
     if (-not (Test-Path -LiteralPath $SourceWorkspacePath -PathType Leaf)) {
@@ -240,19 +240,58 @@ function New-OverviewSprintWorkspace {
       }
 
       if ($configuredDeveloperAssignments.Count -eq 0) {
-        $priorWorkspace = Get-ChildItem -LiteralPath $GitRoot -File `
-          -Filter 'Overview.Sprint.*.code-workspace' -ErrorAction SilentlyContinue |
-          Where-Object {
-            $_.FullName -ne $OutputWorkspacePath -and
-            $_.Name -match '^Overview\.Sprint\.(?<Sprint>\d{4})\.code-workspace$' -and
-            [int]$Matches['Sprint'] -lt $SprintNumber
-          } |
-          Sort-Object Name -Descending |
-          Select-Object -First 1
+        $priorCandidates = @(
+          Get-ChildItem -LiteralPath $GitRoot -File -Filter '*Overview*.code-workspace' -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              if ($_.FullName -ne $OutputWorkspacePath -and
+                $_.Name -match '^Overview(?:\.Sprint\.?|Sprint\.?)(?<Sprint>\d+)\.code-workspace$') {
+                $number = [int]$Matches['Sprint']
+                if ($number -lt $SprintNumber) {
+                  [PSCustomObject]@{
+                    File = $_
+                    Sprint = $number
+                    Preferred = $_.Name -match '^Overview\.Sprint\d+\.code-workspace$'
+                  }
+                }
+              }
+            } |
+            Sort-Object @{ Expression = 'Sprint'; Descending = $true },
+              @{ Expression = 'Preferred'; Descending = $true }, @{ Expression = { $_.File.FullName } }
+        )
 
-        if ($priorWorkspace) {
-          $priorWorkspaceContent = ConvertFrom-WorkspaceJsonContent -Content (
-            Get-Content -LiteralPath $priorWorkspace.FullName -Raw -ErrorAction Stop)
+        if ($priorCandidates.Count -gt 0) {
+          $highestPrior = @($priorCandidates | Where-Object Sprint -EQ $priorCandidates[0].Sprint)
+          $priorWorkspaceContent = $null
+          $expectedBinding = $null
+          foreach ($candidate in $highestPrior) {
+            $content = ConvertFrom-WorkspaceJsonContent -Content (
+              Get-Content -LiteralPath $candidate.File.FullName -Raw -ErrorAction Stop)
+            $metadataSprint = 0
+            if (-not $content.PSObject.Properties['sprintEphemeral'] -or
+              -not [int]::TryParse([string]$content.sprintEphemeral.sprintNumber, [ref]$metadataSprint) -or
+              $metadataSprint -ne $candidate.Sprint -or
+              -not $content.PSObject.Properties['folders'] -or
+              -not $content.PSObject.Properties['developers']) {
+              throw "Invalid highest prior sprint overview '$($candidate.File.FullName)': require matching sprintEphemeral.sprintNumber, folders and developers."
+            }
+            $binding = [ordered]@{
+              folders = @($content.folders | ForEach-Object {
+                  $folderPath = [string]$_.path
+                  if ([string]::IsNullOrWhiteSpace($folderPath)) { throw 'An overview folder path is empty.' }
+                  if (-not [IO.Path]::IsPathRooted($folderPath)) { $folderPath = Join-Path $candidate.File.DirectoryName $folderPath }
+                  [IO.Path]::GetFullPath($folderPath).ToUpperInvariant()
+                } | Sort-Object)
+              developers = @(ConvertTo-DeveloperAssignments -Assignments @($content.developers) |
+                  ForEach-Object { ('{0}@{1}' -f $_.username, $_.host).ToUpperInvariant() } | Sort-Object)
+            } | ConvertTo-Json -Depth 10 -Compress
+            if ($null -ne $expectedBinding -and $binding -cne $expectedBinding) {
+              throw "Conflicting overview bindings for highest prior sprint $($candidate.Sprint)."
+            }
+            if ($null -eq $priorWorkspaceContent) {
+              $priorWorkspaceContent = $content
+              $expectedBinding = $binding
+            }
+          }
           $configuredDeveloperAssignments = @(
             Get-WorkspaceDeveloperAssignments -Workspace $priorWorkspaceContent)
         }
@@ -326,7 +365,7 @@ function New-OverviewSprintWorkspace {
     Set-ObjectPropertyValue -InputObject $workspace -Name 'generatedBy' -Value $fn
     Set-ObjectPropertyValue -InputObject $workspace -Name 'generatedAt' -Value (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')
 
-    if ($PSCmdlet.ShouldProcess($OutputWorkspacePath, "Write Overview.Sprint.$sprintText workspace")) {
+    if ($PSCmdlet.ShouldProcess($OutputWorkspacePath, "Write Overview.Sprint$sprintText workspace")) {
       $outputJson = $workspace | ConvertTo-Json -Depth 30
       Set-Content -LiteralPath $OutputWorkspacePath -Value $outputJson -Encoding UTF8 -ErrorAction Stop
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Created $OutputWorkspacePath"

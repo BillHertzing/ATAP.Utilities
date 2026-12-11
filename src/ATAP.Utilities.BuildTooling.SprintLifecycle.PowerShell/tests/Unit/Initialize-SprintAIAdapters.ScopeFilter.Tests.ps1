@@ -37,7 +37,7 @@ Describe 'Initialize-SprintAIAdapters delegates to the single lifecycle code pat
       'function Invoke-AIAdapterLifecycle {'
       '  [CmdletBinding(SupportsShouldProcess)]'
       '  param($Boundary, $TargetRoot, $SourceRoot, [switch]$FixtureMode, [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, $EvidenceRoot)'
-      '  [pscustomobject]@{ Boundary = $Boundary; TargetRoot = $TargetRoot; DriftClean = $true; ChangedCount = 0; Results = @() }'
+      '  [pscustomobject]@{ Boundary = $Boundary; TargetRoot = $TargetRoot; DriftClean = $true; ChangedCount = 0; Results = @(); RenderResult = [pscustomobject]@{ ErrorCount = 0; ChangedCount = 0; SecondRunWouldBeClean = $true; Results = @() } }'
       '}'
     ) -join "`n"
     [IO.File]::WriteAllText(
@@ -59,6 +59,7 @@ Describe 'Initialize-SprintAIAdapters delegates to the single lifecycle code pat
       Initialize-SprintAIAdapters `
         -TargetRoot $script:target `
         -SharedVSCodeWorktreePath $script:source `
+        -EvidenceRoot (Join-Path $TestDrive 'evidence') `
         -Confirm:$false | Out-Null
     } | Should -Not -Throw
   }
@@ -67,6 +68,7 @@ Describe 'Initialize-SprintAIAdapters delegates to the single lifecycle code pat
     Initialize-SprintAIAdapters `
       -TargetRoot $script:target `
       -SharedVSCodeWorktreePath $script:source `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -Confirm:$false | Out-Null
 
     Test-Path -LiteralPath $script:capture | Should -BeFalse
@@ -78,6 +80,7 @@ Describe 'Initialize-SprintAIAdapters delegates to the single lifecycle code pat
     $result = Initialize-SprintAIAdapters `
       -TargetRoot $script:target `
       -SharedVSCodeWorktreePath $script:source `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -Confirm:$false
 
     $result.AdapterLifecycle.Boundary | Should -Be 'Start'
@@ -89,6 +92,7 @@ Describe 'Initialize-SprintAIAdapters delegates to the single lifecycle code pat
     $result = Initialize-SprintAIAdapters `
       -TargetRoot $script:target `
       -SharedVSCodeWorktreePath $script:source `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -SkipAIAdapterLifecycle `
       -Confirm:$false
 

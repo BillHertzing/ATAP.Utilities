@@ -94,6 +94,10 @@ function Set-SprintBoundaryContext {
   .PARAMETER SkipAIAdapterLifecycle
     Skip project-scope AI adapter materialization/audit. Intended only for
     narrowly scoped repair or diagnostic calls.
+  .PARAMETER EvidenceRoot
+    Caller-bound working root under configured ATAP Artifacts. Each adapter
+    target receives its own subdirectory. Required before requested adapter or
+    shared-settings effects; skip and WhatIf do not invent a fallback.
   .PARAMETER ATAPUtilitiesRoot
     Repository or worktree root that owns the profile.ps1 symlink target. Defaults
     to the ATAP.Utilities sprint worktree (from WorktreePaths) on Start and the
@@ -258,12 +262,27 @@ function Set-SprintBoundaryContext {
     [Alias('SkipAISettingsLifecycle')]
     [switch]$SkipAIAdapterLifecycle,
 
+    [string]$EvidenceRoot,
+
     [Parameter()]
     [AllowNull()]
     [object]$HostDisposition
   )
 
   begin {
+    $adapterEffectsRequested = (-not $SkipAIAdapterLifecycle -and $WorktreePaths.Count -gt 0) -or -not $SkipSharedVSCodeSettings
+    if ($adapterEffectsRequested -and -not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Set-SprintBoundaryContext requires an explicit absolute EvidenceRoot before adapter or shared-settings effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
+
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -422,6 +441,7 @@ function Set-SprintBoundaryContext {
               -Boundary End `
               -TargetRoot $worktreePath `
               -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
+              -EvidenceRoot (Join-Path $EvidenceRoot ((Split-Path $worktreePath -Leaf) + '-EndAudit')) `
               -Confirm:$false
             $wtEntry.AISettingsProcessed = $true
             $wtEntry.AISettingsDriftClean = $adapterLifecycleResult.DriftClean
@@ -434,6 +454,7 @@ function Set-SprintBoundaryContext {
               -TargetRoot $worktreePath `
               -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
               -OmitSprintWorktrees `
+              -EvidenceRoot (Join-Path $EvidenceRoot ((Split-Path $worktreePath -Leaf) + '-StableProjection')) `
               -Confirm:$false
             if (-not $stableRenderResult.PSObject.Properties['Idempotent'] -or -not $stableRenderResult.Idempotent) {
               throw "Stable-only AI adapter projection did not converge for '$worktreePath'."
@@ -587,6 +608,7 @@ function Set-SprintBoundaryContext {
               -Boundary Start `
               -TargetRoot $worktreePath `
               -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
+              -EvidenceRoot (Join-Path $EvidenceRoot ((Split-Path $worktreePath -Leaf) + '-Start')) `
               -Confirm:$false
             $wtEntry.AISettingsProcessed = $true
             $wtEntry.AISettingsDriftClean = $adapterLifecycleResult.DriftClean
@@ -776,6 +798,7 @@ function Set-SprintBoundaryContext {
             Boundary = 'Start'; TargetRoot = $settingsRoot; SharedVSCodeWorktreePath = $settingsRoot
             Confirm = $false; WhatIf = $WhatIfPreference; AllowUserGlobalWrite = $AllowUserGlobalWrite
             CheckpointConfirmed = $CheckpointConfirmed
+            EvidenceRoot = Join-Path $EvidenceRoot ((Split-Path $settingsRoot -Leaf) + '-SharedSettings')
           }
           if ($Boundary -eq 'End') { $sharedSettingsRenderParameters.OmitSprintWorktrees = $true }
           Invoke-SprintAIAdapterLifecycle @sharedSettingsRenderParameters | Out-Null

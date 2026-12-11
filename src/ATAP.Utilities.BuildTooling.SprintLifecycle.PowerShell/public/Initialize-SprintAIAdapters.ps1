@@ -24,6 +24,9 @@ function Initialize-SprintAIAdapters {
     The root path of the target sprint worktree to materialize into.
   .PARAMETER SharedVSCodeWorktreePath
     The path to the SharedVSCode sprint worktree containing the .ai source tree.
+  .PARAMETER EvidenceRoot
+    Caller-bound task/worktree directory under configured ATAP Artifacts.
+    Required before adapter effects; skip and WhatIf do not select a fallback.
   .PARAMETER ManifestPath
     DEPRECATED (Task 12.2.b). Ignored: the lifecycle renders from the adapter
     registry, not a caller-supplied instruction-map manifest.
@@ -53,6 +56,8 @@ function Initialize-SprintAIAdapters {
     [Parameter(Mandatory = $true)]
     [string]$SharedVSCodeWorktreePath,
 
+    [string]$EvidenceRoot,
+
     [Parameter(Mandatory = $false)]
     [string]$ManifestPath,
 
@@ -72,6 +77,16 @@ function Initialize-SprintAIAdapters {
     # Normalize paths
     $TargetRoot = [System.IO.Path]::GetFullPath($TargetRoot)
     $SharedVSCodeWorktreePath = [System.IO.Path]::GetFullPath($SharedVSCodeWorktreePath)
+    if (-not $SkipAIAdapterLifecycle -and -not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Initialize-SprintAIAdapters requires an explicit absolute EvidenceRoot before adapter writes.'
+      }
+      for ($ancestor = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($EvidenceRoot)); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
 
     foreach ($deprecated in @('ManifestPath', 'UpdateManifest', 'Force')) {
       if ($PSBoundParameters.ContainsKey($deprecated)) {
@@ -104,6 +119,7 @@ function Initialize-SprintAIAdapters {
         -Boundary Start `
         -TargetRoot $TargetRoot `
         -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
+        -EvidenceRoot $EvidenceRoot `
         -Confirm:$false `
         -WhatIf:$WhatIfPreference
 

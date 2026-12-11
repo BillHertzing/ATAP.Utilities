@@ -389,14 +389,25 @@ Describe 'SprintEnd close rehearsal' -Tag 'Unit' {
   }
 
   Context 'Evidence' {
-    It 'writes rehearsal evidence under a repository _generated folder by default' {
-      $result = Invoke-SprintEndRehearsal @script:rehearsalParameters
+    It 'infers no evidence root: writing evidence without -EvidenceRoot fails before effects' {
+      { Invoke-SprintEndRehearsal @script:rehearsalParameters } |
+        Should -Throw '*requires an explicit absolute EvidenceRoot*'
+    }
 
-      $result.EvidencePath | Should -Not -BeNullOrEmpty
+    It 'refuses an evidence root inside a repository worktree' {
+      $repository = Join-Path $TestDrive 'repository-fixture'
+      New-Item -ItemType Directory -Path (Join-Path $repository '.git') -Force | Out-Null
+
+      { Invoke-SprintEndRehearsal @script:rehearsalParameters -EvidenceRoot (Join-Path $repository '_generated') } |
+        Should -Throw '*outside repository worktrees*'
+    }
+
+    It 'writes complete rehearsal evidence under the caller-bound root' {
+      $evidenceRoot = Join-Path $TestDrive 'bound-evidence'
+
+      $result = Invoke-SprintEndRehearsal @script:rehearsalParameters -EvidenceRoot $evidenceRoot
+
       Test-Path -LiteralPath $result.EvidencePath | Should -BeTrue
-      $result.EvidencePath | Should -Match '_generated'
-      $result.EvidencePath | Should -BeLike "$script:planning*"
-
       $evidence = Get-Content -Raw -LiteralPath $result.EvidencePath | ConvertFrom-Json
       $evidence.Ok | Should -BeTrue
       @($evidence.Scenarios.Scenario) | Should -Contain 'CrashResume'

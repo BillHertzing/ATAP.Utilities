@@ -138,20 +138,43 @@ function Get-BoltOnReleaseTiers {
   return @('Experimental', 'Development', 'Integration', 'QA', 'Production')
 }
 
-function Get-BoltOnReleaseHeldTiers {
+function Get-BoltOnReleaseProductionProducts {
   <#
   .SYNOPSIS
-    Returns the tiers no release may reach, whatever the ceiling says.
+    Returns the product ids whose release route may name Production as its ceiling.
   .DESCRIPTION
-    Production stays held (Bill). Removing Production from this list is a reviewed change to this file.
+    Production is held for every product except the ones listed here. Bill's decision of 2026-12-11
+    ("Production, change pipeline") admits the AIProxy route only. Adding a product id to this list is a
+    reviewed change to this file and needs Bill's decision for that product.
   .OUTPUTS
     System.String[]
   .EXAMPLE
-    Get-BoltOnReleaseHeldTiers
+    Get-BoltOnReleaseProductionProducts
   #>
   [CmdletBinding()]
   [OutputType([string[]])]
   param()
+  return @('ATAP.Utilities.BoltOns.AIProxy')
+}
+
+function Get-BoltOnReleaseHeldTiers {
+  <#
+  .SYNOPSIS
+    Returns the tiers a release may not reach, whatever the ceiling says.
+  .DESCRIPTION
+    Production stays held (Bill) for every product that Get-BoltOnReleaseProductionProducts does not
+    list. Without ProductId, or with an id in another case, Production is held.
+  .PARAMETER ProductId
+    The product being released. Optional; omit it to get the default held tiers.
+  .OUTPUTS
+    System.String[]
+  .EXAMPLE
+    Get-BoltOnReleaseHeldTiers -ProductId ATAP.Utilities.BoltOns.AIProxy
+  #>
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param([AllowEmptyString()][string]$ProductId)
+  if (-not [string]::IsNullOrEmpty($ProductId) -and @(Get-BoltOnReleaseProductionProducts) -ccontains $ProductId) { return @() }
   return @('Production')
 }
 
@@ -179,11 +202,14 @@ function Assert-BoltOnReleaseStageAllowed {
     Throws unless Stage is a known tier, not held, and not above CeilingTier.
   .DESCRIPTION
     The ceiling is the release variable CeilingTier that Bill's approval of the gated Experimental
-    stage covers. A ceiling that is itself held, or unknown, is refused as well.
+    stage covers. A ceiling that is itself held, or unknown, is refused as well. Production is held
+    unless ProductId is a product admitted by Get-BoltOnReleaseProductionProducts.
   .PARAMETER Stage
     The tier about to be published or promoted to.
   .PARAMETER CeilingTier
     The highest tier this release may reach.
+  .PARAMETER ProductId
+    The product being released. Optional; without it Production is held.
   .OUTPUTS
     System.Int32. The zero-based position of Stage in the tier order.
   .EXAMPLE
@@ -193,10 +219,11 @@ function Assert-BoltOnReleaseStageAllowed {
   [OutputType([int])]
   param(
     [Parameter(Mandatory)][string]$Stage,
-    [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier
+    [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier,
+    [AllowEmptyString()][string]$ProductId
   )
   $tiers = @(Get-BoltOnReleaseTiers)
-  $held = @(Get-BoltOnReleaseHeldTiers)
+  $held = @(Get-BoltOnReleaseHeldTiers -ProductId $ProductId)
   $position = [Array]::IndexOf($tiers, $Stage)
   $ceiling = [Array]::IndexOf($tiers, $CeilingTier)
   if ($position -lt 0) { throw "Unknown stage '$Stage'." }
@@ -215,9 +242,12 @@ function Assert-BoltOnReleaseVersionTier {
     Bill's decision of 2026-12-11: the committed version.json of a BoltOn carries a top-level string
     property "atapCeilingTier", the highest tier that version may be released to. The atap prefix keeps
     it clear of Nerdbank.GitVersioning's own keys. A release is refused when the file or the property is
-    missing, when the value is not a releasable tier name (exact case; a held tier such as Production is
-    never valid), when it differs from the release variable CeilingTier, or when the file's "version"
-    differs from ReleaseVersion.
+    missing, when the value is not a releasable tier name (exact case; a held tier is never valid, and
+    Production is held unless ProductId is admitted by Get-BoltOnReleaseProductionProducts), when it
+    differs from the release variable CeilingTier, or when the file's "version" differs from
+    ReleaseVersion.
+  .PARAMETER ProductId
+    The product being released. Optional; without it Production is held.
   .PARAMETER VersionJsonPath
     The version.json beside the product's project, in the tagged source.
   .PARAMETER CeilingTier
@@ -234,7 +264,8 @@ function Assert-BoltOnReleaseVersionTier {
   param(
     [Parameter(Mandatory)][string]$VersionJsonPath,
     [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier,
-    [Parameter(Mandatory)][AllowEmptyString()][string]$ReleaseVersion
+    [Parameter(Mandatory)][AllowEmptyString()][string]$ReleaseVersion,
+    [AllowEmptyString()][string]$ProductId
   )
   if (-not (Test-Path -LiteralPath $VersionJsonPath -PathType Leaf)) { throw "version.json '$VersionJsonPath' is missing; it must name the release ceiling tier." }
   try { $document = Get-Content -LiteralPath $VersionJsonPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
@@ -243,7 +274,7 @@ function Assert-BoltOnReleaseVersionTier {
   $names = @($document.Keys | Where-Object { $_ -ceq 'atapCeilingTier' })
   if ($names.Count -ne 1) { throw "version.json '$VersionJsonPath' has no ""atapCeilingTier"" property (exact case). Add the highest tier this version may be released to." }
   $tier = $document['atapCeilingTier']
-  $held = @(Get-BoltOnReleaseHeldTiers)
+  $held = @(Get-BoltOnReleaseHeldTiers -ProductId $ProductId)
   $tiers = @(Get-BoltOnReleaseTiers | Where-Object { $held -cnotcontains $_ })
   if ($tier -isnot [string] -or $tiers -cnotcontains $tier) { throw "version.json '$VersionJsonPath' names atapCeilingTier '$tier', which is not one of: $($tiers -join ', ')." }
   if ($tier -cne $CeilingTier) { throw "version.json names atapCeilingTier '$tier' but the release variable CeilingTier is '$CeilingTier'. They must be equal." }

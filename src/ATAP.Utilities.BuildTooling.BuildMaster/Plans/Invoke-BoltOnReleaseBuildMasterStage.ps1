@@ -9,7 +9,7 @@
 #                   per allowlisted file AS THE BUILDMASTER SERVICE IDENTITY, independent verification in
 #                   a separate process, deterministic package, upload to releasebundle-experimental.
 #   Development, Integration, QA - promote the same bytes one hop, only while stage <= CeilingTier.
-#   Production    - refused while Production is held.
+#   Production    - one more hop for a product Get-BoltOnReleaseProductionProducts admits (AIProxy); refused for every other.
 #
 # STANDING RULE (Bill, 2026-12-10): no AI chat may call Approve-BuildMasterStage, or use
 # Start-BuildMasterDeployment -Force, on this pipeline or its applications.
@@ -245,7 +245,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     Prepare builds and freezes the unsigned payload and writes the approval request. Experimental (gated by
     Bill's manual approval in BuildMaster) signs the allowlisted files once, verifies them in a separate
     process, packs deterministically and uploads to releasebundle-experimental. Development, Integration
-    and QA promote the same bytes one hop while the stage is not above CeilingTier. Production is refused.
+    and QA promote the same bytes one hop while the stage is not above CeilingTier. Production is one more hop, only for a product that Get-BoltOnReleaseProductionProducts admits; it is refused for every other.
     With DryRun the Experimental stage runs every preflight, writes the exact SignTool argument lists and a
     not-for-release package from the unsigned payload, and signs, uploads and promotes nothing.
   .PARAMETER BuildToolingModulePath
@@ -354,8 +354,8 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     $packageRoot = Join-Path $signRoot 'Package'
     $requestPath = Join-Path $prepareRoot 'Approval-Request.json'
     $entryName = Split-Path -Leaf $product.EntryFile
-    if ($Stage -cne 'Prepare') { $null = Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier $CeilingTier }
-    elseif (-not [string]::IsNullOrEmpty($CeilingTier)) { $null = Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier $CeilingTier }
+    if ($Stage -cne 'Prepare') { $null = Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier $CeilingTier -ProductId $ProductId }
+    elseif (-not [string]::IsNullOrEmpty($CeilingTier)) { $null = Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier $CeilingTier -ProductId $ProductId }
     else { throw 'CeilingTier is empty. Set the release variable CeilingTier to the tier Bill named before Prepare runs.' }
 
     function Get-SourceIdentity {
@@ -493,7 +493,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     if ($Stage -ceq 'Prepare') {
       if (Test-Path -LiteralPath $releaseRoot) { throw "Release evidence '$releaseRoot' already exists; a build prepares once." }
       $commit = Get-SourceIdentity
-      $versionTier = Assert-BoltOnReleaseVersionTier -VersionJsonPath (Join-Path $sourceFull (Join-Path (Split-Path -Parent $product.ProjectPath) 'version.json')) -CeilingTier $CeilingTier -ReleaseVersion $ReleaseVersion
+      $versionTier = Assert-BoltOnReleaseVersionTier -VersionJsonPath (Join-Path $sourceFull (Join-Path (Split-Path -Parent $product.ProjectPath) 'version.json')) -CeilingTier $CeilingTier -ReleaseVersion $ReleaseVersion -ProductId $ProductId
       $nuGetLockFilePath = Join-Path $sourceFull $product.NuGetLockFile
       foreach ($required in @($nuGetLockFilePath, $NuGetConfigPath)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Build input '$required' is missing." }

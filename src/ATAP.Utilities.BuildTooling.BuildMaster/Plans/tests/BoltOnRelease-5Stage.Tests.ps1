@@ -90,6 +90,59 @@ Describe 'BoltOn release boundary' {
     { Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier $Ceiling } | Should -Throw $Message
   }
 
+  It 'allows <Stage> under a Production ceiling for the admitted AIProxy route' -ForEach @(
+    @{ Stage = 'Experimental' }
+    @{ Stage = 'QA' }
+    @{ Stage = 'Production' }
+  ) {
+    { Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier 'Production' -ProductId 'ATAP.Utilities.BoltOns.AIProxy' } | Should -Not -Throw
+  }
+
+  It 'still stops the AIProxy route at a lower ceiling' {
+    { Assert-BoltOnReleaseStageAllowed -Stage 'Production' -CeilingTier 'QA' -ProductId 'ATAP.Utilities.BoltOns.AIProxy' } | Should -Throw '*above the approved ceiling*'
+  }
+
+  It 'keeps Production held for product <ProductId>' -ForEach @(
+    @{ ProductId = '' }
+    @{ ProductId = 'atap.utilities.boltons.aiproxy' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator' }
+    @{ ProductId = 'AceOutpost.Installer' }
+  ) {
+    Get-BoltOnReleaseHeldTiers -ProductId $ProductId | Should -Contain 'Production'
+    { Assert-BoltOnReleaseStageAllowed -Stage 'Production' -CeilingTier 'Production' -ProductId $ProductId } | Should -Throw '*is held*'
+    { Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier 'Production' -ProductId $ProductId } | Should -Throw '*is held*'
+    $path = Join-Path $TestDrive "held-$([guid]::NewGuid().ToString('N'))\version.json"
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+    Set-Content -LiteralPath $path -Value '{ "version": "0.1.11", "atapCeilingTier": "Production" }' -Encoding utf8NoBOM
+    { Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier 'Production' -ReleaseVersion '0.1.11' -ProductId $ProductId } | Should -Throw '*is not one of*'
+  }
+
+  It 'admits only AIProxy to Production' {
+    @(Get-BoltOnReleaseProductionProducts) | Should -BeExactly @('ATAP.Utilities.BoltOns.AIProxy')
+    @(Get-BoltOnReleaseHeldTiers -ProductId 'ATAP.Utilities.BoltOns.AIProxy').Count | Should -Be 0
+  }
+
+  It 'accepts a Production version.json for AIProxy and still requires equality (<Case>)' -ForEach @(
+    @{ Case = 'equal'; Tier = 'Production'; Ceiling = 'Production'; Version = '0.1.11'; Message = $null }
+    @{ Case = 'file QA, ceiling Production'; Tier = 'QA'; Ceiling = 'Production'; Version = '0.1.11'; Message = '*They must be equal*' }
+    @{ Case = 'file Production, ceiling QA'; Tier = 'Production'; Ceiling = 'QA'; Version = '0.1.11'; Message = '*They must be equal*' }
+    @{ Case = 'another version'; Tier = 'Production'; Ceiling = 'Production'; Version = '0.1.10'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'production in another case'; Tier = 'production'; Ceiling = 'Production'; Version = '0.1.11'; Message = '*is not one of*' }
+  ) {
+    $path = Join-Path $TestDrive "prod-$([guid]::NewGuid().ToString('N'))\version.json"
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+    Set-Content -LiteralPath $path -Value (@{ version = $Version; atapCeilingTier = $Tier } | ConvertTo-Json) -Encoding utf8NoBOM
+    $call = { Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier $Ceiling -ReleaseVersion '0.1.11' -ProductId 'ATAP.Utilities.BoltOns.AIProxy' }
+    if ($Message) { $call | Should -Throw $Message } else { & $call | Should -BeExactly 'Production' }
+  }
+
+  It 'has the runner pass the product to every ceiling and version check' {
+    $runner = Get-Content -LiteralPath (Join-Path $script:Plans 'Invoke-BoltOnReleaseBuildMasterStage.ps1') -Raw
+    ([regex]::Matches($runner, 'Assert-BoltOnReleaseStageAllowed -Stage \S+ -CeilingTier \$CeilingTier -ProductId \$ProductId')).Count | Should -Be 2
+    ([regex]::Matches($runner, 'Assert-BoltOnReleaseStageAllowed -Stage')).Count | Should -Be 2
+    $runner | Should -Match '-ReleaseVersion \$ReleaseVersion -ProductId \$ProductId'
+  }
+
   It 'accepts a version.json whose atapCeilingTier and version equal the release variables (<Tier>)' -ForEach @(
     @{ Tier = 'Experimental' }
     @{ Tier = 'QA' }
@@ -134,11 +187,11 @@ Describe 'BoltOn release boundary' {
     $check | Should -BeGreaterThan $runner.IndexOf("Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier")
     $check | Should -BeGreaterThan $runner.IndexOf("if (`$Stage -ceq 'Prepare') {")
     $check | Should -BeLessThan $runner.IndexOf('[IO.Directory]::CreateDirectory($prepareRoot)')
-    $runner | Should -Match "'version\.json'\)\) -CeilingTier \`$CeilingTier -ReleaseVersion \`$ReleaseVersion"
+    $runner | Should -Match "'version\.json'\)\) -CeilingTier \`$CeilingTier -ReleaseVersion \`$ReleaseVersion -ProductId \`$ProductId"
     $runner | Should -Match 'versionJsonTier = \$versionTier'
   }
 
-  It 'keeps Production held' {
+  It 'keeps Production held when no product is named' {
     Get-BoltOnReleaseHeldTiers | Should -Contain 'Production'
   }
 

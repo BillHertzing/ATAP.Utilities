@@ -406,6 +406,10 @@ Describe 'Database bytes are admitted before the immutable application boundary'
         $ReleaseVersion = if ($isCommander020) { '0.1.20' } else { '0.1.19' }
         if ($isCommander020) { $DatabasePackageLifecycleCeiling = 'database-production' }
       }
+      if ($script:dbDatabase043) {
+        $DatabasePackagePinnedVersion = '0.1.43'; $DatabasePackageCompatibleVersionRange = '[0.1.43]'
+        $DatabasePackageLifecycleCeiling = 'database-production'; $ReleaseVersion = '0.1.23'
+      }
       if ($script:dbVariant -eq 'WrongRange') { $DatabasePackageCompatibleVersionRange = '[0.1.20,0.1.21)' }
       if ($script:dbVariant -eq 'WrongLifecycle') { $DatabasePackageLifecycleCeiling = 'database-experimental' }
       if ($script:dbVariant -eq 'WrongReferenceId') { $DatabasePackageId = 'Other.Database' }
@@ -416,7 +420,7 @@ Describe 'Database bytes are admitted before the immutable application boundary'
       }
       $ProGetUrl = 'https://example.invalid'; $ProGetApiKeySecretName = 'SYNTHETIC.KEY'
       $buildEvidence = $script:dbFixture; $fn = 'fixture'; $mn = 'fixture'
-      if ($script:dbDatabase037) { . $script:DatabaseSigningFragment }
+      if ($script:dbDatabase037 -or $script:dbDatabase043) { . $script:DatabaseSigningFragment }
       else { . $script:DatabaseBindingFragment }
       $SourcePath = 'synthetic-source'; $buildToolingRoot = 'synthetic-tooling'; $signedRoot = 'synthetic-signed'; $outputRoot = 'synthetic-output'
       $sourceCommit = 'synthetic'; $SourceTag = 'synthetic'; $Branch = 'synthetic'
@@ -463,6 +467,17 @@ Describe 'Database bytes are admitted before the immutable application boundary'
         $script:dbAdmission.Feed = 'database-stable'
       }
     }
+    function Set-Database043Fixture {
+      # AceCommander 0.1.23 binds database 0.1.43 from its Experimental origin feed with a Production ceiling.
+      $script:dbDatabase043 = $true
+      Remove-Item -LiteralPath $script:dbPackage -Force
+      Write-DatabaseFixturePackage $script:dbPackage 'ATAPUtilities.Database' '0.1.43'
+      $script:dbAdmission = [pscustomobject]@{
+        Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.43'; CompatibleVersionRange = '[0.1.43]'
+        LifecycleCeiling = 'database-production'; Feed = 'database-experimental'
+        NupkgSha256 = 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2'
+      }
+    }
     function Set-Database036Fixture {
       # B1: AceCommander 0.1.18 binds the Experimental database 0.1.36 (carries V00043).
       $script:dbDatabase036 = $true
@@ -478,7 +493,7 @@ Describe 'Database bytes are admitted before the immutable application boundary'
     Write-DatabaseFixturePackage $script:dbPackage 'ATAPUtilities.Database' '0.1.19-Sprint.1'
     $script:dbAdmission = [pscustomobject]@{ Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.19-Sprint.1'; CompatibleVersionRange = '[0.1.19-Sprint.1]'; LifecycleCeiling = 'database-experimental'; Feed = 'database-experimental'; NupkgSha256 = 'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D' }
     $script:dbProduction = $false; $script:dbDatabase036 = $false; $script:dbDatabase037 = $false
-    $script:dbSuccessor = $false
+    $script:dbSuccessor = $false; $script:dbDatabase043 = $false
     $script:dbVariant = ''; $script:dbEvents = [Collections.Generic.List[string]]::new()
     $script:dbBundlerCalls = 0; $script:dbArchiveCalls = 0; $script:dbUploadCalls = 0
     Mock Get-ApplicationReleaseDatabaseAdmission { $script:dbAdmission }
@@ -536,6 +551,47 @@ Describe 'Database bytes are admitted before the immutable application boundary'
       $ReleaseVersion -ceq '0.1.20' -and $DatabasePackagePinnedVersion -ceq '0.1.37'
     }
     Should -Invoke Set-AuthenticodeFileSignature -Times 1 -Exactly
+  }
+
+  It 'verifies Experimental-origin 0.1.43 bytes and nuspec before the 0.1.23 signing, bundle, and upload boundaries' {
+    Set-Database043Fixture
+    $actual = Invoke-DatabaseBoundaryFixture
+    $actual.Parameters.Version | Should -BeExactly '0.1.23'
+    $actual.Parameters.CeilingTier | Should -BeExactly 'Production'
+    $actual.Reference.pinnedVersion | Should -BeExactly '0.1.43'
+    $actual.Reference.compatibleVersionRange | Should -BeExactly '[0.1.43]'
+    $actual.Reference.lifecycleCeiling | Should -BeExactly 'database-production'
+    $actual.Reference.ContainsKey('feed') | Should -BeFalse
+    $actual.ContextReference.feed | Should -BeExactly 'database-experimental'
+    $actual.ContextReference.nupkgSha256 | Should -BeExactly $script:dbAdmission.NupkgSha256.ToLowerInvariant()
+    ($script:dbEvents -join ',') | Should -BeExactly 'download,hash,sign,bundler,archive,upload'
+    Should -Invoke Get-ApplicationReleaseDatabaseAdmission -Times 1 -Exactly -ParameterFilter {
+      $ReleaseVersion -ceq '0.1.23' -and $DatabasePackagePinnedVersion -ceq '0.1.43'
+    }
+    Should -Invoke Set-AuthenticodeFileSignature -Times 1 -Exactly
+  }
+
+  It 'refuses 0.1.23 with bad 0.1.43 package or admission <Variant> before signing or further effects' -ForEach @(
+    @{ Variant = 'WrongBytes'; Message = '*package hash disagrees*' },
+    @{ Variant = 'WrongNuspec'; Message = '*package identity/version disagrees*' },
+    @{ Variant = 'WrongFeed'; Message = '*exact source-adopted Production database 0.1.43 admission*' },
+    @{ Variant = 'WrongAdmissionCeiling'; Message = '*outside the admitted application release pin*' },
+    @{ Variant = 'WrongAdmissionHash'; Message = '*exact source-adopted Production database 0.1.43 admission*' }
+  ) {
+    Set-Database043Fixture
+    $script:dbVariant = $Variant
+    if ($Variant -ceq 'WrongNuspec') {
+      Remove-Item -LiteralPath $script:dbPackage -Force
+      Write-DatabaseFixturePackage $script:dbPackage 'ATAPUtilities.Database' '0.1.37'
+    }
+    if ($Variant -ceq 'WrongFeed') { $script:dbAdmission.Feed = 'database-stable' }
+    if ($Variant -ceq 'WrongAdmissionCeiling') { $script:dbAdmission.LifecycleCeiling = 'database-experimental' }
+    if ($Variant -ceq 'WrongAdmissionHash') { $script:dbAdmission.NupkgSha256 = '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36' }
+    { Invoke-DatabaseBoundaryFixture } | Should -Throw -ExpectedMessage $Message
+    Should -Invoke Set-AuthenticodeFileSignature -Times 0 -Exactly
+    $script:dbBundlerCalls | Should -Be 0
+    $script:dbArchiveCalls | Should -Be 0
+    $script:dbUploadCalls | Should -Be 0
   }
 
   It 'refuses 0.1.20 with bad stable package <Variant> before signing or further effects' -ForEach @(
@@ -758,7 +814,46 @@ Describe 'AceCommander release and Experimental database pairing gate (B1)' -Tag
       Should -Throw '*exact Production database 0.1.37 reference*'
   }
 
-  It 'verifies the selected database bytes before signing 0.1.28, 0.1.36, or 0.1.37' {
-    $script:RunnerText | Should -Match ([regex]::Escape("`$verifyDatabaseBeforeSigning = `$ProductId -ceq 'AceCommander' -and `$DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37')"))
+  It 'admits AceCommander 0.1.23 with the exact Production database 0.1.43 reference on the Experimental Build route' {
+    Invoke-PairingGate 'AceCommander' '0.1.23' '0.1.43' -DatabasePackageCompatibleVersionRange '[0.1.43]' -DatabasePackageLifecycleCeiling 'database-production' |
+      Should -BeExactly 'admitted'
+  }
+
+  It 'refuses <Product> <Release> with database <Database>: <Reason>' -ForEach @(
+    @{ Product = 'AceCommander'; Release = '0.1.23'; Database = '0.1.37'; Reason = '0.1.23 needs 0.1.43' },
+    @{ Product = 'AceCommander'; Release = '0.1.23'; Database = '0.1.42'; Reason = '0.1.23 needs exactly 0.1.43' },
+    @{ Product = 'AceCommander'; Release = '0.1.22'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23' },
+    @{ Product = 'AceCommander'; Release = '0.1.20'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23' },
+    @{ Product = 'AceCommander'; Release = '0.1.24'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23' },
+    @{ Product = 'AceCommander'; Release = '0.1.23+abc'; Database = '0.1.43'; Reason = 'exact release version only' },
+    @{ Product = 'AceCommander'; Release = '0.1.23-pre'; Database = '0.1.43'; Reason = 'exact release version only' },
+    @{ Product = 'AceOutpost'; Release = '0.1.23'; Database = '0.1.43'; Reason = '0.1.43 is Commander only' }
+  ) {
+    { Invoke-PairingGate -ProductId $Product -ReleaseVersion $Release -DatabasePackagePinnedVersion $Database `
+        -DatabasePackageCompatibleVersionRange "[$Database]" -DatabasePackageLifecycleCeiling 'database-production' } | Should -Throw
+  }
+
+  It 'refuses a 043 route variation (<Stage>, <Feed>)' -ForEach @(
+    @{ Stage = 'Release'; Feed = 'releasebundle-experimental' },
+    @{ Stage = 'Build'; Feed = 'releasebundle-production' }
+  ) {
+    { Invoke-PairingGate 'AceCommander' '0.1.23' '0.1.43' $Stage $Feed -DatabasePackageCompatibleVersionRange '[0.1.43]' -DatabasePackageLifecycleCeiling 'database-production' } |
+      Should -Throw '*database 0.1.43 permits only the Experimental Build route*'
+  }
+
+  It 'refuses a 043 reference variation (<Field>)' -ForEach @(
+    @{ Field = 'DatabasePackageId'; Value = 'Other.Database' },
+    @{ Field = 'DatabasePackageCompatibleVersionRange'; Value = '[0.1.43,0.1.44)' },
+    @{ Field = 'DatabasePackageLifecycleCeiling'; Value = 'database-experimental' },
+    @{ Field = 'DatabasePackageLifecycleCeiling'; Value = 'database-stable' }
+  ) {
+    $pairedInputs = @{ ProductId = 'AceCommander'; ReleaseVersion = '0.1.23'; DatabasePackagePinnedVersion = '0.1.43'
+      DatabasePackageCompatibleVersionRange = '[0.1.43]'; DatabasePackageLifecycleCeiling = 'database-production' }
+    $pairedInputs[$Field] = $Value
+    { Invoke-PairingGate @pairedInputs } | Should -Throw '*exact Production database 0.1.43 reference*'
+  }
+
+  It 'verifies the selected database bytes before signing 0.1.28, 0.1.36, 0.1.37, or 0.1.43' {
+    $script:RunnerText | Should -Match ([regex]::Escape("`$verifyDatabaseBeforeSigning = `$ProductId -ceq 'AceCommander' -and `$DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43')"))
   }
 }

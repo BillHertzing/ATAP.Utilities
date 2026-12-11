@@ -84,6 +84,19 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
       $admission.Feed | Should -BeExactly 'database-experimental'
       $admission.NupkgSha256 | Should -BeExactly '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36'
     }
+    It 'selects the immutable 0.1.43 database package for Commander 0.1.23 from its Experimental origin feed' {
+      $admission = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.43' -ReleaseVersion '0.1.23'
+      $admission.ProductId | Should -BeExactly 'AceCommander'
+      $admission.Id | Should -BeExactly 'ATAPUtilities.Database'
+      $admission.PinnedVersion | Should -BeExactly '0.1.43'
+      $admission.CompatibleVersionRange | Should -BeExactly '[0.1.43]'
+      $admission.LifecycleCeiling | Should -BeExactly 'database-production'
+      $admission.Feed | Should -BeExactly 'database-experimental'
+      $admission.NupkgSha256 | Should -BeExactly 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2'
+    }
+    It 'refuses database 0.1.43 for AceOutpost' {
+      { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.43' } | Should -Throw '*no admitted release database pin*'
+    }
     It 'refuses database 0.1.37 for AceOutpost' {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.37' } | Should -Throw '*no admitted release database pin*'
     }

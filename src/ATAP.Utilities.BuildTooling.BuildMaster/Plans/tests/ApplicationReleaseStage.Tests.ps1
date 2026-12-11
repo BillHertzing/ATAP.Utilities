@@ -61,6 +61,20 @@ BeforeAll {
     Save-FixtureContext $fixture
     $fixture
   }
+  function New-Commander043ContextFixture {
+    # AceCommander 0.1.23 with database 0.1.43 from its Experimental origin feed and a Production ceiling.
+    $fixture = New-ReleaseContextFixture -Version '0.1.23'
+    $fixture.Context.experimentalFeed = 'releasebundle-experimental'
+    $fixture.Context.feedVersion = '0.1.23'
+    $fixture.Context.ceilingTier = 'Production'
+    $fixture.Context.databasePackageReference = [ordered]@{
+      id = 'ATAPUtilities.Database'; pinnedVersion = '0.1.43'; compatibleVersionRange = '[0.1.43]'
+      lifecycleCeiling = 'database-production'; feed = 'database-experimental'
+      nupkgSha256 = 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2'
+    }
+    Save-FixtureContext $fixture
+    $fixture
+  }
 }
 
 Describe 'Application release fail-closed preparation' {
@@ -491,6 +505,77 @@ Describe 'Exact 020 Commander Production context preparation' -Tag 'Admission020
   }
 }
 
+Describe 'Exact 023 Commander Production context preparation with database 0.1.43' -Tag 'Admission043' {
+  BeforeEach {
+    Mock Import-Module { throw 'Unexpected module import' }
+    Mock Resolve-ApplicationReleaseSecret { throw 'Unexpected secret lookup' }
+    Mock Invoke-WebRequest { throw 'Unexpected download' }
+    Mock Invoke-RestMethod { throw 'Unexpected upload or promotion' }
+    Mock Start-Transcript { throw 'Unexpected transcript' }
+  }
+  AfterEach {
+    Should -Invoke Import-Module -Times 0 -Exactly
+    Should -Invoke Resolve-ApplicationReleaseSecret -Times 0 -Exactly
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    Should -Invoke Start-Transcript -Times 0 -Exactly
+  }
+  It 'admits 0.1.23 with 0.1.43 at each tier only after the immediately preceding matching receipt' {
+    $fixture = New-Commander043ContextFixture
+    $tiers = @('Experimental','Development','Integration','QA','Production')
+    $runRoot = Join-Path $fixture.Context.evidenceRoot '42'
+    for ($index=0; $index -lt $tiers.Count; $index++) {
+      $stage = $tiers[$index]
+      if ($index -gt 0) {
+        { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -WhatIf } | Should -Throw
+        [IO.Directory]::CreateDirectory($runRoot) | Out-Null
+        @{success=$true; contextSha256=$fixture.Hash; bundleSha256=$fixture.Context.bundleSha256; buildId='42';stage=$tiers[$index-1]} | ConvertTo-Json | Set-Content (Join-Path $runRoot ($tiers[$index-1]+'.json'))
+      }
+      { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -WhatIf } | Should -Not -Throw
+    }
+  }
+  It 'refuses altered 0.1.23 release coordinate <Field> = <Value> before effects' -ForEach @(
+    @{ Field = 'version'; Value = '0.1.23+metadata' },
+    @{ Field = 'version'; Value = '0.1.22' },
+    @{ Field = 'version'; Value = '0.1.24' },
+    @{ Field = 'version'; Value = '0.1.20' },
+    @{ Field = 'feedVersion'; Value = '0.1.20' },
+    @{ Field = 'ceilingTier'; Value = 'Experimental' },
+    @{ Field = 'experimentalFeed'; Value = 'releasebundle-production' },
+    @{ Field = 'productId'; Value = 'AceOutpost' }
+  ) {
+    $fixture = New-Commander043ContextFixture
+    $fixture.Context[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+  It 'refuses altered 0.1.43 database field <Field> = <Value> before effects' -ForEach @(
+    @{ Field = 'id'; Value = 'Other.Database' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.37' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.42' },
+    @{ Field = 'compatibleVersionRange'; Value = '[0.1.43,0.1.44)' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-stable' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-experimental' },
+    @{ Field = 'feed'; Value = 'database-stable' },
+    @{ Field = 'feed'; Value = 'database-qa' },
+    @{ Field = 'nupkgSha256'; Value = 'A' * 64 }
+  ) {
+    $fixture = New-Commander043ContextFixture
+    $fixture.Context.databasePackageReference[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+  It 'refuses database 0.1.43 paired with the 0.1.20 successor release' {
+    $fixture = New-Commander043ContextFixture
+    $fixture.Context.version = '0.1.20'; $fixture.Context.feedVersion = '0.1.20'
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+}
+
 Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'Admission037' {
   BeforeAll {
     function New-ReleaseBundle { param($BundlePath,$VerificationPath,$ManifestSchema) throw 'Unmocked verifier prohibited' }
@@ -518,7 +603,7 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
         $script:successorTransfers.Add(@{ From = 'local'; To = 'releasebundle-experimental' })
       } elseif ($Uri -ceq 'https://utat022:50000/api/promotions/promote') {
         $Body.name | Should -BeExactly 'AceCommander'
-        $Body.version | Should -BeExactly '0.1.20'
+        $Body.version | Should -BeExactly ([string]$script:release020Fixture.Context.feedVersion)
         $script:successorTransfers.Add(@{ From = $Body.fromFeed; To = $Body.toFeed })
       } else {
         throw 'Unexpected mocked transfer route.'
@@ -608,6 +693,43 @@ Describe 'Exact 020 and 037 database feed release gates' -Tag 'Admission020', 'A
       [IO.Path]::GetFileName($OutFile) -ceq 'source.upack'
     }
     Should -Invoke Invoke-RestMethod -Times 5 -Exactly
+  }
+
+  It 'checks Experimental-origin 0.1.43 and follows all five 0.1.23 artifact routes in order' {
+    $script:release020Fixture = New-Commander043ContextFixture
+    $script:release020Variant = 'AdvanceSuccessor'
+    $fixture = $script:release020Fixture
+    $tiers = @('Experimental', 'Development', 'Integration', 'QA', 'Production')
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Production 42 -Confirm:$false } | Should -Throw
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    for ($index = 0; $index -lt $tiers.Count; $index++) {
+      $stage = $tiers[$index]
+      $dest = 'releasebundle-' + $stage.ToLowerInvariant()
+      $source = if ($index) { 'releasebundle-' + $tiers[$index - 1].ToLowerInvariant() } else { 'local' }
+      $receipt = Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -Confirm:$false
+      $receipt.stage | Should -BeExactly $stage
+      $receipt.feed | Should -BeExactly $dest
+      $receipt.databaseReferenceVerified | Should -BeTrue
+      $receipt.databaseApplied | Should -BeFalse
+      $script:successorTransfers[$index].From | Should -BeExactly $source
+      $script:successorTransfers[$index].To | Should -BeExactly $dest
+    }
+    Should -Invoke Invoke-WebRequest -Times 5 -Exactly -ParameterFilter {
+      $Uri -ceq 'https://utat022:50000/nuget/database-experimental/v3/flatcontainer/ataputilities.database/0.1.43/ataputilities.database.0.1.43.nupkg'
+    }
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly -ParameterFilter { $Uri -like '*/nuget/database-stable/*' }
+    Should -Invoke Invoke-RestMethod -Times 5 -Exactly
+  }
+
+  It 'leaves the 0.1.23 application feed untouched if the 0.1.43 bytes differ' {
+    $script:release020Fixture = New-Commander043ContextFixture
+    $script:release020Variant = 'WrongExperimentalBytes'
+    $fixture = $script:release020Fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } |
+      Should -Throw '*Downloaded artifact hash conflicts*'
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly -ParameterFilter { $Uri -like '*/upack/*' }
+    Test-Path (Join-Path $fixture.Context.evidenceRoot '42/Experimental.json') | Should -BeFalse
   }
 
   It 'leaves the successor application feed untouched if the stable pin bytes differ' {

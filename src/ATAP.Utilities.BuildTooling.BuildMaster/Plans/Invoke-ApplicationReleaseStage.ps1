@@ -116,7 +116,18 @@ function Invoke-ApplicationReleaseStage {
         $databaseAdmission.NupkgSha256 -ine '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36')) {
       throw 'AceCommander 0.1.20 requires the exact Production database 0.1.37 admission and Experimental origin feed.'
     }
-    $commander037 = -not $successorCommander -and $productId -ceq 'AceCommander' -and (
+    # AceCommander 0.1.23 pairs with database 0.1.43, retrieved from its Experimental origin feed (not on database-stable).
+    $successorCommander043 = $productId -ceq 'AceCommander' -and (
+      $versionMatch.Groups['base'].Value -ceq '0.1.23' -or $databaseAdmission.PinnedVersion -ceq '0.1.43')
+    if ($successorCommander043 -and ([string]$context.version -cne '0.1.23' -or
+        [string]$context.feedVersion -cne '0.1.23' -or $context.ceilingTier -cne 'Production' -or
+        [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or
+        $databaseAdmission.PinnedVersion -cne '0.1.43' -or $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+        $databaseAdmission.Feed -cne 'database-experimental' -or
+        $databaseAdmission.NupkgSha256 -ine 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2')) {
+      throw 'AceCommander 0.1.23 requires the exact Production database 0.1.43 admission and Experimental origin feed.'
+    }
+    $commander037 = -not ($successorCommander -or $successorCommander043) -and $productId -ceq 'AceCommander' -and (
       $versionMatch.Groups['base'].Value -ceq '0.1.19' -or $databaseAdmission.PinnedVersion -ceq '0.1.37')
     $experimentalCommander = $commander037 -or ($productId -ceq 'AceCommander' -and (
       $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1' -or
@@ -148,7 +159,7 @@ function Invoke-ApplicationReleaseStage {
     }
     if ($productId -ceq 'AceCommander' -and -not $experimentalCommander) {
       if ($null -eq $contextDatabase -or
-          (-not $successorCommander -and $databaseAdmission.PinnedVersion -cnotin @('0.1.20', '0.1.21')) -or
+          (-not ($successorCommander -or $successorCommander043) -and $databaseAdmission.PinnedVersion -cnotin @('0.1.20', '0.1.21')) -or
           [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z' -or
           [string]$contextDatabase.id -cne $databaseAdmission.Id -or
           [string]$contextDatabase.pinnedVersion -cne $databaseAdmission.PinnedVersion -or

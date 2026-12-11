@@ -47,6 +47,9 @@ function Get-BoltOnReleaseProductRows {
       TestProjectPath     = 'tests/ATAP.Utilities.BoltOns.AIProxy.UnitTests/ATAP.Utilities.BoltOns.AIProxy.UnitTests.csproj'
       # The win-x64 lock file the release build restores against; committed beside the project.
       NuGetLockFile       = 'src/ATAP.Utilities.BoltOns.AIProxy/packages.win-x64.lock.json'
+      # Environment variable the unit tests read for their disposable SQLite fixture folder. The runner
+      # points it at a new, empty folder under the build's artifact root.
+      TestFixtureRootVariable = 'ATAP_DEV_AIPROXY_K01_FIXTURE_ROOT'
       EntryFile           = 'app/ATAP.Utilities.BoltOns.AIProxy.dll'
       SignedFiles         = @('app/ATAP.Utilities.BoltOns.AIProxy.dll')
       RetainedSignedFiles = @($foundationInterfaces)
@@ -78,21 +81,21 @@ function Get-BoltOnReleaseProductRows {
     }
     [pscustomobject]@{
       ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; Status = 'NotAdmitted'; Owner = 'Consulting'; Repository = 'Ace'
-      ProjectPath = 'AceOutpost.BoltOn.CoordinatorCommunications/AceOutpost.BoltOn.CoordinatorCommunications.csproj'; TestProjectPath = $null; NuGetLockFile = $null
+      ProjectPath = 'AceOutpost.BoltOn.CoordinatorCommunications/AceOutpost.BoltOn.CoordinatorCommunications.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
       EntryFile = 'app/AceOutpost.BoltOn.CoordinatorCommunications.dll'; SignedFiles = @(); RetainedSignedFiles = @($foundationInterfaces); AppFiles = @()
       ProductCode = 'atap-consulting.coordinator-communications'; CatalogProductId = '3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8'; DescriptorType = $null; PrivateDataFile = $null
       Reason = 'The Ace sign and release scripts require an elevated caller, write into the worktree by default and emit manifest schema 1 or 2; they must be made callable by the BuildMaster service identity first.'
     }
     [pscustomobject]@{
       ProductId = 'AceOutpost.BoltOn.Orchestrator'; Status = 'NotAdmitted'; Owner = 'Consulting'; Repository = 'Ace'
-      ProjectPath = 'AceOutpost.BoltOn.Orchestrator/AceOutpost.BoltOn.Orchestrator.csproj'; TestProjectPath = $null; NuGetLockFile = $null
+      ProjectPath = 'AceOutpost.BoltOn.Orchestrator/AceOutpost.BoltOn.Orchestrator.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
       EntryFile = 'app/AceOutpost.BoltOn.Orchestrator.dll'; SignedFiles = @(); RetainedSignedFiles = @($foundationInterfaces); AppFiles = @()
       ProductCode = 'atap-consulting.coordinator-orchestrator'; CatalogProductId = 'f8706e39-837d-4e6f-9502-d9e09d837dfa'; DescriptorType = $null; PrivateDataFile = $null
       Reason = 'The Ace sign and release scripts require an elevated caller, write into the worktree by default and emit manifest schema 1 or 2; they must be made callable by the BuildMaster service identity first.'
     }
     [pscustomobject]@{
       ProductId = 'AceOutpost.Installer'; Status = 'NotAdmitted'; Owner = 'Consulting'; Repository = 'Ace'
-      ProjectPath = 'AceOutpost.DeveloperInstaller/AceOutpost.DeveloperInstaller.csproj'; TestProjectPath = $null; NuGetLockFile = $null
+      ProjectPath = 'AceOutpost.DeveloperInstaller/AceOutpost.DeveloperInstaller.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
       EntryFile = 'app/AceOutpost.DeveloperInstaller.exe'; SignedFiles = @(); RetainedSignedFiles = @(); AppFiles = @()
       ProductCode = $null; CatalogProductId = $null; DescriptorType = $null; PrivateDataFile = $null
       Reason = 'No committed publish, sign, pack or feed route exists for the Developer Installer; its pack script is uncommitted and was tested only synthetically.'

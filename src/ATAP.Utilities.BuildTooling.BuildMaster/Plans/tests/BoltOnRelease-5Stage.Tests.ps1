@@ -117,6 +117,12 @@ Describe 'BoltOn release boundary' {
     (Get-Content -LiteralPath $lock -Raw | ConvertFrom-Json -AsHashtable).dependencies.Keys | Should -Contain 'net10.0-windows7.0/win-x64'
   }
 
+  It 'gives the AIProxy unit tests their fixture folder variable, and the runner sets it for the test step' {
+    (Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy').TestFixtureRootVariable | Should -BeExactly 'ATAP_DEV_AIPROXY_K01_FIXTURE_ROOT'
+    $runner = Get-Content -LiteralPath (Join-Path $script:Plans 'Invoke-BoltOnReleaseBuildMasterStage.ps1') -Raw
+    $runner | Should -Match '\$stepEnvironment\[\$product\.TestFixtureRootVariable\] = \$fixtureRoot'
+  }
+
   It 'pins the pack library files as they are on disk' {
     $pins = Get-BoltOnReleasePackLibraryPins
     foreach ($name in $pins.Keys) {

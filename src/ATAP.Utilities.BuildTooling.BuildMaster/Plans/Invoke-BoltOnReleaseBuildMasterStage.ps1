@@ -530,6 +530,12 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       foreach ($name in $steps.Keys) {
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "dotnet $name for $ProductId $ReleaseVersion"
         $stepEnvironment = ($name -ceq 'Test') ? @{ DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1' } : $environment
+        if ($name -ceq 'Test' -and -not [string]::IsNullOrEmpty($product.TestFixtureRootVariable)) {
+          # The tests refuse to run without a fully qualified, existing, disposable fixture folder.
+          $fixtureRoot = "$testRoot-fixtures"
+          [IO.Directory]::CreateDirectory($fixtureRoot) | Out-Null
+          $stepEnvironment[$product.TestFixtureRootVariable] = $fixtureRoot
+        }
         $run = Invoke-BoltOnReleaseProcess -FilePath 'dotnet' -ArgumentList $steps[$name] -WorkingDirectory $sourceFull -Environment $stepEnvironment
         Set-Content -LiteralPath (Join-Path $prepareRoot "$name.log") -Value ($run.StdOut + $run.StdErr)
         $phases[$name] = [ordered]@{ arguments = $steps[$name]; exit = $run.ExitCode }

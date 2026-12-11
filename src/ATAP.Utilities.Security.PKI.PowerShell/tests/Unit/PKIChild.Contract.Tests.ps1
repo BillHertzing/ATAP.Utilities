@@ -93,9 +93,9 @@ Describe 'ATAP.Utilities.Security.PKI.PowerShell module contract' -Tag 'Unit' {
   }
 
   It 'contains no expression evaluation or direct console logging' {
-    # Documentation/** holds historical one-time ceremony records (PkiWithCrl/StepRecords), not module code,
-    # and is not packaged; scan only the module's code.
-    $documentationPrefix = (Join-Path $script:ModuleRoot 'Documentation') + [IO.Path]::DirectorySeparatorChar
+    # Documentation/PkiWithCrl/** holds the design record and historical one-time ceremony records
+    # (StepRecords), not module code, and is not packaged; scan everything else, including shipped Documentation.
+    $documentationPrefix = (Join-Path $script:ModuleRoot 'Documentation' 'PkiWithCrl') + [IO.Path]::DirectorySeparatorChar
     $moduleCodeFiles = Get-ChildItem -LiteralPath $script:ModuleRoot -Filter '*.ps1' -Recurse |
       Where-Object { -not $_.FullName.StartsWith($documentationPrefix, [StringComparison]::OrdinalIgnoreCase) }
     $moduleCodeFiles | Should -Not -BeNullOrEmpty

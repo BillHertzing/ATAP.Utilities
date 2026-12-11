@@ -390,19 +390,27 @@ Task BuildManifest {
 # ---------------------------------------------------------------------------
 Task StageContent BuildPSM1, BuildManifest, {
   $moduleContentDirectories = @('scripts', 'Resources', 'Documentation', 'Profiles', 'CertificateRequestConfigurations', 'schemas')
-  # Per-module payload folders that stay in source but never ship. The PKI module's Documentation holds
-  # historical one-time ceremony records (Documentation/PkiWithCrl/StepRecords), not module code.
-  $moduleContentExclusions = @{ 'ATAP.Utilities.Security.PKI.PowerShell' = @('Documentation') }
-  $excludedContentDirectories = @()
+  # Per-module payload paths (relative to the module root) that stay in source but never ship. A top-level
+  # name drops the whole folder; a nested path drops only that subtree from the staged copy. The PKI module
+  # ships Documentation/PKIForNewOrg.md but not Documentation/PkiWithCrl, which holds the design record and
+  # the historical one-time ceremony records (StepRecords), not module code.
+  $moduleContentExclusions = @{ 'ATAP.Utilities.Security.PKI.PowerShell' = @('Documentation/PkiWithCrl') }
+  $excludedContentPaths = @()
   if (-not [string]::IsNullOrWhiteSpace($script:ModuleName) -and $moduleContentExclusions.ContainsKey($script:ModuleName)) {
-    $excludedContentDirectories = @($moduleContentExclusions[$script:ModuleName])
+    $excludedContentPaths = @($moduleContentExclusions[$script:ModuleName])
   }
   foreach ($contentDirectoryName in $moduleContentDirectories) {
-    if ($contentDirectoryName -in $excludedContentDirectories) { continue }
+    if ($contentDirectoryName -in $excludedContentPaths) { continue }
     $sourceContentDirectory = Join-Path $script:ModuleRoot $contentDirectoryName
     if (Test-Path -LiteralPath $sourceContentDirectory -PathType Container) {
       Copy-Item -LiteralPath $sourceContentDirectory -Destination $script:PackageSrcDir `
         -Recurse -Force -ErrorAction Stop
+    }
+  }
+  foreach ($excludedContentPath in @($excludedContentPaths | Where-Object { $_ -match '[\\/]' })) {
+    $stagedExcludedPath = Join-Path $script:PackageSrcDir $excludedContentPath
+    if (Test-Path -LiteralPath $stagedExcludedPath) {
+      Remove-Item -LiteralPath $stagedExcludedPath -Recurse -Force -ErrorAction Stop
     }
   }
 

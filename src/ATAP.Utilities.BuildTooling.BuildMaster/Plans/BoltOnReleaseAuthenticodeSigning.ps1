@@ -207,6 +207,51 @@ function Assert-BoltOnReleaseStageAllowed {
   return $position
 }
 
+function Assert-BoltOnReleaseVersionTier {
+  <#
+  .SYNOPSIS
+    Throws unless the product's version.json names this release version and a ceiling tier equal to CeilingTier.
+  .DESCRIPTION
+    Bill's decision of 2026-12-11: the committed version.json of a BoltOn carries a top-level string
+    property "atapCeilingTier", the highest tier that version may be released to. The atap prefix keeps
+    it clear of Nerdbank.GitVersioning's own keys. A release is refused when the file or the property is
+    missing, when the value is not a releasable tier name (exact case; a held tier such as Production is
+    never valid), when it differs from the release variable CeilingTier, or when the file's "version"
+    differs from ReleaseVersion.
+  .PARAMETER VersionJsonPath
+    The version.json beside the product's project, in the tagged source.
+  .PARAMETER CeilingTier
+    The release variable CeilingTier.
+  .PARAMETER ReleaseVersion
+    The release variable ReleaseVersion.
+  .OUTPUTS
+    System.String. The tier named by version.json.
+  .EXAMPLE
+    Assert-BoltOnReleaseVersionTier -VersionJsonPath D:\src\Product\version.json -CeilingTier QA -ReleaseVersion 0.1.10
+  #>
+  [CmdletBinding()]
+  [OutputType([string])]
+  param(
+    [Parameter(Mandatory)][string]$VersionJsonPath,
+    [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier,
+    [Parameter(Mandatory)][AllowEmptyString()][string]$ReleaseVersion
+  )
+  if (-not (Test-Path -LiteralPath $VersionJsonPath -PathType Leaf)) { throw "version.json '$VersionJsonPath' is missing; it must name the release ceiling tier." }
+  try { $document = Get-Content -LiteralPath $VersionJsonPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
+  catch { throw "version.json '$VersionJsonPath' cannot be read as JSON: $($_.Exception.Message)" }
+  if ($document -isnot [Collections.IDictionary]) { throw "version.json '$VersionJsonPath' is not a JSON object." }
+  $names = @($document.Keys | Where-Object { $_ -ceq 'atapCeilingTier' })
+  if ($names.Count -ne 1) { throw "version.json '$VersionJsonPath' has no ""atapCeilingTier"" property (exact case). Add the highest tier this version may be released to." }
+  $tier = $document['atapCeilingTier']
+  $held = @(Get-BoltOnReleaseHeldTiers)
+  $tiers = @(Get-BoltOnReleaseTiers | Where-Object { $held -cnotcontains $_ })
+  if ($tier -isnot [string] -or $tiers -cnotcontains $tier) { throw "version.json '$VersionJsonPath' names atapCeilingTier '$tier', which is not one of: $($tiers -join ', ')." }
+  if ($tier -cne $CeilingTier) { throw "version.json names atapCeilingTier '$tier' but the release variable CeilingTier is '$CeilingTier'. They must be equal." }
+  $version = $document['version']
+  if ($version -isnot [string] -or $version -cne $ReleaseVersion) { throw "version.json names version '$version' but the release variable ReleaseVersion is '$ReleaseVersion'. They must be equal." }
+  return $tier
+}
+
 function Get-BoltOnReleaseTimestampPolicy {
   <#
   .SYNOPSIS

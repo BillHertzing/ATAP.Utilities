@@ -493,6 +493,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     if ($Stage -ceq 'Prepare') {
       if (Test-Path -LiteralPath $releaseRoot) { throw "Release evidence '$releaseRoot' already exists; a build prepares once." }
       $commit = Get-SourceIdentity
+      $versionTier = Assert-BoltOnReleaseVersionTier -VersionJsonPath (Join-Path $sourceFull (Join-Path (Split-Path -Parent $product.ProjectPath) 'version.json')) -CeilingTier $CeilingTier -ReleaseVersion $ReleaseVersion
       $nuGetLockFilePath = Join-Path $sourceFull $product.NuGetLockFile
       foreach ($required in @($nuGetLockFilePath, $NuGetConfigPath)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Build input '$required' is missing." }
@@ -583,7 +584,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       }
       $request = [ordered]@{
         documentType = 'BoltOnReleaseApprovalRequest'; schemaVersion = 1
-        productId = $ProductId; releaseVersion = $ReleaseVersion; ceilingTier = $CeilingTier
+        productId = $ProductId; releaseVersion = $ReleaseVersion; ceilingTier = $CeilingTier; versionJsonTier = $versionTier
         sourceRepository = $product.Repository; sourceCommit = $commit; sourceTag = $SourceTag; branch = $Branch
         informationalVersion = $facts.InformationalVersion; entryMvid = $facts.Mvid
         signer = [ordered]@{ owner = $product.Owner; thumbprint = $signer.Thumbprint; leafSha256 = $signer.LeafSha256; identity = "$env:USERDOMAIN\$env:USERNAME" }
@@ -598,7 +599,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         "# Approval request: $ProductId $ReleaseVersion", '',
         "- BuildMaster: application $ApplicationName, build $BuildNumber (id $BuildMasterBuildId)",
         "- Source: $($product.Repository) commit $commit, tag $SourceTag", "- Build version: $($facts.InformationalVersion)",
-        "- Highest tier this approval covers: **$CeilingTier**", "- Signer: $($product.Owner) leaf $($signer.Thumbprint), as $env:USERDOMAIN\$env:USERNAME",
+        "- Highest tier this approval covers: **$CeilingTier** (version.json atapCeilingTier: $versionTier)", "- Signer: $($product.Owner) leaf $($signer.Thumbprint), as $env:USERDOMAIN\$env:USERNAME",
         "- Files to sign: $($product.SignedFiles -join ', ')", "- Payload files: $($inventory.Count)",
         "- Tests: $(if ($tests) { "$($tests.passed) passed, $($tests.failed) failed, $($tests.notExecuted) not run, of $($tests.total)" } else { 'none configured' })",
         "- Request file: $($requestFact.path)", "- Request SHA-256: $($requestFact.sha256)", '',

@@ -90,6 +90,54 @@ Describe 'BoltOn release boundary' {
     { Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier $Ceiling } | Should -Throw $Message
   }
 
+  It 'accepts a version.json whose atapCeilingTier and version equal the release variables (<Tier>)' -ForEach @(
+    @{ Tier = 'Experimental' }
+    @{ Tier = 'QA' }
+  ) {
+    $path = Join-Path $TestDrive "ok-$Tier\version.json"
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+    Set-Content -LiteralPath $path -Value (@{ version = '0.1.10'; atapCeilingTier = $Tier } | ConvertTo-Json) -Encoding utf8NoBOM
+    Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier $Tier -ReleaseVersion '0.1.10' | Should -BeExactly $Tier
+  }
+
+  It 'refuses version.json: <Case>' -ForEach @(
+    @{ Case = 'no tier property'; Json = '{ "version": "0.1.10" }'; Ceiling = 'QA'; Message = '*has no "atapCeilingTier" property*' }
+    @{ Case = 'property in another case'; Json = '{ "version": "0.1.10", "AtapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*has no "atapCeilingTier" property*' }
+    @{ Case = 'plain tier property only'; Json = '{ "version": "0.1.10", "tier": "QA" }'; Ceiling = 'QA'; Message = '*has no "atapCeilingTier" property*' }
+    @{ Case = 'empty tier'; Json = '{ "version": "0.1.10", "atapCeilingTier": "" }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'tier in another case'; Json = '{ "version": "0.1.10", "atapCeilingTier": "qa" }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'unknown tier'; Json = '{ "version": "0.1.10", "atapCeilingTier": "Stable" }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'tier is not a string'; Json = '{ "version": "0.1.10", "atapCeilingTier": 4 }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'Production, even with a Production ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "Production" }'; Ceiling = 'Production'; Message = '*is not one of*' }
+    @{ Case = 'tier below the ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "Experimental" }'; Ceiling = 'QA'; Message = '*CeilingTier is*They must be equal*' }
+    @{ Case = 'tier above the ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "QA" }'; Ceiling = 'Experimental'; Message = '*CeilingTier is*They must be equal*' }
+    @{ Case = 'empty ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "QA" }'; Ceiling = ''; Message = '*CeilingTier is*They must be equal*' }
+    @{ Case = 'another version'; Json = '{ "version": "0.1.9", "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'version with a suffix'; Json = '{ "version": "0.1.10-beta", "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'no version'; Json = '{ "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'not JSON'; Json = 'atapCeilingTier: QA'; Ceiling = 'QA'; Message = '*cannot be read as JSON*' }
+    @{ Case = 'not an object'; Json = '[ "QA" ]'; Ceiling = 'QA'; Message = '*not a JSON object*' }
+  ) {
+    $path = Join-Path $TestDrive "bad-$([guid]::NewGuid().ToString('N'))\version.json"
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+    Set-Content -LiteralPath $path -Value $Json -Encoding utf8NoBOM
+    { Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier $Ceiling -ReleaseVersion '0.1.10' } | Should -Throw $Message
+  }
+
+  It 'refuses a missing version.json' {
+    { Assert-BoltOnReleaseVersionTier -VersionJsonPath (Join-Path $TestDrive 'absent\version.json') -CeilingTier 'QA' -ReleaseVersion '0.1.10' } | Should -Throw '*is missing*'
+  }
+
+  It 'has the runner check version.json in Prepare, after the ceiling check and before any build' {
+    $runner = Get-Content -LiteralPath (Join-Path $script:Plans 'Invoke-BoltOnReleaseBuildMasterStage.ps1') -Raw
+    $check = $runner.IndexOf('Assert-BoltOnReleaseVersionTier -VersionJsonPath')
+    $check | Should -BeGreaterThan $runner.IndexOf("Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier")
+    $check | Should -BeGreaterThan $runner.IndexOf("if (`$Stage -ceq 'Prepare') {")
+    $check | Should -BeLessThan $runner.IndexOf('[IO.Directory]::CreateDirectory($prepareRoot)')
+    $runner | Should -Match "'version\.json'\)\) -CeilingTier \`$CeilingTier -ReleaseVersion \`$ReleaseVersion"
+    $runner | Should -Match 'versionJsonTier = \$versionTier'
+  }
+
   It 'keeps Production held' {
     Get-BoltOnReleaseHeldTiers | Should -Contain 'Production'
   }

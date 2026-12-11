@@ -303,6 +303,32 @@ Describe 'Invoke-ApplicationBuildMasterStage fails closed before any compile' {
     { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw -ExpectedMessage '*does not match DatabaseEvidenceSha256*'
   }
 
+  It 'still requires database evidence for AceOutpost 0.1.30' {
+    $params = $script:common.Clone(); $params.ReleaseVersion = '0.1.30+abcdef1234'; $params.DatabaseEvidencePath = ''; $params.DatabaseEvidenceSha256 = ''
+    { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw -ExpectedMessage '*DatabaseEvidencePath is required*'
+  }
+
+  It 'refuses database evidence supplied for AceOutpost <Release>' -ForEach @(
+    @{ Release = '0.1.31+abcdef1234' }, @{ Release = '0.1.32' }, @{ Release = '0.2.0' }
+  ) {
+    $params = $script:common.Clone(); $params.ReleaseVersion = $Release
+    { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw -ExpectedMessage '*takes no Production ATAPUtilities database evidence*'
+  }
+
+  It 'refuses a lone database evidence hash for AceOutpost 0.1.31' {
+    $params = $script:common.Clone(); $params.ReleaseVersion = '0.1.31+abcdef1234'; $params.DatabaseEvidencePath = ''
+    { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw -ExpectedMessage '*takes no Production ATAPUtilities database evidence*'
+  }
+
+  It 'passes the evidence gate for AceOutpost 0.1.31 with no database evidence' {
+    $params = $script:common.Clone(); $params.ReleaseVersion = '0.1.31+abcdef1234'; $params.DatabaseEvidencePath = ''; $params.DatabaseEvidenceSha256 = ''
+    $message = ''
+    try { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } catch { $message = $_.Exception.Message }
+    # A later gate may still stop this fixture; the evidence gate must not be the one that does.
+    $message | Should -Not -BeLike '*DatabaseEvidence*'
+    $message | Should -Not -BeLike '*database evidence*'
+  }
+
   It 'refuses an unversioned or malformed release version' {
     $params = $script:common.Clone(); $params.ReleaseVersion = '0.1.3-beta'
     { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw

@@ -174,6 +174,23 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     $contract.SignedFiles.Count | Should -Be (6 + $Count)
   }
 
+  It 'retires the Production SQL evidence for AceOutpost <Version>: <Retired>' -ForEach @(
+    @{ Version = '0.1.18'; Retired = $false }
+    @{ Version = '0.1.29'; Retired = $false }
+    @{ Version = '0.1.30+abcdef1234'; Retired = $false }
+    @{ Version = '0.1.31'; Retired = $true }
+    @{ Version = '0.1.31+be444f2'; Retired = $true }
+    @{ Version = '0.1.100'; Retired = $true }
+    @{ Version = '0.2.0'; Retired = $true }
+    @{ Version = '1.0.0'; Retired = $true }
+  ) {
+    Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement -ReleaseVersion $Version | Should -Be $Retired
+  }
+
+  It 'refuses a malformed version for the SQL evidence retirement test' {
+    { Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement -ReleaseVersion '0.1.31-beta' } | Should -Throw
+  }
+
   It 'describes AceCommander as a hosted web application bundled by the BuildTooling function' {
     $c = Get-ApplicationReleaseAuthenticodeContract -ProductId 'AceCommander'
     $c.ArtifactKind | Should -Be 'HostedWebApplication'

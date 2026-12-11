@@ -250,7 +250,15 @@ function Invoke-ApplicationBuildMasterStage {
     # Repository-owned bundle entry points may require database release evidence that is not
     # part of the product-neutral BuildToolingFunction contract. Validate it before any
     # publish, compile, or signing work, then forward it only to the repository script.
-    if ($contract.BundleEntryPointKind -eq 'RepositoryScript') {
+    # Ace Outpost 0.1.31 and later take no such evidence (Core uses its SQLite host file); a supplied
+    # value is refused rather than silently ignored.
+    $sqlEvidenceRetired = $ProductId -ceq 'AceOutpost' -and
+      (Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement -ReleaseVersion $ReleaseVersion)
+    if ($contract.BundleEntryPointKind -eq 'RepositoryScript' -and $sqlEvidenceRetired) {
+      if (-not [string]::IsNullOrWhiteSpace($DatabaseEvidencePath) -or -not [string]::IsNullOrWhiteSpace($DatabaseEvidenceSha256)) {
+        throw "AceOutpost $ReleaseVersion takes no Production ATAPUtilities database evidence (retired from 0.1.31: Core uses its SQLite host file). Leave DatabaseEvidencePath and DatabaseEvidenceSha256 empty."
+      }
+    } elseif ($contract.BundleEntryPointKind -eq 'RepositoryScript') {
       if ([string]::IsNullOrWhiteSpace($DatabaseEvidencePath)) {
         throw "DatabaseEvidencePath is required for product '$ProductId'."
       }
@@ -514,8 +522,10 @@ function Invoke-ApplicationBuildMasterStage {
         if ($ProductId -eq 'AceOutpost') {
           $bundleParameters.EvidencePath = Join-Path $sourceEvidence 'bundle'
         }
-        $bundleParameters.DatabaseEvidencePath = $DatabaseEvidencePath
-        $bundleParameters.DatabaseEvidenceSha256 = $DatabaseEvidenceSha256
+        if (-not $sqlEvidenceRetired) {
+          $bundleParameters.DatabaseEvidencePath = $DatabaseEvidencePath
+          $bundleParameters.DatabaseEvidenceSha256 = $DatabaseEvidenceSha256
+        }
         $bundleParameters.ApplicationProvenanceSha256 = (Get-FileHash -LiteralPath $provenancePath -Algorithm SHA256).Hash
         $bundleParameters.BuildUtc = [DateTime]::UtcNow.ToString('o')
         $bundleParameters.ExpectedSignerThumbprint = $signer

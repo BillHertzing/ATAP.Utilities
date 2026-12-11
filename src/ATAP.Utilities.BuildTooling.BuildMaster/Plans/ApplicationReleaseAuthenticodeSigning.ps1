@@ -70,6 +70,23 @@ function Test-ApplicationReleaseAceOutpostRegistrationCutover {
   return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 28))
 }
 
+function Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement {
+  # Ace Outpost releases from 0.1.31 keep Core's data in the SQLite host file, so they take no live Production
+  # ATAPUtilities SQL evidence (Bill, 2026-12-11: "Remove the requirement for Core 0.1.31 and later"). Earlier
+  # releases keep the V00150 evidence contract they were built under.
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z')]
+    [string]$ReleaseVersion
+  )
+
+  $major, $minor, $patch = (($ReleaseVersion -split '\+', 2)[0] -split '\.') |
+    ForEach-Object { [Numerics.BigInteger]::Parse($_) }
+  return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 31))
+}
+
 function Get-ApplicationReleaseAuthenticodeContract {
   <#
   .SYNOPSIS

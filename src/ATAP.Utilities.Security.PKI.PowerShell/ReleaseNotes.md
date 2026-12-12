@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.1.12
+
+- The package again includes `Documentation/PKIForNewOrg.md`. Only `Documentation/PkiWithCrl` (the design
+  record and the one-time step records) is left out of the package.
+- `Invoke-PkiCrlPublisher.C3.Tests.ps1` unloads every loaded copy of the module before importing it, so its
+  module-scoped mocks also work in promoted-tier test runs, where the packaged module is already loaded.
+- 0.1.11 was not released past the Development tier because of that test; 0.1.12 carries its functions.
+
 ## 0.1.11
 
 - The repeatable PKI-with-CRL step operations are now public functions, parameterized (no host

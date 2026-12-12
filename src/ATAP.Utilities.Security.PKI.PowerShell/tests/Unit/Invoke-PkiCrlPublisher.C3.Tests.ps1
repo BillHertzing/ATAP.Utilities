@@ -2,6 +2,9 @@ param([string] $FixtureRoot)
 
 BeforeAll {
   $moduleRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+  # Unload every copy first (for example the packaged module a promoted-tier run already imported);
+  # two same-named modules make Pester refuse the -ModuleName mocks below.
+  Get-Module -Name 'ATAP.Utilities.Security.PKI.PowerShell' -All | Remove-Module -Force -ErrorAction SilentlyContinue
   $script:c3Module = Import-Module (Join-Path $moduleRoot 'ATAP.Utilities.Security.PKI.PowerShell.psm1') -Force -PassThru -ErrorAction Stop -DisableNameChecking
   $script:publisher = Get-Command Invoke-PkiCrlPublisher -Module $script:c3Module.Name
   $script:fixtureBase = if ($FixtureRoot) { $FixtureRoot } else { $TestDrive }

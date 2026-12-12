@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.1.13
+
+- `Invoke-PkiIssuingCrlRenewal` also renews the CRLs of store-key CAs (the ATAP Consulting device
+  issuing CAs, whose keys are non-exportable CNG keys in `LocalMachine\My`), so one evidenced
+  command covers every manual renewal until the scheduled publisher runs:
+  - `-IncludeStoreCa` adds the CAs in `Pki.StoreCas`; `-StoreCa` gives the entries instead;
+    `-StoreCaOnly` skips the issuing CAs.
+  - `-StoreCaCrlValidityDays` sets their nextUpdate separately (default: `-CrlValidityDays`, then
+    `Pki.IssuingCrlValidityDays`, then 30).
+  - Each store CA is signed with `New-PkiStoreCaCertificateRevocationList` (no passphrase, the key
+    never leaves CNG), then gets the same independent openssl check, staging rollback protection,
+    publication and evidence as an issuing CA. Results carry `Kind` (`Issuing` or `StoreCa`).
+- The issuing-CA behavior is unchanged.
 ## 0.1.12
 
 - The package again includes `Documentation/PKIForNewOrg.md`. Only `Documentation/PkiWithCrl` (the design

@@ -93,6 +93,8 @@ evidence root is a parameter; none has a default.
   configuration and public copy are present, chain to the root and match.
 - `Invoke-PkiIssuingCrlRenewal` - manual, evidenced CRL re-sign with independent checks, optional
   copy to staging and publication. Use it when the scheduled `Invoke-PkiCrlPublisher` cannot run.
+  Since 0.1.13 it also renews the store-key (device) CAs: `-IncludeStoreCa`, `-StoreCaOnly`,
+  `-StoreCa` and `-StoreCaCrlValidityDays`.
 - `Test-PkiCrlServer` - read-only check that the CRL server returns every published file
   unchanged and refuses bad requests.
 - `Test-PkiCrlServerBootStart` - read-only check that the CRL server task started at boot,

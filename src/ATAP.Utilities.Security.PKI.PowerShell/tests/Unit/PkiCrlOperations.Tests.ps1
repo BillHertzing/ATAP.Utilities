@@ -58,6 +58,29 @@ BeforeAll {
     }
   }
 
+  # Store-key CA seam (0.1.13): a throwaway in-memory RSA CA stands in for a CNG key in
+  # LocalMachine\My. The mock of New-PkiStoreCaCertificateRevocationList maps the thumbprint to the
+  # test CA and runs the real function with -IssuerCertificate, so signing, checks and state are real.
+  function script:New-TestStoreCa {
+    param([string] $Name = 'Test Device CA')
+    $rsa = [System.Security.Cryptography.RSA]::Create(3072)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$Name, O=ATAP Test", $rsa, 'SHA384', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $true, 0, $true))
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+        [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyCertSign -bor [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::CrlSign, $true))
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]::new($request.PublicKey, $false))
+    $request.CreateSelfSigned([datetimeoffset]::UtcNow.AddDays(-1), [datetimeoffset]::UtcNow.AddYears(2))
+  }
+  $script:RealStoreCrl = (Get-Command -Module $script:ModuleName -Name 'New-PkiStoreCaCertificateRevocationList').ScriptBlock
+  $script:StoreCaByThumbprint = @{}
+  function script:Register-StoreCaMock {
+    Mock -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList {
+      $issuer = $script:StoreCaByThumbprint[$CaThumbprint]
+      if ($null -eq $issuer) { throw "Certificate $CaThumbprint is not in LocalMachine\My." }
+      & $script:RealStoreCrl -IssuerCertificate $issuer -CaFileStem $CaFileStem -StatePath $StatePath -CrlValidityDays $CrlValidityDays -Confirm:$false
+    }
+  }
+
   function script:New-TestManifest {
     param([Parameter(Mandatory)] [string] $Tree, [Parameter(Mandatory)] [string] $Token, [Parameter(Mandatory)] [string] $Path)
     $files = @(Get-ChildItem -LiteralPath $Tree -Recurse -File -Force | ForEach-Object {
@@ -216,6 +239,153 @@ Describe 'Invoke-PkiIssuingCrlRenewal' -Tag 'Unit' -Skip:$script:openSslMissing 
 
   It 'refuses publication options without -Publish' {
     { Invoke-PkiIssuingCrlRenewal @script:Common -PublishPath $script:RPublish -WhatIf } | Should -Throw '*need -Publish*'
+  }
+
+  It 'renews the issuing CA and a store-key CA in one run with -StoreCa, the store CA falling back to -CrlValidityDays' {
+    Register-StoreCaMock
+    $storeCa = New-TestStoreCa -Name 'Combined Device CA'
+    try {
+      $script:StoreCaByThumbprint[$storeCa.Thumbprint] = $storeCa
+      $entry = @{ OrganizationToken = 'testorg'; CaFileStem = 'device-combined-r9-1'; Thumbprint = $storeCa.Thumbprint }
+      $r = @(Invoke-PkiIssuingCrlRenewal @script:Common -StoreCa $entry -CrlValidityDays 7 -Confirm:$false)
+      $r.Count | Should -Be 2
+      ($r | Where-Object Kind -EQ 'Issuing').Status | Should -Be 'Renewed'
+      $store = $r | Where-Object Kind -EQ 'StoreCa'
+      $store.Status | Should -Be 'Renewed'
+      $store.CrlPath | Should -Be (Join-Path $script:R.CaBase 'testorg\device-combined-r9-1\crl\device-combined-r9-1.crl')
+      ([datetime]$store.NextUpdate - [datetime]$store.ThisUpdate).TotalDays | Should -BeGreaterThan 6
+      ([datetime]$store.NextUpdate - [datetime]$store.ThisUpdate).TotalDays | Should -BeLessThan 8
+      Should -Invoke -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList -Times 1 -Exactly -ParameterFilter { $CrlValidityDays -eq 7 }
+    } finally { $storeCa.Dispose() }
+  }
+}
+
+Describe 'Invoke-PkiIssuingCrlRenewal store-key CAs (0.1.13)' -Tag 'Unit' -Skip:$script:openSslMissing {
+  BeforeAll {
+    $script:S = Join-Path $TestDrive 'store'
+    $script:SCaBase = Join-Path $script:S 'ca'
+    $script:SStaging = Join-Path $script:S 'staging'
+    $script:SPublish = Join-Path $script:S 'publish'
+    $script:SEvidence = Join-Path $script:S 'evidence'
+    $null = New-Item -ItemType Directory -Path $script:SCaBase, (Join-Path $script:SStaging 'consulting'), $script:SPublish -Force
+    $script:DeviceCa = New-TestStoreCa -Name 'Device Issuing CA R9-Production'
+    $script:StoreCaByThumbprint[$script:DeviceCa.Thumbprint] = $script:DeviceCa
+    $script:Entry = [PSCustomObject]@{ OrganizationToken = 'consulting'; CaFileStem = 'device-production-r9-1'; Thumbprint = $script:DeviceCa.Thumbprint }
+    $script:SCommon = @{ CaBasePath = $script:SCaBase; PublicStagingPath = $script:SStaging; EvidencePath = $script:SEvidence; StoreCaOnly = $true; StoreCa = $script:Entry }
+    $script:SState = Join-Path $script:SCaBase 'consulting\device-production-r9-1'
+    $script:SCrl = Join-Path $script:SState 'crl\device-production-r9-1.crl'
+  }
+
+  AfterAll {
+    if ($script:DeviceCa) { $script:DeviceCa.Dispose() }
+  }
+
+  BeforeEach {
+    Mock -ModuleName $script:ModuleName Resolve-PkiSetting { $null }
+    Mock -ModuleName $script:ModuleName Test-PkiIssuingCaReadiness { throw 'The issuing CAs must not be touched with -StoreCaOnly.' }
+    Register-StoreCaMock
+  }
+
+  It 'signs nothing and writes no evidence under -WhatIf' {
+    $r = Invoke-PkiIssuingCrlRenewal @script:SCommon -WhatIf
+    $r.Kind | Should -Be 'StoreCa'
+    $r.Status | Should -Be 'WouldSign'
+    $r.Thumbprint | Should -Be $script:DeviceCa.Thumbprint
+    $r.ReadinessFailures | Should -Contain 'No CRL yet.'
+    Test-Path -LiteralPath $script:SState | Should -BeFalse
+    Test-Path -LiteralPath $script:SEvidence | Should -BeFalse
+    Should -Invoke -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList -Times 0 -Exactly
+    Should -Invoke -ModuleName $script:ModuleName Test-PkiIssuingCaReadiness -Times 0 -Exactly
+  }
+
+  It 'signs with the store key, verifies, stages and publishes, honoring -StoreCaCrlValidityDays' {
+    $r = Invoke-PkiIssuingCrlRenewal @script:SCommon -StoreCaCrlValidityDays 7 -CopyToStaging -Publish -PublishPath $script:SPublish -Confirm:$false
+    $r.Status | Should -Be 'Renewed'
+    $r.Failures | Should -BeNullOrEmpty
+    $r.CrlNumberHex | Should -Be '1000'
+    $r.Checks.ModuleCheckValid | Should -BeTrue
+    $r.Checks.Der | Should -BeTrue
+    $r.Checks.OpenSslVerifies | Should -BeTrue
+    $r.Checks.ValidityAsRequested | Should -BeTrue
+    $r.Checks.StagedCopyMatches | Should -BeTrue
+    $r.Checks.Published | Should -BeTrue
+    $r.RevokedCount | Should -Be 0
+    ([datetime]$r.NextUpdate - [datetime]$r.ThisUpdate).TotalDays | Should -BeLessThan 8
+    (Get-FileHash -LiteralPath (Join-Path $script:SStaging 'consulting\device-production-r9-1.crl')).Hash | Should -Be $r.CrlSha256
+    (Get-FileHash -LiteralPath (Join-Path $script:SPublish 'pki\consulting\device-production-r9-1.crl')).Hash | Should -Be $r.CrlSha256
+    Test-Path -LiteralPath (Join-Path $script:SPublish 'pki\consulting\device-production-r9-1.crt') | Should -BeTrue
+    Should -Invoke -ModuleName $script:ModuleName New-PkiStoreCaCertificateRevocationList -Times 1 -Exactly -ParameterFilter {
+      $CaThumbprint -eq $script:DeviceCa.Thumbprint -and $StatePath -eq $script:SState -and $CrlValidityDays -eq 7
+    }
+  }
+
+  It 're-signs with a higher CRL number and records the previous one' {
+    $r = Invoke-PkiIssuingCrlRenewal @script:SCommon -CopyToStaging -Confirm:$false
+    $r.Status | Should -Be 'Renewed'
+    $r.PreviousCrlNumberHex | Should -Be '1000'
+    $r.CrlNumberHex | Should -Be '1001'
+    $r.Checks.NumberIncremented | Should -BeTrue
+    (Get-Content -LiteralPath (Join-Path $script:SState 'crlnumber') -Raw).Trim() | Should -Be '4097'
+  }
+
+  It 'defaults the store CA validity to 30 days when no validity and no setting is given' {
+    $r = Invoke-PkiIssuingCrlRenewal @script:SCommon -Confirm:$false
+    $r.Status | Should -Be 'Renewed'
+    ([datetime]$r.NextUpdate - [datetime]$r.ThisUpdate).TotalDays | Should -BeGreaterThan 29
+    ([datetime]$r.NextUpdate - [datetime]$r.ThisUpdate).TotalDays | Should -BeLessThan 31
+  }
+
+  It 'writes evidence marking the store-key run, each live run passing' {
+    $files = @(Get-ChildItem -LiteralPath $script:SEvidence -Filter 'PkiIssuingCrlRenewal-*.json')
+    $files.Count | Should -BeGreaterOrEqual 1
+    foreach ($f in $files) {
+      $json = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
+      $json.Passed | Should -BeTrue
+      $json.StoreCaOnly | Should -BeTrue
+      $json.Results[0].Kind | Should -Be 'StoreCa'
+    }
+  }
+
+  It 'refuses to replace a staged CRL with a higher CRL number (rollback protection)' {
+    $higherState = Join-Path $script:S 'higher-state'
+    Copy-Item -LiteralPath $script:SState -Destination $higherState -Recurse
+    Set-Content -LiteralPath (Join-Path $higherState 'crlnumber') -Value '9000' -NoNewline
+    $higher = & $script:RealStoreCrl -IssuerCertificate $script:DeviceCa -CaFileStem 'device-production-r9-1' -StatePath $higherState -Confirm:$false
+    $higher.IsValid | Should -BeTrue
+    Copy-Item -LiteralPath $higher.CrlPath -Destination (Join-Path $script:SStaging 'consulting\device-production-r9-1.crl') -Force
+    $r = Invoke-PkiIssuingCrlRenewal @script:SCommon -CopyToStaging -Confirm:$false
+    $r.Status | Should -Be 'Failed'
+    ($r.Failures -join ' ') | Should -Match 'Refusing to replace'
+    (Get-FileHash -LiteralPath (Join-Path $script:SStaging 'consulting\device-production-r9-1.crl')).Hash | Should -Be (Get-FileHash -LiteralPath $higher.CrlPath).Hash
+  }
+
+  It 'keeps renewing the other store CAs when one fails' {
+    $missing = [PSCustomObject]@{ OrganizationToken = 'consulting'; CaFileStem = 'device-missing-r9-1'; Thumbprint = ('AB' * 20) }
+    $r = @(Invoke-PkiIssuingCrlRenewal -CaBasePath $script:SCaBase -PublicStagingPath $script:SStaging -EvidencePath (Join-Path $script:S 'evidence-mixed') `
+        -StoreCaOnly -StoreCa $missing, $script:Entry -Confirm:$false)
+    $r.Count | Should -Be 2
+    ($r | Where-Object CaFileStem -EQ 'device-missing-r9-1').Status | Should -Be 'Failed'
+    (($r | Where-Object CaFileStem -EQ 'device-missing-r9-1').Failures -join ' ') | Should -Match 'not in LocalMachine'
+    ($r | Where-Object CaFileStem -EQ 'device-production-r9-1').Status | Should -Be 'Renewed'
+    $json = Get-ChildItem -LiteralPath (Join-Path $script:S 'evidence-mixed') -Filter 'PkiIssuingCrlRenewal-*.json' | Get-Content -Raw | ConvertFrom-Json
+    $json.Passed | Should -BeFalse
+  }
+
+  It 'reads the store CAs from Pki.StoreCas when -StoreCa is not given' {
+    Mock -ModuleName $script:ModuleName Resolve-PkiSetting -ParameterFilter { $Member -eq 'StoreCas' } { @(@{ OrganizationToken = 'consulting'; CaFileStem = 'device-production-r9-1'; Thumbprint = $script:DeviceCa.Thumbprint }) }
+    $r = Invoke-PkiIssuingCrlRenewal -CaBasePath $script:SCaBase -PublicStagingPath $script:SStaging -EvidencePath $script:SEvidence -StoreCaOnly -WhatIf
+    $r.Status | Should -Be 'WouldSign'
+    $r.CaFileStem | Should -Be 'device-production-r9-1'
+  }
+
+  It 'refuses <Case>' -ForEach @(
+    @{ Case = 'an empty Pki.StoreCas'; Splat = @{ StoreCaOnly = $true }; Message = '*Pki.StoreCas is empty*' }
+    @{ Case = 'a malformed thumbprint'; Splat = @{ StoreCaOnly = $true; StoreCa = @{ OrganizationToken = 'consulting'; CaFileStem = 'device-x-r9-1'; Thumbprint = 'ABC' } }; Message = '*40-hex Thumbprint*' }
+    @{ Case = 'an uppercase file stem'; Splat = @{ StoreCaOnly = $true; StoreCa = @{ OrganizationToken = 'consulting'; CaFileStem = 'Device-X'; Thumbprint = ('AB' * 20) } }; Message = '*lowercase tokens*' }
+    @{ Case = '-StoreCaCrlValidityDays without a store-key option'; Splat = @{ StoreCaCrlValidityDays = 7; Organization = @{ Token = 'x' } }; Message = '*needs -IncludeStoreCa*' }
+    @{ Case = '-StoreCaOnly with -Organization'; Splat = @{ StoreCaOnly = $true; Organization = @{ Token = 'x' } }; Message = '*do not also pass -Organization*' }
+  ) {
+    { Invoke-PkiIssuingCrlRenewal -CaBasePath $script:SCaBase -PublicStagingPath $script:SStaging -EvidencePath $script:SEvidence @Splat -WhatIf } | Should -Throw $Message
   }
 }
 

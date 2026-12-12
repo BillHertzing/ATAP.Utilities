@@ -337,8 +337,269 @@ function Get-ApplicationReleaseTimestampServerUri {
   [OutputType([uri])]
   param()
   # The same authority every shipped Ace release used; kept here so the stage cannot drift to a
-  # different TSA silently.
+  # different TSA silently. Since Core 0.1.32 it is called through SignTool's RFC 3161 switch
+  # (/tr ... /td SHA256), never as a legacy Authenticode timestamp server.
   return [uri]'http://timestamp.digicert.com'
+}
+
+function Get-ApplicationReleaseSignToolPins {
+  <#
+  .SYNOPSIS
+    Returns the approved signtool.exe product versions and their SHA-256 pins.
+  .DESCRIPTION
+    Same table as Ace Deployment\BoltOnRelease\Resolve-ApprovedSignTool.ps1 and
+    Get-BoltOnReleaseSignToolPins. An accident check: it stops a different or stale SignTool
+    being used, nothing more. Add a version only with its approval, in all three places.
+  .OUTPUTS
+    System.Collections.Hashtable from ProductVersion to SHA-256.
+  .EXAMPLE
+    (Get-ApplicationReleaseSignToolPins)['10.0.26100.9457']
+  #>
+  [CmdletBinding()]
+  [OutputType([hashtable])]
+  param()
+  return @{
+    '10.0.26100.9457' = '0D0189AF3356554A462C2A60D0D59F6006B68D743F5C0CC93C530B083706F075'
+    '10.0.28000.2957' = 'C8AC2561B1E75031EE864CCA3FB2B4CD06630E3EEA42D86AB80A573BCF8B9472'
+  }
+}
+
+function Resolve-ApplicationReleaseSignTool {
+  <#
+  .SYNOPSIS
+    Checks the given signtool.exe against the approved pins and returns what will run.
+  .DESCRIPTION
+    Fails closed, in order: the file is named signtool.exe and exists; its ProductVersion is in
+    the approved table; its SHA-256 equals that version's pin; its Authenticode status is Valid
+    with a Microsoft Corporation signer.
+  .PARAMETER SignToolPath
+    The signtool.exe the BuildMaster application variable names.
+  .OUTPUTS
+    PSCustomObject with Path, Version and Sha256.
+  .EXAMPLE
+    Resolve-ApplicationReleaseSignTool -SignToolPath $SignToolPath
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$SignToolPath)
+  if ([IO.Path]::GetFileName($SignToolPath) -cne 'signtool.exe' -or -not (Test-Path -LiteralPath $SignToolPath -PathType Leaf)) {
+    throw "SignToolPath '$SignToolPath' is not an existing signtool.exe."
+  }
+  $full = (Get-Item -LiteralPath $SignToolPath).FullName
+  $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($full).ProductVersion
+  $pin = if ($version) { (Get-ApplicationReleaseSignToolPins)[$version] }
+  if (-not $pin) { throw "SignTool $version at '$full' is not an approved version." }
+  $sha = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+  if ($sha -cne $pin) { throw "SignTool $version at '$full' has SHA-256 $sha, not its pin $pin." }
+  $signature = Get-AuthenticodeSignature -LiteralPath $full
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
+    throw "SignTool at '$full' is not Valid-signed by Microsoft Corporation ($($signature.Status))."
+  }
+  return [pscustomobject]@{ Path = $full; Version = $version; Sha256 = $sha }
+}
+
+function Get-ApplicationReleaseSignToolArguments {
+  <#
+  .SYNOPSIS
+    Returns the exact SignTool argument list for one file: SHA-256 digest, RFC 3161 timestamp.
+  .DESCRIPTION
+    The same form BoltOnRelease-5Stage and CSharpPackage-5Stage use. /tr with /td SHA256 asks
+    the pinned authority for an RFC 3161 token; the legacy /t switch (and PowerShell's
+    Set-AuthenticodeSignature -TimestampServer) writes a PKCS #9 countersignature instead,
+    which the AceOutpost Developer Installer refuses (Q17). The signer leaf is taken from the
+    machine store, where the admitted leaf and its key live.
+  .PARAMETER Thumbprint
+    SHA-1 thumbprint of the admitted leaf.
+  .PARAMETER Path
+    The file to sign.
+  .OUTPUTS
+    System.String[]
+  .EXAMPLE
+    Get-ApplicationReleaseSignToolArguments -Thumbprint $signer -Path $dll
+  #>
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param(
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{40}\z')][string]$Thumbprint,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Path
+  )
+  $tsa = (Get-ApplicationReleaseTimestampServerUri).OriginalString
+  return @('sign', '/sm', '/s', 'My', '/sha1', $Thumbprint, '/fd', 'SHA256', '/tr', $tsa, '/td', 'SHA256', '/v', $Path)
+}
+
+function Get-ApplicationReleasePeSignedCms {
+  <#
+  .SYNOPSIS
+    Returns the decoded PKCS #7 Authenticode signature embedded in a PE file.
+  .DESCRIPTION
+    Reads the PE certificate table and decodes its single WIN_CERTIFICATE entry. Throws when the
+    file is not a PE image, carries no embedded signature, or carries more than one entry.
+  .PARAMETER Path
+    The signed PE file.
+  .OUTPUTS
+    System.Security.Cryptography.Pkcs.SignedCms
+  .EXAMPLE
+    Get-ApplicationReleasePeSignedCms -Path $dll
+  #>
+  [CmdletBinding()]
+  [OutputType([System.Security.Cryptography.Pkcs.SignedCms])]
+  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Path)
+  $bytes = [IO.File]::ReadAllBytes($Path)
+  $name = [IO.Path]::GetFileName($Path)
+  if ($bytes.Length -lt 0x100 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "File '$name' is not a PE image." }
+  $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+  if ($pe -le 0 -or $pe + 24 + 240 -gt $bytes.Length -or [BitConverter]::ToUInt32($bytes, $pe) -ne 0x00004550) { throw "File '$name' is not a PE image." }
+  $optional = $pe + 24
+  $directories = switch ([BitConverter]::ToUInt16($bytes, $optional)) { 0x10B { $optional + 96 } 0x20B { $optional + 112 } default { throw "File '$name' has an unknown PE optional header." } }
+  $tableOffset = [long][BitConverter]::ToUInt32($bytes, $directories + 32)
+  $tableSize = [long][BitConverter]::ToUInt32($bytes, $directories + 36)
+  if ($tableSize -le 8 -or $tableOffset + $tableSize -gt $bytes.Length) { throw "File '$name' carries no embedded Authenticode signature." }
+  $length = [long][BitConverter]::ToUInt32($bytes, [int]$tableOffset)
+  $type = [BitConverter]::ToUInt16($bytes, [int]$tableOffset + 6)
+  if ($type -ne 2 -or $length -le 8 -or $length -gt $tableSize) { throw "File '$name' has an unexpected certificate-table entry." }
+  if ($tableSize - (($length + 7) -band -bnot 7) -ge 8) { throw "File '$name' carries more than one certificate-table entry." }
+  $pkcs = [byte[]]::new($length - 8)
+  [Array]::Copy($bytes, $tableOffset + 8, $pkcs, 0, $pkcs.Length)
+  $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new()
+  $cms.Decode($pkcs)
+  return $cms
+}
+
+function Test-ApplicationReleaseTimestampForm {
+  <#
+  .SYNOPSIS
+    Refuses any signature that is not one signer with exactly one RFC 3161 timestamp token.
+  .DESCRIPTION
+    The AceOutpost Developer Installer's admission policy (Q17) requires exactly one RFC 3161
+    token (unsigned attribute 1.3.6.1.4.1.311.3.3.1) and no counter-signers. Core 0.1.31 was
+    signed with a legacy PKCS #9 countersignature (1.2.840.113549.1.9.6) and could not be
+    admitted. This check runs on every signed file before anything is packed, so such output
+    never reaches a feed again. Any other unsigned attribute, including a nested signature
+    (1.3.6.1.4.1.311.2.4.1), is refused too. The token must decode and must verify against the
+    signer's signature.
+  .PARAMETER SignedCms
+    The decoded Authenticode signature.
+  .PARAMETER Name
+    The file name, for messages.
+  .OUTPUTS
+    PSCustomObject with GenTimeUtc, TimestampSignerThumbprint and TimestampSignerSubject.
+  .EXAMPLE
+    Test-ApplicationReleaseTimestampForm -SignedCms (Get-ApplicationReleasePeSignedCms -Path $dll) -Name 'x.dll'
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param(
+    [Parameter(Mandatory)][System.Security.Cryptography.Pkcs.SignedCms]$SignedCms,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Name
+  )
+  if ($SignedCms.SignerInfos.Count -ne 1) { throw "File '$Name' has $($SignedCms.SignerInfos.Count) signers; exactly one is required." }
+  $signerInfo = $SignedCms.SignerInfos[0]
+  $legacy = @($signerInfo.UnsignedAttributes | Where-Object { $_.Oid.Value -ceq '1.2.840.113549.1.9.6' })
+  if ($legacy.Count -gt 0 -or $signerInfo.CounterSignerInfos.Count -gt 0) {
+    throw "File '$Name' carries a legacy PKCS #9 countersignature timestamp (signtool /t). An RFC 3161 token (/tr ... /td SHA256) is required."
+  }
+  $tokens = [Collections.Generic.List[byte[]]]::new()
+  foreach ($attribute in $signerInfo.UnsignedAttributes) {
+    if ($attribute.Oid.Value -cne '1.3.6.1.4.1.311.3.3.1') { throw "File '$Name' carries an unexpected unsigned attribute $($attribute.Oid.Value)." }
+    foreach ($value in $attribute.Values) { $tokens.Add($value.RawData) }
+  }
+  if ($tokens.Count -ne 1) { throw "File '$Name' carries $($tokens.Count) RFC 3161 timestamp tokens; exactly one is required." }
+  $token = $null
+  $read = 0
+  if (-not [System.Security.Cryptography.Pkcs.Rfc3161TimestampToken]::TryDecode([ReadOnlyMemory[byte]]::new($tokens[0]), [ref]$token, [ref]$read) -or $read -ne $tokens[0].Length) {
+    throw "File '$Name' has an RFC 3161 token that does not decode."
+  }
+  $tsaCertificate = $null
+  if (-not $token.VerifySignatureForSignerInfo($signerInfo, [ref]$tsaCertificate)) {
+    throw "File '$Name' has an RFC 3161 token that does not verify against its signature."
+  }
+  return [pscustomobject]@{
+    GenTimeUtc                = $token.TokenInfo.Timestamp.UtcDateTime
+    TimestampSignerThumbprint = $tsaCertificate.Thumbprint
+    TimestampSignerSubject    = $tsaCertificate.Subject
+  }
+}
+
+function Assert-ApplicationReleaseSignedFile {
+  <#
+  .SYNOPSIS
+    Post-sign check of one file: Valid, signed by the admitted leaf, one RFC 3161 token, no countersignature.
+  .PARAMETER Path
+    The signed file.
+  .PARAMETER ExpectedSignerThumbprint
+    The admitted leaf.
+  .OUTPUTS
+    PSCustomObject with Name, Sha256, SignerThumbprint, TimestampThumbprint and TimestampGenTimeUtc.
+  .EXAMPLE
+    Assert-ApplicationReleaseSignedFile -Path $dll -ExpectedSignerThumbprint $signer
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Path,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{40}\z')][string]$ExpectedSignerThumbprint
+  )
+  $name = [IO.Path]::GetFileName($Path)
+  $verified = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($verified.Status -ne 'Valid' -or $verified.SignerCertificate.Thumbprint -cne $ExpectedSignerThumbprint) {
+    throw "Post-sign check failed for '$name': status $($verified.Status), signer $($verified.SignerCertificate.Thumbprint)."
+  }
+  $form = Test-ApplicationReleaseTimestampForm -SignedCms (Get-ApplicationReleasePeSignedCms -Path $Path) -Name $name
+  return [pscustomobject]@{
+    Name                = $name
+    Sha256              = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    SignerThumbprint    = $verified.SignerCertificate.Thumbprint
+    TimestampThumbprint = $form.TimestampSignerThumbprint
+    TimestampGenTimeUtc = $form.GenTimeUtc
+  }
+}
+
+function Invoke-ApplicationReleaseSignTool {
+  <#
+  .SYNOPSIS
+    Signs each file with one SignTool run (RFC 3161 timestamp), then checks it.
+  .DESCRIPTION
+    One attempt per file; a non-zero exit or a failed post-sign check throws, and the signed
+    tree is then discarded by the caller (correct forward with a new build). Both output
+    streams are drained before the wait (R-34).
+  .PARAMETER SignTool
+    The object Resolve-ApplicationReleaseSignTool returned.
+  .PARAMETER Thumbprint
+    The admitted leaf.
+  .PARAMETER FilePath
+    The allowlisted files to sign, in place.
+  .OUTPUTS
+    PSCustomObject with SignedCount and Files (from Assert-ApplicationReleaseSignedFile, plus SignToolExit).
+  .EXAMPLE
+    Invoke-ApplicationReleaseSignTool -SignTool $tool -Thumbprint $signer -FilePath $paths
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param(
+    [Parameter(Mandatory)][pscustomobject]$SignTool,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{40}\z')][string]$Thumbprint,
+    [Parameter(Mandatory)][string[]]$FilePath
+  )
+  $files = foreach ($path in $FilePath) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "File to sign does not exist: '$path'." }
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $SignTool.Path
+    foreach ($argument in (Get-ApplicationReleaseSignToolArguments -Thumbprint $Thumbprint -Path $path)) { $startInfo.ArgumentList.Add($argument) }
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($startInfo)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) {
+      throw "SignTool exited $($process.ExitCode) for '$([IO.Path]::GetFileName($path))': $($stdout.Result) $($stderr.Result)"
+    }
+    $checked = Assert-ApplicationReleaseSignedFile -Path $path -ExpectedSignerThumbprint $Thumbprint
+    $checked | Add-Member -NotePropertyName SignToolExit -NotePropertyValue $process.ExitCode -PassThru
+  }
+  $files = @($files)
+  return [pscustomobject]@{ SignedCount = $files.Count; Files = $files }
 }
 
 function Get-ApplicationReleaseSignedFileContract {

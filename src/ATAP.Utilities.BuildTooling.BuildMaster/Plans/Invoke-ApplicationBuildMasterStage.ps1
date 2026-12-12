@@ -26,6 +26,7 @@ param(
   [string]$ProGetApiKeySecretName,
   [string]$CodeSigningCertificateThumbprint,
   [string]$TimestampServerUri,
+  [string]$SignToolPath,
   [string]$ReleaseNotes,
   [string]$ExpectedTestsPassed,
   [string]$ConversationId,
@@ -106,6 +107,10 @@ function Invoke-ApplicationBuildMasterStage {
     Git tag that peels exactly to the Ace worktree HEAD, e.g. AceOutpost/v0.1.3+abcdef1.
   .PARAMETER CodeSigningCertificateThumbprint
     Signer leaf from the BuildMaster application variable; refused unless admitted for this host.
+  .PARAMETER SignToolPath
+    signtool.exe named by the BuildMaster application variable SignToolPath. Its version and SHA-256
+    must match an approved pin (Resolve-ApplicationReleaseSignTool); checked before any compile.
+    Signing uses SignTool's RFC 3161 form (/tr ... /td SHA256), never a legacy countersignature.
   .PARAMETER EvidenceRoot
     Stage evidence root under _generated. Empty derives <ATAP.Utilities worktree>\_generated\SprintNNNN\ApplicationBuild\<ProductId>
     from the sprint number in the ATAP.Utilities worktree folder name; a non-sprint checkout must pass it explicitly.
@@ -141,6 +146,7 @@ function Invoke-ApplicationBuildMasterStage {
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProGetApiKeySecretName,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CodeSigningCertificateThumbprint,
     [AllowEmptyString()][string]$TimestampServerUri = '',
+    [AllowEmptyString()][string]$SignToolPath = '',
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ReleaseNotes,
     [Parameter(Mandatory)][ValidateRange(1, [int]::MaxValue)][int]$ExpectedTestsPassed,
     [Parameter(Mandatory)][ValidatePattern('\A(?-i:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z')][string]$ConversationId,
@@ -171,7 +177,6 @@ function Invoke-ApplicationBuildMasterStage {
     # runner, never from an installed module, so the boundary that ships with the plan is the
     # boundary that runs.
     . (Join-Path $plansRoot 'ApplicationReleaseAuthenticodeSigning.ps1')
-    . (Join-Path $buildToolingRoot 'src\ATAP.Utilities.BuildTooling.ProGet.PowerShell\public\Set-AuthenticodeFileSignature.ps1')
     if (-not (Get-Command -Name Get-SecretATAP -ErrorAction SilentlyContinue)) {
       . (Join-Path $buildToolingRoot 'src\ATAP.Utilities.BuildTooling.Secrets.PowerShell\public\Get-SecretATAP.ps1')
     }
@@ -281,6 +286,10 @@ function Invoke-ApplicationBuildMasterStage {
     if ($tsa.AbsoluteUri -cne (Get-ApplicationReleaseTimestampServerUri).AbsoluteUri) {
       throw "Timestamp authority '$($tsa.AbsoluteUri)' is not the pinned authority '$((Get-ApplicationReleaseTimestampServerUri).AbsoluteUri)'."
     }
+    # Core 0.1.32: sign with the approved SignTool and an RFC 3161 timestamp. The PowerShell signing
+    # cmdlet writes a legacy countersignature, which the Installer refuses. Checked here, before any compile.
+    if ([string]::IsNullOrWhiteSpace($SignToolPath)) { throw 'SignToolPath is required: the approved signtool.exe that applies the RFC 3161 timestamp.' }
+    $signTool = Resolve-ApplicationReleaseSignTool -SignToolPath $SignToolPath
 
     # Task 16.78: no sprint literals. Defaults derive from the sprint worktree folder names
     # (<Repo>-wt-<n>-Sprint-<NNNN>-...); any other checkout must pass the value explicitly.
@@ -368,17 +377,15 @@ function Invoke-ApplicationBuildMasterStage {
       Copy-Item -Path (Join-Path $publishRoot '*') -Destination $signedRoot -Recurse -Force
       $toSign = Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot -ReleaseVersion $ReleaseVersion
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($toSign.Count) owned files as '$signer' ($env:USERNAME)."
-      $signing = Set-AuthenticodeFileSignature -FilePath @($toSign.Path) -CertificateThumbprint $signer -TimestampServerUri $tsa -ExpectedSignerThumbprint $signer -Confirm:$false
+      $signing = Invoke-ApplicationReleaseSignTool -SignTool $signTool -Thumbprint $signer -FilePath @($toSign.Path)
       if ($signing.SignedCount -ne $toSign.Count) { throw "Signed $($signing.SignedCount) of $($toSign.Count) allowlisted files." }
       $signedNames = @($signing.Files | ForEach-Object { $_.Name })
       if ($signedNames.Count -ne $toSign.Count -or @($toSign.Name | Where-Object { $signedNames -cnotcontains $_ }).Count) {
         throw 'The signing receipt does not match the exact owned binary set.'
       }
       # Independent re-verification of every file in the signed tree that we own.
-      foreach ($f in $toSign) {
-        $v = Get-AuthenticodeSignature -FilePath $f.Path
-        if ($v.Status -ne 'Valid' -or $v.SignerCertificate.Thumbprint -cne $signer -or $null -eq $v.TimeStamperCertificate) { throw "Post-sign check failed for '$($f.Name)'." }
-      }
+      # Every owned file must carry exactly one RFC 3161 token and no legacy countersignature.
+      foreach ($f in $toSign) { $null = Assert-ApplicationReleaseSignedFile -Path $f.Path -ExpectedSignerThumbprint $signer }
       $inventory = @(Get-ChildItem -LiteralPath $signedRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
         [ordered]@{ path = [IO.Path]::GetRelativePath($signedRoot, $_.FullName).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
       })
@@ -387,7 +394,8 @@ function Invoke-ApplicationBuildMasterStage {
       $signaturesPath = Join-Path $buildEvidence 'signatures.json'
       $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
         schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
-        files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true } })
+        files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true; timestampForm = 'RFC3161'; timestampGenTimeUtc = $_.TimestampGenTimeUtc.ToString('o') } })
+        signTool = [ordered]@{ path = $signTool.Path; version = $signTool.Version; sha256 = $signTool.Sha256 }
       })
     }
     if (-not $verifyDatabaseBeforeSigning) { . $signRelease }

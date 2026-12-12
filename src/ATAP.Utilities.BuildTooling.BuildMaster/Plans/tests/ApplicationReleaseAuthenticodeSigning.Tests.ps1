@@ -450,3 +450,97 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     $text | Should -Not -Match 'Get-SecretATAP'
   }
 }
+
+# Core 0.1.32: RFC 3161 timestamps only. Core 0.1.31 was signed through Set-AuthenticodeSignature
+# -TimestampServer, which writes a legacy PKCS #9 countersignature the Developer Installer refuses (Q17).
+# Host-only evidence: the released 0.1.31 owned file and the approved SignTool copy, where present.
+$script:Core0131Legacy = 'D:\ATAPArtifacts\dotnet\Ace\sprint0017-ace\bm21687-23256\signed\AceOutpost\AceOutpost.Database.Sqlite.dll'
+$script:Core0131Present = Test-Path -LiteralPath $script:Core0131Legacy -PathType Leaf
+$script:ApprovedSignTool = 'D:\ATAPArtifacts\AgentWork\Sprint0017\BoltOnFoundationRelease-20261128\SignTool\signtool.exe'
+$script:ApprovedSignToolPresent = Test-Path -LiteralPath $script:ApprovedSignTool -PathType Leaf
+
+Describe 'Application release signing uses RFC 3161 and refuses a legacy countersignature' {
+  BeforeAll {
+    # pwsh.exe carries an embedded Microsoft signature with one RFC 3161 token on every Windows host.
+    $script:RfcFile = Join-Path $PSHOME 'pwsh.exe'
+    function New-MutatedCms {
+      param([scriptblock]$Change)
+      $cms = Get-ApplicationReleasePeSignedCms -Path $script:RfcFile
+      & $Change $cms.SignerInfos[0]
+      $copy = [System.Security.Cryptography.Pkcs.SignedCms]::new()
+      $copy.Decode($cms.Encode())
+      $copy
+    }
+    $script:TokenOid = '1.3.6.1.4.1.311.3.3.1'
+    # Discovery-scope values are not visible at run time; set them again here.
+    $script:Core0131Legacy = 'D:\ATAPArtifacts\dotnet\Ace\sprint0017-ace\bm21687-23256\signed\AceOutpost\AceOutpost.Database.Sqlite.dll'
+    $script:ApprovedSignTool = 'D:\ATAPArtifacts\AgentWork\Sprint0017\BoltOnFoundationRelease-20261128\SignTool\signtool.exe'
+  }
+
+  It 'builds the SignTool RFC 3161 command line: /fd SHA256 /tr pinned-TSA /td SHA256, machine store, no /t' {
+    $arguments = Get-ApplicationReleaseSignToolArguments -Thumbprint ('A' * 40) -Path 'X:\publish\AceOutpostService.dll'
+    ($arguments -join ' ') | Should -BeExactly ('sign /sm /s My /sha1 {0} /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /v X:\publish\AceOutpostService.dll' -f ('A' * 40))
+    $arguments | Should -Not -Contain '/t'
+  }
+
+  It 'accepts one signer with exactly one RFC 3161 token that verifies' {
+    $form = Test-ApplicationReleaseTimestampForm -SignedCms (Get-ApplicationReleasePeSignedCms -Path $script:RfcFile) -Name 'pwsh.exe'
+    $form.GenTimeUtc | Should -BeOfType [datetime]
+    $form.TimestampSignerThumbprint | Should -Match '\A[0-9A-F]{40}\z'
+  }
+
+  It 'refuses a legacy PKCS #9 countersignature attribute' {
+    $cms = New-MutatedCms { param($si) $si.AddUnsignedAttribute([System.Security.Cryptography.AsnEncodedData]::new('1.2.840.113549.1.9.6', [byte[]](0x05, 0x00))) }
+    { Test-ApplicationReleaseTimestampForm -SignedCms $cms -Name 'x.dll' } | Should -Throw -ExpectedMessage '*legacy PKCS #9 countersignature*'
+  }
+
+  It 'refuses a signature with no RFC 3161 token' {
+    $cms = New-MutatedCms { param($si) foreach ($a in @($si.UnsignedAttributes)) { $si.RemoveUnsignedAttribute($a.Values[0]) } }
+    { Test-ApplicationReleaseTimestampForm -SignedCms $cms -Name 'x.dll' } | Should -Throw -ExpectedMessage '*0 RFC 3161 timestamp tokens*'
+  }
+
+  It 'refuses two RFC 3161 tokens' {
+    $cms = New-MutatedCms { param($si)
+      $raw = @($si.UnsignedAttributes | Where-Object { $_.Oid.Value -ceq $script:TokenOid })[0].Values[0].RawData
+      $si.AddUnsignedAttribute([System.Security.Cryptography.AsnEncodedData]::new($script:TokenOid, $raw)) }
+    { Test-ApplicationReleaseTimestampForm -SignedCms $cms -Name 'x.dll' } | Should -Throw -ExpectedMessage '*2 RFC 3161 timestamp tokens*'
+  }
+
+  It 'refuses any other unsigned attribute, such as a nested signature' {
+    $cms = New-MutatedCms { param($si) $si.AddUnsignedAttribute([System.Security.Cryptography.AsnEncodedData]::new('1.3.6.1.4.1.311.2.4.1', [byte[]](0x05, 0x00))) }
+    { Test-ApplicationReleaseTimestampForm -SignedCms $cms -Name 'x.dll' } | Should -Throw -ExpectedMessage '*unexpected unsigned attribute 1.3.6.1.4.1.311.2.4.1*'
+  }
+
+  It 'refuses a file that is not a PE image' {
+    $text = Join-Path $TestDrive 'not-pe.dll'; Set-Content -LiteralPath $text -Value ('x' * 400)
+    { Get-ApplicationReleasePeSignedCms -Path $text } | Should -Throw -ExpectedMessage '*not a PE image*'
+  }
+
+  It 'post-sign check refuses a file signed by a leaf other than the admitted one' {
+    { Assert-ApplicationReleaseSignedFile -Path $script:RfcFile -ExpectedSignerThumbprint ('A' * 40) } | Should -Throw -ExpectedMessage '*Post-sign check failed*'
+  }
+
+  It 'refuses the released Core 0.1.31 owned file, which carries the legacy countersignature' -Skip:(-not $script:Core0131Present) {
+    { Test-ApplicationReleaseTimestampForm -SignedCms (Get-ApplicationReleasePeSignedCms -Path $script:Core0131Legacy) -Name 'AceOutpost.Database.Sqlite.dll' } |
+      Should -Throw -ExpectedMessage '*legacy PKCS #9 countersignature*'
+  }
+
+  It 'refuses a SignToolPath that is not signtool.exe, or an unapproved signtool.exe' {
+    { Resolve-ApplicationReleaseSignTool -SignToolPath $script:RfcFile } | Should -Throw -ExpectedMessage '*not an existing signtool.exe*'
+    $fake = Join-Path $TestDrive 'signtool.exe'; Copy-Item -LiteralPath $script:RfcFile -Destination $fake
+    { Resolve-ApplicationReleaseSignTool -SignToolPath $fake } | Should -Throw -ExpectedMessage '*not an approved version*'
+  }
+
+  It 'accepts the approved SignTool copy on this host' -Skip:(-not $script:ApprovedSignToolPresent) {
+    $tool = Resolve-ApplicationReleaseSignTool -SignToolPath $script:ApprovedSignTool
+    $tool.Version | Should -BeExactly '10.0.26100.9457'
+    $tool.Sha256 | Should -BeExactly (Get-ApplicationReleaseSignToolPins)['10.0.26100.9457']
+  }
+
+  It 'keeps the SignTool pins equal to the BoltOn release table' {
+    . (Join-Path $script:PlansPath 'BoltOnReleaseAuthenticodeSigning.ps1')
+    $bolt = Get-BoltOnReleaseSignToolPins; $app = Get-ApplicationReleaseSignToolPins
+    @($app.Keys | Sort-Object) | Should -Be @($bolt.Keys | Sort-Object)
+    foreach ($k in $app.Keys) { $app[$k] | Should -BeExactly $bolt[$k] }
+  }
+}

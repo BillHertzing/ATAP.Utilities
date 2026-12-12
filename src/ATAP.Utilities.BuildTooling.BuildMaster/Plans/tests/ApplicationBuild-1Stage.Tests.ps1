@@ -203,7 +203,10 @@ Describe 'ApplicationBuild-1Stage.otter is a thin runner plan' {
   It 'runner bootstraps host settings and reads the boundary and the shared signer from source' {
     $script:RunnerText | Should -Match 'Initialize-LocalHostSettings'
     $script:RunnerText | Should -Match 'ApplicationReleaseAuthenticodeSigning\.ps1'
-    $script:RunnerText | Should -Match 'Set-AuthenticodeFileSignature\.ps1'
+    $script:RunnerText | Should -Not -Match 'Set-AuthenticodeFileSignature'
+    $script:RunnerText | Should -Match 'Resolve-ApplicationReleaseSignTool -SignToolPath'
+    $script:RunnerText | Should -Match 'Invoke-ApplicationReleaseSignTool -SignTool'
+    $script:RunnerText | Should -Match 'Assert-ApplicationReleaseSignedFile'
     $script:RunnerText | Should -Match 'Test-ApplicationReleaseSignerAdmitted'
     $script:RunnerText | Should -Not -Match 'Set-AuthenticodeSignature\s'
     $script:RunnerText | Should -Not -Match '\$Decrypt\('
@@ -254,7 +257,10 @@ Describe 'Invoke-ApplicationBuildMasterStage fails closed before any compile' {
       DatabasePackagePinnedVersion = '0.1.13'; DatabasePackageCompatibleVersionRange = '[0.1.13,0.1.14)'; DatabasePackageLifecycleCeiling = 'database-experimental'
       DatabaseEvidencePath = $script:databaseEvidencePath; DatabaseEvidenceSha256 = $script:databaseEvidenceSha256
       EvidenceRoot = (Join-Path $script:tmp '_generated\q'); WorktreeId = 'sprint0017-ace'
+      SignToolPath = 'X:\SignTool\signtool.exe'
     }
+    # The pin check itself is tested in ApplicationReleaseAuthenticodeSigning.Tests.ps1; these gates run on any host.
+    Mock Resolve-ApplicationReleaseSignTool { [pscustomobject]@{ Path = 'X:\SignTool\signtool.exe'; Version = 'test'; Sha256 = 'test' } }
   }
   AfterEach { Remove-StageFixture -Path $script:tmp }
 
@@ -272,6 +278,12 @@ Describe 'Invoke-ApplicationBuildMasterStage fails closed before any compile' {
 
   It 'refuses a timestamp authority other than the pinned one' {
     { Invoke-ApplicationBuildMasterStage @script:common -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -TimestampServerUri 'http://timestamp.example.test' -Confirm:$false } | Should -Throw -ExpectedMessage '*not the pinned authority*'
+  }
+
+  It 'refuses to start without a SignToolPath, before any compile' {
+    $params = $script:common.Clone(); $params.Remove('SignToolPath')
+    { Invoke-ApplicationBuildMasterStage @params -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw -ExpectedMessage '*SignToolPath is required*'
+    Should -Invoke Resolve-ApplicationReleaseSignTool -Times 0 -Exactly
   }
 
   It 'refuses an evidence root outside _generated' {
@@ -383,8 +395,9 @@ Describe 'Task 16.78 build runner sprint defaults and release-context reconcilia
         ReleaseNotes = 'n'; ExpectedTestsPassed = 1; ConversationId = '01a0a0b5-f9cf-7b83-8096-f3fdd7138ae0'
         DatabasePackagePinnedVersion = '0.1.17'; DatabasePackageCompatibleVersionRange = '[0.1.17,0.1.18)'; DatabasePackageLifecycleCeiling = 'database-stable'
         DatabaseEvidencePath = $evidence; DatabaseEvidenceSha256 = (Get-FileHash -LiteralPath $evidence -Algorithm SHA256).Hash
-        EvidenceRoot = (Join-Path $tmp '_generated\q')
+        EvidenceRoot = (Join-Path $tmp '_generated\q'); SignToolPath = 'X:\SignTool\signtool.exe'
       }
+      Mock Resolve-ApplicationReleaseSignTool { [pscustomobject]@{ Path = 'X:\SignTool\signtool.exe'; Version = 'test'; Sha256 = 'test' } }
       { Invoke-ApplicationBuildMasterStage @params -WhatIf } | Should -Throw '*pass -WorktreeId explicitly*'
       { Invoke-ApplicationBuildMasterStage @params -WorktreeId 'sprint0016-ace' -WhatIf } | Should -Not -Throw
     } finally { Remove-StageFixture -Path $tmp }

@@ -37,6 +37,7 @@
 #   $ProGetApiKeySecretName     - SecretName only, e.g. ProGet.BuildMaster.API.Key.utat01 (never a value)
 #   $CodeSigningCertificateThumbprint
 #                               - Signer leaf for THIS host; refused by the approval boundary unless admitted
+#   $SignToolPath               - Approved signtool.exe (version and SHA-256 pinned); signs with an RFC 3161 timestamp
 #   $ApplicationBuildExpectedHostName
 #                               - Host this application is bound to (utat01 or utat022)
 #
@@ -55,7 +56,7 @@ set $BuildMasterExecutionId = $ExecutionId;
 InedoCore::Exec
 (
     FileName: pwsh,
-    Arguments: >>-NoProfile -File "$InvokeApplicationBuildStageScript" -BuildToolingModulePath "$BuildToolingModuleManifest" -SourcePath "$SourcePath" -BuildMasterBuildId "$BuildMasterBuildId" -BuildNumber "$BuildMasterBuildNumber" -ExecutionId "$BuildMasterExecutionId" -ApplicationName "$ApplicationName" -ProductId "$ProductId" -Branch "$Branch" -Stage "Build" -ArtifactsRoot "$ArtifactsRoot" -ReleaseVersion "$ReleaseVersion" -SourceTag "$SourceTag" -ProGetUrl "$ProGetBaseUrl" -ProGetApiKeySecretName "$ProGetApiKeySecretName" -CodeSigningCertificateThumbprint "$CodeSigningCertificateThumbprint" -ReleaseNotes "$ReleaseNotes" -ExpectedTestsPassed "$ExpectedTestsPassed" -ConversationId "$ConversationId" -DatabasePackagePinnedVersion "$DatabasePackagePinnedVersion" -DatabasePackageCompatibleVersionRange "$DatabasePackageCompatibleVersionRange" -DatabasePackageLifecycleCeiling "$DatabasePackageLifecycleCeiling" -DatabaseEvidencePath "$DatabaseEvidencePath" -DatabaseEvidenceSha256 "$DatabaseEvidenceSha256" -ExpectedHostName "$ApplicationBuildExpectedHostName">>,
+    Arguments: >>-NoProfile -File "$InvokeApplicationBuildStageScript" -BuildToolingModulePath "$BuildToolingModuleManifest" -SourcePath "$SourcePath" -BuildMasterBuildId "$BuildMasterBuildId" -BuildNumber "$BuildMasterBuildNumber" -ExecutionId "$BuildMasterExecutionId" -ApplicationName "$ApplicationName" -ProductId "$ProductId" -Branch "$Branch" -Stage "Build" -ArtifactsRoot "$ArtifactsRoot" -ReleaseVersion "$ReleaseVersion" -SourceTag "$SourceTag" -ProGetUrl "$ProGetBaseUrl" -ProGetApiKeySecretName "$ProGetApiKeySecretName" -CodeSigningCertificateThumbprint "$CodeSigningCertificateThumbprint" -SignToolPath "$SignToolPath" -ReleaseNotes "$ReleaseNotes" -ExpectedTestsPassed "$ExpectedTestsPassed" -ConversationId "$ConversationId" -DatabasePackagePinnedVersion "$DatabasePackagePinnedVersion" -DatabasePackageCompatibleVersionRange "$DatabasePackageCompatibleVersionRange" -DatabasePackageLifecycleCeiling "$DatabasePackageLifecycleCeiling" -DatabaseEvidencePath "$DatabaseEvidencePath" -DatabaseEvidenceSha256 "$DatabaseEvidenceSha256" -ExpectedHostName "$ApplicationBuildExpectedHostName">>,
     WorkingDirectory: $BuildToolingSourcePath,
     SuccessExitCode: 0
 );

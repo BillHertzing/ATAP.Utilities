@@ -28,7 +28,9 @@
 #   Development, Integration, QA
 #                 - promote the same bytes one hop. Refused when the stage is
 #                   above $CeilingTier.
-#   Production    - refused while Production is held.
+#   Production    - one more hop, only for a product that
+#                   Get-BoltOnReleaseProductionProducts admits (AIProxy);
+#                   refused for every other, and when $CeilingTier is lower.
 #
 # Variables (Application Variables - set in BuildMaster Application config):
 #   $ApplicationName         - BuildMaster application name, e.g. "AIProxy-BoltOn"

@@ -28,7 +28,7 @@ function Get-ApplicationReleaseAuthenticodeContractRows {
   [OutputType([string[]])]
   param()
   return @(
-    'AceOutpost|AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|AceOutpost.Windows/Deployment/New-AceOutpostReleaseBundle.ps1|AceOutpost.Windows/Deployment/Install-AceOutpostRelease.ps1|WindowsApplicationOrService|AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Database.Sqlite.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll;AceOutpost.Enrolment.Client.dll;AceOutpost.Core.Registration.dll;AceOutpost.Core.Licensing.dll'
+    'AceOutpost|AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|AceOutpost.Windows/Deployment/New-AceOutpostReleaseBundle.ps1|AceOutpost.Windows/Deployment/Install-AceOutpostRelease.ps1|WindowsApplicationOrService|AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Database.Sqlite.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll;AceOutpost.Enrolment.Client.dll;AceOutpost.Core.Registration.dll;AceOutpost.Core.Licensing.dll;AceOutpost.Windows.LocalConsole.Client.dll;AceOutpost.Windows.LocalConsole.Contracts.dll'
     'AceCommander|AceCommander/ApplicationRecords/AceCommander.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|BuildTooling::New-CommanderReleaseBundle|AceCommander/Deployment/Install-AceCommanderRelease.ps1|HostedWebApplication|AceCommander.dll;AceCommander.Client.dll;AceCommander.Server.DefaultConfiguration.dll;AceCommander.Server.StringConstants.dll;AceCommander.Shared.dll;AceCommon.dll'
   )
 }
@@ -68,6 +68,22 @@ function Test-ApplicationReleaseAceOutpostRegistrationCutover {
   $major, $minor, $patch = (($ReleaseVersion -split '\+', 2)[0] -split '\.') |
     ForEach-Object { [Numerics.BigInteger]::Parse($_) }
   return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 28))
+}
+
+function Test-ApplicationReleaseAceOutpostLocalConsoleCutover {
+  # Ace Outpost releases from 0.1.32 carry the local console's client and contracts assemblies (Ace 00dbb60 onward).
+  # Releases 0.1.28 to 0.1.31 keep their ten-file signing set.
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z')]
+    [string]$ReleaseVersion
+  )
+
+  $major, $minor, $patch = (($ReleaseVersion -split '\+', 2)[0] -split '\.') |
+    ForEach-Object { [Numerics.BigInteger]::Parse($_) }
+  return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 32))
 }
 
 function Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement {
@@ -116,6 +132,10 @@ function Get-ApplicationReleaseAuthenticodeContract {
   if ($ProductId -ceq 'AceOutpost' -and -not (Test-ApplicationReleaseAceOutpostRegistrationCutover -ReleaseVersion $ReleaseVersion)) {
     $registration = @('AceOutpost.Enrolment.Client.dll', 'AceOutpost.Core.Registration.dll', 'AceOutpost.Core.Licensing.dll')
     $signedFileNames = @($signedFileNames | Where-Object { $registration -cnotcontains $_ })
+  }
+  if ($ProductId -ceq 'AceOutpost' -and -not (Test-ApplicationReleaseAceOutpostLocalConsoleCutover -ReleaseVersion $ReleaseVersion)) {
+    $localConsole = @('AceOutpost.Windows.LocalConsole.Client.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll')
+    $signedFileNames = @($signedFileNames | Where-Object { $localConsole -cnotcontains $_ })
   }
   if ($signedFileNames.Count -eq 0) { throw "Application-release contract row for '$ProductId' declares no signed files." }
   foreach ($name in $signedFileNames) {
@@ -723,7 +743,8 @@ function Get-ApplicationReleaseAuthenticodeReleaseContract {
   [CmdletBinding()]
   [OutputType([pscustomobject])]
   param([ValidateNotNullOrEmpty()][string]$AceOutpostReleaseVersion = '0.1.18')
-  $outpostCount = if (Test-ApplicationReleaseAceOutpostRegistrationCutover -ReleaseVersion $AceOutpostReleaseVersion) { 10 }
+  $outpostCount = if (Test-ApplicationReleaseAceOutpostLocalConsoleCutover -ReleaseVersion $AceOutpostReleaseVersion) { 12 }
+    elseif (Test-ApplicationReleaseAceOutpostRegistrationCutover -ReleaseVersion $AceOutpostReleaseVersion) { 10 }
     elseif (Test-ApplicationReleaseAceOutpostSqliteCutover -ReleaseVersion $AceOutpostReleaseVersion) { 7 } else { 6 }
   $commanderCount = 6
   $products = @(Get-ApplicationReleaseAuthenticodeProductIds | ForEach-Object {

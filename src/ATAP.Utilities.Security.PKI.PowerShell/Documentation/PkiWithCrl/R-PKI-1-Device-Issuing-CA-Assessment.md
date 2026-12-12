@@ -92,7 +92,7 @@ the module never handles device leaves. That finding (B-15 not needed) stands ev
   session, with no CRL lag.
 - **The CRL is still published**, for standards, for audit and for any other relying party:
   - AceCommander signs it in-process from the table, with .NET `CertificateRevocationListBuilder`;
-  - it is valid 7 days, re-signed daily and on every revocation;
+  - it is valid 7 days, re-signed daily and on every revocation (lifetime amended to 30 days by Bill, 2026-12-12; see §8);
   - it lists only unexpired revoked serials, so with 30-day leaves it stays tiny;
   - it is written to a local folder and forwarded by `Publish-PkiCertificateRevocationList -ForwardFrom`, with a
     signature check and rollback protection. That is the same path as the interception CRL (§6.3a), already built in
@@ -129,8 +129,10 @@ root ceremony (within 180 days), and D28's interim covers the gap.
 **As built (reconciled 2026-12-12):** the two live device CAs are **ATAP Consulting Device Issuing CA
 R2-Production** (`F9732FF9…`) and **R2-NonProduction** (`646E587E…`), issued 2026-12-03 under **ATAP
 Consulting Root R2**, not Foundation Root R2. The Foundation device CAs were never installed. Their
-live CRLs carry 30-day validity, not the 7 days of D-19. Both points are open for Bill's confirmation;
-see the D-17/D-19 as-built note in `PKI-Design.md` §14.
+live CRLs carry 30-day validity, not the 7 days of D-19.
+
+**Amended by Bill, 2026-12-12:** D-17's root is **Consulting Root R2**, and D-19's device CRL lifetime is
+**30 days**. See the D-17/D-19 note in `PKI-Design.md` §14.
 
 | ID | Decision | Recommendation |
 | --- | --- | --- |

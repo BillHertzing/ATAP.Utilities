@@ -26,11 +26,12 @@
 #                   rule, pinned chain, PE equivalence), deterministic .upack
 #                   and schema-3 manifest, upload to releasebundle-experimental.
 #   Development, Integration, QA
-#                 - promote the same bytes one hop. Refused when the stage is
-#                   above $CeilingTier.
+#                 - promote the same bytes one hop.
 #   Production    - one more hop, only for a product that
 #                   Get-BoltOnReleaseProductionProducts admits (AIProxy);
-#                   refused for every other, and when $CeilingTier is lower.
+#                   refused for every other.
+#   A tier stage above $CeilingTier ends quietly: it succeeds, promotes
+#   nothing and writes no marker.
 #
 # Variables (Application Variables - set in BuildMaster Application config):
 #   $ApplicationName         - BuildMaster application name, e.g. "AIProxy-BoltOn"

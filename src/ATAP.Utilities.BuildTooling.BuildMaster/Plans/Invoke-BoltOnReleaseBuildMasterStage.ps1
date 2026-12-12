@@ -10,6 +10,7 @@
 #                   a separate process, deterministic package, upload to releasebundle-experimental.
 #   Development, Integration, QA - promote the same bytes one hop, only while stage <= CeilingTier.
 #   Production    - one more hop for a product Get-BoltOnReleaseProductionProducts admits (AIProxy); refused for every other.
+#   A tier stage above CeilingTier ends quietly: it succeeds, promotes nothing and writes no marker.
 #
 # STANDING RULE (Bill, 2026-12-10): no AI chat may call Approve-BuildMasterStage, or use
 # Start-BuildMasterDeployment -Force, on this pipeline or its applications.
@@ -354,7 +355,10 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     $packageRoot = Join-Path $signRoot 'Package'
     $requestPath = Join-Path $prepareRoot 'Approval-Request.json'
     $entryName = Split-Path -Leaf $product.EntryFile
-    if ($Stage -cne 'Prepare') { $null = Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier $CeilingTier -ProductId $ProductId }
+    # A stage above the ceiling ends quietly in PROCESS: nothing is promoted and nothing fails (Bill, 2026-12-12).
+    $aboveCeiling = $Stage -cne 'Prepare' -and (Test-BoltOnReleaseStageAboveCeiling -Stage $Stage -CeilingTier $CeilingTier -ProductId $ProductId)
+    if ($aboveCeiling) { }
+    elseif ($Stage -cne 'Prepare') { $null = Assert-BoltOnReleaseStageAllowed -Stage $Stage -CeilingTier $CeilingTier -ProductId $ProductId }
     elseif (-not [string]::IsNullOrEmpty($CeilingTier)) { $null = Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier $CeilingTier -ProductId $ProductId }
     else { throw 'CeilingTier is empty. Set the release variable CeilingTier to the tier Bill named before Prepare runs.' }
 
@@ -489,6 +493,11 @@ function Invoke-BoltOnReleaseBuildMasterStage {
 
   PROCESS {
     if (-not $PSCmdlet.ShouldProcess("$ProductId $ReleaseVersion", "BoltOn release stage $Stage$($isDryRun ? ' (dry run)' : '')")) { return }
+
+    if ($aboveCeiling) {
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Stage $Stage is above the approved ceiling $CeilingTier for $ProductId $ReleaseVersion. Nothing is promoted; the release ended at $CeilingTier."
+      return [pscustomobject]@{ Succeeded = $true; Stage = $Stage; DryRun = $isDryRun; AboveCeiling = $true; NothingPromoted = $true; ProductId = $ProductId; Version = $ReleaseVersion; CeilingTier = $CeilingTier; EvidenceRoot = $releaseRoot }
+    }
 
     if ($Stage -ceq 'Prepare') {
       if (Test-Path -LiteralPath $releaseRoot) { throw "Release evidence '$releaseRoot' already exists; a build prepares once." }

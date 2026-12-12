@@ -102,6 +102,38 @@ Describe 'BoltOn release boundary' {
     { Assert-BoltOnReleaseStageAllowed -Stage 'Production' -CeilingTier 'QA' -ProductId 'ATAP.Utilities.BoltOns.AIProxy' } | Should -Throw '*above the approved ceiling*'
   }
 
+  It 'reports <Stage> under ceiling <Ceiling> as above the ceiling: <Expected>' -ForEach @(
+    @{ Stage = 'Experimental'; Ceiling = 'Experimental'; ProductId = ''; Expected = $false }
+    @{ Stage = 'Development'; Ceiling = 'Experimental'; ProductId = ''; Expected = $true }
+    @{ Stage = 'QA'; Ceiling = 'QA'; ProductId = ''; Expected = $false }
+    @{ Stage = 'Production'; Ceiling = 'QA'; ProductId = ''; Expected = $true }
+    @{ Stage = 'Production'; Ceiling = 'QA'; ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; Expected = $true }
+    @{ Stage = 'Production'; Ceiling = 'Production'; ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; Expected = $false }
+  ) {
+    Test-BoltOnReleaseStageAboveCeiling -Stage $Stage -CeilingTier $Ceiling -ProductId $ProductId | Should -BeExactly $Expected
+  }
+
+  It 'still refuses an invalid release when asked whether a stage is above the ceiling (<Message>)' -ForEach @(
+    @{ Stage = 'Staging'; Ceiling = 'QA'; ProductId = ''; Message = '*Unknown stage*' }
+    @{ Stage = 'Production'; Ceiling = ''; ProductId = ''; Message = '*is not one of*' }
+    @{ Stage = 'Production'; Ceiling = 'qa'; ProductId = ''; Message = '*is not one of*' }
+    @{ Stage = 'Development'; Ceiling = 'Production'; ProductId = 'AceOutpost.Installer'; Message = '*is held*' }
+  ) {
+    { Test-BoltOnReleaseStageAboveCeiling -Stage $Stage -CeilingTier $Ceiling -ProductId $ProductId } | Should -Throw $Message
+  }
+
+  It 'has the runner end a stage above the ceiling quietly, before any feed or marker work' {
+    $runner = Get-Content -LiteralPath (Join-Path $script:Plans 'Invoke-BoltOnReleaseBuildMasterStage.ps1') -Raw
+    $runner | Should -Match '\$aboveCeiling = \$Stage -cne ''Prepare'' -and \(Test-BoltOnReleaseStageAboveCeiling -Stage \$Stage -CeilingTier \$CeilingTier -ProductId \$ProductId\)'
+    $block = [regex]::Match($runner, 'if \(\$aboveCeiling\) \{\r?\n')
+    $block.Success | Should -BeTrue
+    $quiet = $block.Index
+    $quiet | Should -BeGreaterThan $runner.IndexOf('PROCESS {')
+    $quiet | Should -BeLessThan $runner.IndexOf("if (`$Stage -ceq 'Prepare') {")
+    $runner.Substring($quiet, 900) | Should -Match 'AboveCeiling = \$true; NothingPromoted = \$true'
+    $runner.Substring($quiet, 900) | Should -Match 'return \[pscustomobject\]'
+  }
+
   It 'keeps Production held for product <ProductId>' -ForEach @(
     @{ ProductId = '' }
     @{ ProductId = 'atap.utilities.boltons.aiproxy' }

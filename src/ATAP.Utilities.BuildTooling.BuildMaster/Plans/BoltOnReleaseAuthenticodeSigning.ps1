@@ -234,6 +234,42 @@ function Assert-BoltOnReleaseStageAllowed {
   return $position
 }
 
+function Test-BoltOnReleaseStageAboveCeiling {
+  <#
+  .SYNOPSIS
+    Says whether a tier stage lies above the approved ceiling of a release.
+  .DESCRIPTION
+    The pipeline starts every stage after the one before it succeeds. A stage above the ceiling has
+    nothing to do: the runner ends it quietly, promoting nothing, instead of failing it. This
+    function only answers for a valid release: an unknown stage, an unknown ceiling and a held
+    ceiling still throw, exactly as Assert-BoltOnReleaseStageAllowed does.
+  .PARAMETER Stage
+    The tier stage that is running.
+  .PARAMETER CeilingTier
+    The highest tier this release may reach.
+  .PARAMETER ProductId
+    The product being released. Optional; without it Production is held.
+  .OUTPUTS
+    System.Boolean. True when Stage is above CeilingTier.
+  .EXAMPLE
+    Test-BoltOnReleaseStageAboveCeiling -Stage Production -CeilingTier QA
+  #>
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)][string]$Stage,
+    [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier,
+    [AllowEmptyString()][string]$ProductId
+  )
+  $tiers = @(Get-BoltOnReleaseTiers)
+  $position = [Array]::IndexOf($tiers, $Stage)
+  $ceiling = [Array]::IndexOf($tiers, $CeilingTier)
+  if ($position -lt 0) { throw "Unknown stage '$Stage'." }
+  if ($ceiling -lt 0) { throw "CeilingTier '$CeilingTier' is not one of: $($tiers -join ', '). Set the release variable CeilingTier to the tier Bill named." }
+  if (@(Get-BoltOnReleaseHeldTiers -ProductId $ProductId) -ccontains $CeilingTier) { throw "CeilingTier '$CeilingTier' is held; no release may name it." }
+  return ($position -gt $ceiling)
+}
+
 function Assert-BoltOnReleaseVersionTier {
   <#
   .SYNOPSIS

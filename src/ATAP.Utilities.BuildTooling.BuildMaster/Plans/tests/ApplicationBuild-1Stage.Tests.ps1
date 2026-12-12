@@ -861,9 +861,9 @@ Describe 'AceCommander release and Experimental database pairing gate (B1)' -Tag
   It 'refuses <Product> <Release> with database <Database>: <Reason>' -ForEach @(
     @{ Product = 'AceCommander'; Release = '0.1.23'; Database = '0.1.37'; Reason = '0.1.23 needs 0.1.43' },
     @{ Product = 'AceCommander'; Release = '0.1.23'; Database = '0.1.42'; Reason = '0.1.23 needs exactly 0.1.43' },
-    @{ Product = 'AceCommander'; Release = '0.1.22'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23' },
-    @{ Product = 'AceCommander'; Release = '0.1.20'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23' },
-    @{ Product = 'AceCommander'; Release = '0.1.24'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23' },
+    @{ Product = 'AceCommander'; Release = '0.1.22'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23 and 0.1.24' },
+    @{ Product = 'AceCommander'; Release = '0.1.20'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23 and 0.1.24' },
+    @{ Product = 'AceCommander'; Release = '0.1.25'; Database = '0.1.43'; Reason = '0.1.43 admits only 0.1.23 and 0.1.24' },
     @{ Product = 'AceCommander'; Release = '0.1.23+abc'; Database = '0.1.43'; Reason = 'exact release version only' },
     @{ Product = 'AceCommander'; Release = '0.1.23-pre'; Database = '0.1.43'; Reason = 'exact release version only' },
     @{ Product = 'AceOutpost'; Release = '0.1.23'; Database = '0.1.43'; Reason = '0.1.43 is Commander only' }

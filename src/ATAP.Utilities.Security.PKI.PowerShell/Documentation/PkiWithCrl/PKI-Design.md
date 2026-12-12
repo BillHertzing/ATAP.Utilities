@@ -875,10 +875,33 @@ key, certificate, store or secret change.
 | D-14 | Old-root retirement | **decided: approved as recommended (Bill, 2026-11-29)** | De-trust after every in-service leaf is replaced and one release cycle has soaked; final old-root CRL optional |
 | D-15 | CRL server implementation and accounts | **decided: approved as recommended (Bill, 2026-11-29)** | PowerShell http.sys Scheduled Task at startup; new local Windows accounts `SvcPkiCrlServer` and `SvcPkiPublisher` |
 | D-16 | Bitwarden machine account for the publisher | **decided: option (b)** | `SvcInfraShared` gets read on a new `PKI-Issuing` project; no fourth machine account |
-| D-17 | Device Issuing CA (R-PKI-1) | **decided: yes, Foundation Root R2 (Bill, 2026-11-30)** | Signed at L-5 with `v3_device_ca` (pathlen 0, EKU clientAuth only); online CNG key held by AceCommander. See `R-PKI-1-Device-Issuing-CA-Assessment.md` |
+| D-17 | Device Issuing CA (R-PKI-1) | **decided: yes (Bill, 2026-11-30). As built: Consulting Root R2** | Decided under Foundation Root R2; the live device CAs were issued under **ATAP Consulting Root R2** instead (see the as-built note below). Signed at L-5 with `v3_device_ca` (pathlen 0, EKU clientAuth only); online CNG key held by AceCommander. See `R-PKI-1-Device-Issuing-CA-Assessment.md` |
 | D-18 | Number of device CAs | **decided: Production and non-Production (Bill, 2026-11-30)** | Two CSRs at L-4 and two signatures at L-5 |
 | D-19 | Device lifetimes | **decided: as recommended (Bill, 2026-11-30)** | CA 2 years; leaf 30 days, renewed from day 20; CRL 7 days, re-signed daily and on revocation |
 | D-20 | Release vehicle | **decided: fold into 0.1.6 (Bill, 2026-11-30)** | The 0.1.6 release waits for the device profile (B-19) |
+
+**D-17 and D-19 as built (reconciled 2026-12-12 against UTAT022 `LocalMachine\My` and the CRL state folders).**
+
+- The live device issuing CAs are under **ATAP Consulting Root R2**, not Foundation Root R2:
+
+  | CA | Thumbprint | Issuer | Valid (UTC) | Key holder (Read) |
+  | --- | --- | --- | --- | --- |
+  | ATAP Consulting Device Issuing CA R2-Production | `F9732FF9BFCFFAE1293E0D6729BF3B0830FC362E` | ATAP Consulting Root CA R2 | 2026-12-03 to 2028-12-02 | `SvcAceCommander` |
+  | ATAP Consulting Device Issuing CA R2-NonProduction | `646E587E2795A44C0F1C229CFBC33B3D29B10138` | ATAP Consulting Root CA R2 | 2026-12-03 to 2028-12-02 | group `AceCommanderNonProductionDeviceCA` |
+
+  Both have pathlen 0, EKU clientAuth only, and non-exportable RSA CNG keys (D-18 as decided: Production
+  and non-Production). Their state folders are `C:\ProgramData\ATAP\PKI\CA\consulting\device-*-r2-1`,
+  and their CRLs publish as `pki/consulting/device-*-r2-1.crl`. The publisher signs them through
+  `Pki.StoreCas` with `New-PkiStoreCaCertificateRevocationList`.
+- The Foundation device CAs planned at L-4 to L-6 (`foundation-device-production-r2-1`,
+  `foundation-device-nonproduction-r2-1`) are **not installed**. They are not in `LocalMachine\My`, and
+  there is no `foundation\device-*` state folder or published CRL. Treat them as not built.
+- The R-PKI-1 recommendation allowed this: "Root: F, unless Ace belongs to Consulting". This design set
+  does not hold the record of the change from Foundation to Consulting. **Bill to confirm** that
+  Consulting Root R2 is the intended root, so that D-17 can be closed as amended.
+- D-19 decided a 7-day device CRL. The live device CRLs were signed with 30 days (2026-12-03 to
+  2027-01-02), the `IssuingCrlValidityDays` default. **Bill to confirm** which validity applies to the
+  device CRLs. This is decision D-1 in the device CRL renewal design note of 2026-12-12.
 
 ## 15. Proposed new SecretNames (not created)
 

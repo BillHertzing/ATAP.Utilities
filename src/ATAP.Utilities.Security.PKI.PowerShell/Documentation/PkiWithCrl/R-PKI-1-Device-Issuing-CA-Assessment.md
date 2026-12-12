@@ -126,6 +126,12 @@ root ceremony (within 180 days), and D28's interim covers the gap.
 - D-19: accepted as recommended.
 - D-20: **fold into 0.1.6**, so the 0.1.6 release waits for the device profile.
 
+**As built (reconciled 2026-12-12):** the two live device CAs are **ATAP Consulting Device Issuing CA
+R2-Production** (`F9732FF9…`) and **R2-NonProduction** (`646E587E…`), issued 2026-12-03 under **ATAP
+Consulting Root R2**, not Foundation Root R2. The Foundation device CAs were never installed. Their
+live CRLs carry 30-day validity, not the 7 days of D-19. Both points are open for Bill's confirmation;
+see the D-17/D-19 as-built note in `PKI-Design.md` §14.
+
 | ID | Decision | Recommendation |
 | --- | --- | --- |
 | D-17 | Add a device issuing CA, signed in this ceremony, and under which root | Yes, at L-5. Root: F, unless Ace belongs to Consulting |

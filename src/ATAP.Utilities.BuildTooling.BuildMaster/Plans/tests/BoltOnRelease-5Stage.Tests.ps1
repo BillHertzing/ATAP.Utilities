@@ -636,3 +636,19 @@ Describe 'Coordinator BoltOn admission (Communications 0.1.3)' {
     $script:RunnerText | Should -Match 'binding = \$binding'
   }
 }
+
+Describe 'BoltOnRelease runner child process arguments' {
+  BeforeAll {
+    # Dot-sourcing the runner defines its functions only (its entry point runs under pwsh -File).
+    . $script:RunnerPath
+    $script:EchoScript = Join-Path $TestDrive 'Echo-Arguments.ps1'
+    Set-Content -LiteralPath $script:EchoScript -Value 'param($hostDirList) "count=$($args.Count) hostDirList=[$hostDirList]"' -Encoding utf8NoBOM
+  }
+
+  It 'passes an empty argument to the child, as the descriptor probe does when HostAssemblyDirectories is empty' {
+    # Communications 0.1.3 build 21714 failed packing because '' did not bind to ArgumentList (deployment 23418).
+    $run = Invoke-BoltOnReleaseProcess -FilePath ([Environment]::ProcessPath) -ArgumentList @('-NoLogo', '-NonInteractive', '-File', $script:EchoScript, '-hostDirList', '')
+    $run.ExitCode | Should -Be 0
+    $run.StdOut | Should -Match 'count=0 hostDirList=\[\]'
+  }
+}

@@ -117,7 +117,7 @@ function Invoke-BoltOnReleaseProcess {
   [OutputType([pscustomobject])]
   param(
     [Parameter(Mandatory)][string]$FilePath,
-    [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$ArgumentList,
+    [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$ArgumentList,
     [string]$WorkingDirectory,
     [hashtable]$Environment = @{}
   )

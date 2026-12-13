@@ -163,15 +163,17 @@ function Get-ApplicationReleaseProductOwner {
   .SYNOPSIS
     Returns the owner ('Consulting' or 'Foundation') whose code-signing leaf signs a product.
   .DESCRIPTION
-    Bill, 2026-12-03 (PKI addendum ProductOwnership-20261203): ATAP Consulting owns AceOutpost
-    and AceCommander; every other ATAP product is ATAP Foundation's. Case-sensitive: a product
-    id in another case is not an Ace product and falls to Foundation, but the release contract
-    refuses it first.
+    Bill, 2026-12-03 (PKI addendum ProductOwnership-20261203): ATAP Consulting owns AceCommander.
+    Bill, 2026-12-13: "sign AceOutpost Core with the Foundation key" (reviewer 03r, option A), so
+    AceOutpost is signed by the Foundation leaf from Core 0.1.33, matching the Installer's
+    Foundation-only publisher trust for Core. Every product other than AceCommander is ATAP
+    Foundation's. Case-sensitive: a product id in another case falls to Foundation, but the
+    release contract refuses it first.
   #>
   [CmdletBinding()]
   [OutputType([string])]
   param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId)
-  if (@('AceOutpost', 'AceCommander') -ccontains $ProductId) { return 'Consulting' }
+  if ($ProductId -ceq 'AceCommander') { return 'Consulting' }
   return 'Foundation'
 }
 
@@ -245,7 +247,9 @@ function Get-ApplicationReleaseSignerAdmissions {
 
 function Get-ApplicationReleaseSignerOwners {
   # The owners a signer check covers: the named product's owner, or - when no product is named -
-  # every owner of the products the release contract admits (today only Consulting).
+  # every owner of the products the release contract admits (Consulting and Foundation from
+  # 2026-12-13). With two owners, utat022 has two Current leaves, so a product-less lookup there
+  # fails closed; callers name the product.
   [CmdletBinding()]
   [OutputType([string[]])]
   param([string]$ProductId)
@@ -323,8 +327,9 @@ function Test-ApplicationReleaseSignerAdmitted {
   .DESCRIPTION
     Returns the normalized thumbprint on success so callers sign with the checked value, not
     the raw input. Never returns $false: an inadmissible signer is a stop, not a branch.
-    Without ProductId the check covers every owner of the admitted products (today only
-    Consulting). When HostName is this computer and the admitted row carries chain pins, the
+    Without ProductId the check covers every owner of the admitted products (Consulting and
+    Foundation), which on utat022 has no single Current leaf and so refuses; the build stage
+    passes ProductId. When HostName is this computer and the admitted row carries chain pins, the
     leaf must also chain to its owner's issuing CA and root (Test-ApplicationReleaseSignerChain).
   #>
   [CmdletBinding()]

@@ -208,6 +208,7 @@ Describe 'ApplicationBuild-1Stage.otter is a thin runner plan' {
     $script:RunnerText | Should -Match 'Invoke-ApplicationReleaseSignTool -SignTool'
     $script:RunnerText | Should -Match 'Assert-ApplicationReleaseSignedFile'
     $script:RunnerText | Should -Match 'Test-ApplicationReleaseSignerAdmitted'
+    $script:RunnerText | Should -Match ([regex]::Escape('Test-ApplicationReleaseSignerAdmitted -HostName $hostName -Thumbprint $CodeSigningCertificateThumbprint -ProductId $ProductId'))
     $script:RunnerText | Should -Not -Match 'Set-AuthenticodeSignature\s'
     $script:RunnerText | Should -Not -Match '\$Decrypt\('
   }
@@ -247,7 +248,8 @@ Describe 'Invoke-ApplicationBuildMasterStage fails closed before any compile' {
     if (-not (Get-Command Get-SecretATAP -ErrorAction SilentlyContinue)) { function global:Get-SecretATAP { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) 'stub' } }
     . (Join-Path $script:PlansDir 'ApplicationReleaseAuthenticodeSigning.ps1')
     # Gate tests run on either admitted host; the admitted leaf for THIS host is the valid input.
-    $script:hostLeaf = Get-ApplicationReleaseAdmittedSignerThumbprint -HostName $env:COMPUTERNAME
+    # AceOutpost is Foundation-signed from 0.1.33 (Bill, 2026-12-13); name the product, since utat022 has one Current leaf per owner.
+    $script:hostLeaf = Get-ApplicationReleaseAdmittedSignerThumbprint -HostName $env:COMPUTERNAME -ProductId 'AceOutpost'
     $script:common = @{
       BuildToolingModulePath = $script:manifest; SourcePath = (Join-Path $script:tmp 'ace')
       BuildMasterBuildId = '1'; BuildNumber = '1'; ExecutionId = '1'; ApplicationName = 'AceOutpost-Build'; Branch = 'b'; Stage = 'Build'
@@ -266,6 +268,12 @@ Describe 'Invoke-ApplicationBuildMasterStage fails closed before any compile' {
 
   It 'refuses a product the boundary does not admit' {
     { Invoke-ApplicationBuildMasterStage @script:common -ProductId 'AceMobile' -CodeSigningCertificateThumbprint $script:hostLeaf -Confirm:$false } | Should -Throw -ExpectedMessage '*not admitted*'
+  }
+
+  It 'refuses the other owner''s leaf for AceOutpost on utat022' {
+    if (([Environment]::MachineName).ToLowerInvariant() -cne 'utat022') { Set-ItResult -Skipped -Because 'utat022 holds one Current leaf per owner'; return }
+    $consulting = Get-ApplicationReleaseAdmittedSignerThumbprint -HostName 'utat022' -ProductId 'AceCommander'
+    { Invoke-ApplicationBuildMasterStage @script:common -ProductId 'AceOutpost' -CodeSigningCertificateThumbprint $consulting -Confirm:$false } | Should -Throw -ExpectedMessage "*current admitted leaf is '$($script:hostLeaf)'*"
   }
 
   It 'refuses a signer leaf that is not admitted for this host' {
@@ -391,7 +399,7 @@ Describe 'Task 16.78 build runner sprint defaults and release-context reconcilia
         BuildToolingModulePath = $manifest; SourcePath = (Join-Path $tmp 'ace'); BuildMasterBuildId = '1'; BuildNumber = '1'; ExecutionId = '1'
         ApplicationName = 'AceOutpost-Build'; ProductId = 'AceOutpost'; Branch = 'b'; Stage = 'Build'; ArtifactsRoot = 'C:\ATAPArtifacts'
         ReleaseVersion = '0.1.16'; SourceTag = 'AceOutpost/v0.1.16'; ProGetUrl = 'https://utat022:50000'; ProGetApiKeySecretName = 'ProGet.BuildMaster.API.Key.utat022'
-        CodeSigningCertificateThumbprint = (Get-ApplicationReleaseAdmittedSignerThumbprint -HostName $env:COMPUTERNAME)
+        CodeSigningCertificateThumbprint = (Get-ApplicationReleaseAdmittedSignerThumbprint -HostName $env:COMPUTERNAME -ProductId 'AceOutpost')
         ReleaseNotes = 'n'; ExpectedTestsPassed = 1; ConversationId = '01a0a0b5-f9cf-7b83-8096-f3fdd7138ae0'
         DatabasePackagePinnedVersion = '0.1.17'; DatabasePackageCompatibleVersionRange = '[0.1.17,0.1.18)'; DatabasePackageLifecycleCeiling = 'database-stable'
         DatabaseEvidencePath = $evidence; DatabaseEvidenceSha256 = (Get-FileHash -LiteralPath $evidence -Algorithm SHA256).Hash

@@ -281,7 +281,8 @@ function Invoke-ApplicationBuildMasterStage {
         throw "Database evidence SHA-256 '$actualDatabaseEvidenceSha256' does not match DatabaseEvidenceSha256 '$DatabaseEvidenceSha256'."
       }
     }
-    $signer = Test-ApplicationReleaseSignerAdmitted -HostName $hostName -Thumbprint $CodeSigningCertificateThumbprint
+    # The signer must be the owner's leaf for THIS product (AceCommander: Consulting; AceOutpost: Foundation from 0.1.33).
+    $signer = Test-ApplicationReleaseSignerAdmitted -HostName $hostName -Thumbprint $CodeSigningCertificateThumbprint -ProductId $ProductId
     $tsa = if ([string]::IsNullOrWhiteSpace($TimestampServerUri)) { Get-ApplicationReleaseTimestampServerUri } else { [uri]$TimestampServerUri }
     if ($tsa.AbsoluteUri -cne (Get-ApplicationReleaseTimestampServerUri).AbsoluteUri) {
       throw "Timestamp authority '$($tsa.AbsoluteUri)' is not the pinned authority '$((Get-ApplicationReleaseTimestampServerUri).AbsoluteUri)'."

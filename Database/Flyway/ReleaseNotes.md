@@ -1,5 +1,16 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.44 (2026-12-13)
+
+V00052 (V6 phase B) gives AceCommander its own profile, preferences and user-directory procedures, so the service no
+longer needs the pre-V6 tables or a table grant. New `Ace.ReadOwnProfile`, `Ace.SaveOwnProfile`, `Ace.ReadOwnPreferences`,
+`Ace.SaveOwnPreferences` and `Ace.ReadOrganizationUserDirectory`, each granted EXECUTE to `[AceCommander]` only; no table grant
+and no grant on `Ace.usp_GetDecryptedUserInformation`, which `ReadOwnProfile` calls after its own caller check. Every
+procedure requires the caller to be an active account now. Saves use optimistic concurrency on both rows and create a
+missing row from the V6 signed-in email (D3). The directory returns no PII and is visible to Owners and Administrators
+(B3, Bill 2026-12-13). Refusals 61820-61825; the verifier uses 61826-61828 and the migration precondition 61829.
+Rehearsal admits the deployed V00051 head and verifies the new 00052 boundary. V00010 to V00051 are unchanged.
+
 ## 0.1.43 (2026-12-10)
 
 V00050 makes an organization's creator a member and its Owner when the organization is created (R2).

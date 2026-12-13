@@ -152,6 +152,12 @@
       "script": "V00051__V6_Ace_Organization_Tier_Safeguards.sql",
       "description": "V6 Ace Organization Tier Safeguards",
       "checksum": 1765097088
+    },
+    {
+      "version": "00052",
+      "script": "V00052__V6_Ace_Commander_Own_Profile.sql",
+      "description": "V6 Ace Commander Own Profile",
+      "checksum": 1552634609
     }
   ],
   "boundaries": [
@@ -293,6 +299,19 @@
           "sha256": "D338C9160BC7ADC36D2EE611BFAF2BE05DA8CAEB43C08B429C21B189E334E192"
         }
       ]
+    },
+    {
+      "version": "00052",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6OP52",
+      "sessionContextKey": "ATAP.V6CommanderOwnProfile52.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_CommanderOwnProfile_V00052.sql",
+          "sha256": "9971A3648D74D8FA6113C74EA328E4D54820922F8FC6746FD108CBE64447D4C8"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
@@ -307,7 +326,8 @@
     "00045",
     "00047",
     "00048",
-    "00049"
+    "00049",
+    "00051"
   ],
   "refusedLineages": [
     {

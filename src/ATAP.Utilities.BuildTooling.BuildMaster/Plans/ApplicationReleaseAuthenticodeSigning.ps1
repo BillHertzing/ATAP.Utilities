@@ -707,6 +707,9 @@ function Get-ApplicationReleaseDatabaseAdmission {
     # 0.1.43: identical bytes read back from database-experimental, -development, -integration and -qa on 2026-12-10;
     # not on database-stable. The lifecycle ceiling matches the AceCommander 0.1.23 release contract.
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.43'; CompatibleVersionRange = '[0.1.43]'; LifecycleCeiling = 'database-production'; Feed = 'database-experimental'; NupkgSha256 = 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2' }
+    # 0.1.44: V00052 (V6 AceCommander own profile), 25 migrations, 177,654 bytes. Same route as 0.1.43 (Experimental origin
+    # feed, Production ceiling). Hash of the built package, recorded 2026-12-13 from the database build (stream 1).
+    [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.44'; CompatibleVersionRange = '[0.1.44]'; LifecycleCeiling = 'database-production'; Feed = 'database-experimental'; NupkgSha256 = 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.20'; CompatibleVersionRange = '[0.1.20]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = '33850F533FA266705EC017778BD45A35E9067CC57860E798139992C3C674CFF7' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.21'; CompatibleVersionRange = '[0.1.21]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = 'PENDING_VERIFIED_0_1_21_DATABASE_STABLE_SHA256' }
   )

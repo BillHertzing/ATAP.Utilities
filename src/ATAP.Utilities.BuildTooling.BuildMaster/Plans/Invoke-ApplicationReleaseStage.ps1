@@ -127,16 +127,16 @@ function Invoke-ApplicationReleaseStage {
         $databaseAdmission.NupkgSha256 -ine 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2')) {
       throw 'AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 and 0.1.28 require the exact Production database 0.1.43 admission and Experimental origin feed.'
     }
-    # AceCommander 0.1.29 and 0.1.30 pair with database 0.1.44, retrieved from its Experimental origin feed (not on database-stable).
+    # AceCommander 0.1.29, 0.1.30 and 0.1.31 pair with database 0.1.44, retrieved from its Experimental origin feed (not on database-stable).
     $successorCommander044 = $productId -ceq 'AceCommander' -and (
-      $versionMatch.Groups['base'].Value -cin @('0.1.29', '0.1.30') -or $databaseAdmission.PinnedVersion -ceq '0.1.44')
-    if ($successorCommander044 -and ([string]$context.version -cnotin @('0.1.29', '0.1.30') -or
+      $versionMatch.Groups['base'].Value -cin @('0.1.29', '0.1.30', '0.1.31') -or $databaseAdmission.PinnedVersion -ceq '0.1.44')
+    if ($successorCommander044 -and ([string]$context.version -cnotin @('0.1.29', '0.1.30', '0.1.31') -or
         [string]$context.feedVersion -cne [string]$context.version -or $context.ceilingTier -cne 'Production' -or
         [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or
         $databaseAdmission.PinnedVersion -cne '0.1.44' -or $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
         $databaseAdmission.Feed -cne 'database-experimental' -or
         $databaseAdmission.NupkgSha256 -ine 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24')) {
-      throw 'AceCommander 0.1.29 and 0.1.30 require the exact Production database 0.1.44 admission and Experimental origin feed.'
+      throw 'AceCommander 0.1.29, 0.1.30 and 0.1.31 require the exact Production database 0.1.44 admission and Experimental origin feed.'
     }
     $commander037 = -not ($successorCommander -or $successorCommander043 -or $successorCommander044) -and $productId -ceq 'AceCommander' -and (
       $versionMatch.Groups['base'].Value -ceq '0.1.19' -or $databaseAdmission.PinnedVersion -ceq '0.1.37')

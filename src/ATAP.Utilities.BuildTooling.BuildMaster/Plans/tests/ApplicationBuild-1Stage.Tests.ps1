@@ -634,7 +634,7 @@ Describe 'Database bytes are admitted before the immutable application boundary'
     Should -Invoke Set-AuthenticodeFileSignature -Times 1 -Exactly
   }
 
-  It 'verifies Experimental-origin 0.1.44 bytes and nuspec before the <_> signing, bundle, and upload boundaries' -ForEach @('0.1.29', '0.1.30') {
+  It 'verifies Experimental-origin 0.1.44 bytes and nuspec before the <_> signing, bundle, and upload boundaries' -ForEach @('0.1.29', '0.1.30', '0.1.31') {
     Set-Database044Fixture
     $script:dbCommander044Release = $_
     $actual = Invoke-DatabaseBoundaryFixture
@@ -934,7 +934,7 @@ Describe 'AceCommander release and Experimental database pairing gate (B1)' -Tag
         -DatabasePackageCompatibleVersionRange "[$Database]" -DatabasePackageLifecycleCeiling 'database-production' } | Should -Throw
   }
 
-  It 'admits AceCommander <_> with the exact Production database 0.1.44 reference on the Experimental Build route' -ForEach @('0.1.29', '0.1.30') {
+  It 'admits AceCommander <_> with the exact Production database 0.1.44 reference on the Experimental Build route' -ForEach @('0.1.29', '0.1.30', '0.1.31') {
     Invoke-PairingGate 'AceCommander' $_ '0.1.44' -DatabasePackageCompatibleVersionRange '[0.1.44]' -DatabasePackageLifecycleCeiling 'database-production' |
       Should -BeExactly 'admitted'
   }
@@ -943,13 +943,16 @@ Describe 'AceCommander release and Experimental database pairing gate (B1)' -Tag
     @{ Product = 'AceCommander'; Release = '0.1.29'; Database = '0.1.42'; Reason = '0.1.29 needs exactly 0.1.44' },
     @{ Product = 'AceCommander'; Release = '0.1.29'; Database = '0.1.45'; Reason = '0.1.29 needs exactly 0.1.44' },
     @{ Product = 'AceCommander'; Release = '0.1.30'; Database = '0.1.43'; Reason = '0.1.30 needs exactly 0.1.44' },
-    @{ Product = 'AceCommander'; Release = '0.1.28'; Database = '0.1.44'; Reason = '0.1.44 admits only 0.1.29 and 0.1.30' },
-    @{ Product = 'AceCommander'; Release = '0.1.31'; Database = '0.1.44'; Reason = '0.1.44 admits only 0.1.29 and 0.1.30' },
+    @{ Product = 'AceCommander'; Release = '0.1.31'; Database = '0.1.43'; Reason = '0.1.31 needs exactly 0.1.44' },
+    @{ Product = 'AceCommander'; Release = '0.1.28'; Database = '0.1.44'; Reason = '0.1.44 admits only 0.1.29, 0.1.30 and 0.1.31' },
+    @{ Product = 'AceCommander'; Release = '0.1.32'; Database = '0.1.44'; Reason = '0.1.44 admits only 0.1.29, 0.1.30 and 0.1.31' },
     @{ Product = 'AceCommander'; Release = '0.1.30+abc'; Database = '0.1.44'; Reason = 'exact release version only' },
+    @{ Product = 'AceCommander'; Release = '0.1.31+abc'; Database = '0.1.44'; Reason = 'exact release version only' },
     @{ Product = 'AceCommander'; Release = '0.1.29+abc'; Database = '0.1.44'; Reason = 'exact release version only' },
     @{ Product = 'AceCommander'; Release = '0.1.29-pre'; Database = '0.1.44'; Reason = 'exact release version only' },
     @{ Product = 'AceOutpost'; Release = '0.1.29'; Database = '0.1.44'; Reason = '0.1.44 is Commander only' },
-    @{ Product = 'AceOutpost'; Release = '0.1.30'; Database = '0.1.44'; Reason = '0.1.44 is Commander only' }
+    @{ Product = 'AceOutpost'; Release = '0.1.30'; Database = '0.1.44'; Reason = '0.1.44 is Commander only' },
+    @{ Product = 'AceOutpost'; Release = '0.1.31'; Database = '0.1.44'; Reason = '0.1.44 is Commander only' }
   ) {
     { Invoke-PairingGate -ProductId $Product -ReleaseVersion $Release -DatabasePackagePinnedVersion $Database `
         -DatabasePackageCompatibleVersionRange "[$Database]" -DatabasePackageLifecycleCeiling 'database-production' } | Should -Throw

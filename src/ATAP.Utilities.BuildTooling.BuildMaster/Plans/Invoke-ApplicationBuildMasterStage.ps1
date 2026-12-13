@@ -220,12 +220,12 @@ function Invoke-ApplicationBuildMasterStage {
         throw "AceCommander $ReleaseVersion requires the exact Production database 0.1.43 reference."
       }
     }
-    # AceCommander 0.1.29 and 0.1.30 pair with database 0.1.44 (V00052), retrieved from its Experimental origin feed with a Production ceiling.
-    $isCommander044ReleaseBase = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '[+-]', 2)[0] -cin @('0.1.29', '0.1.30')
+    # AceCommander 0.1.29, 0.1.30 and 0.1.31 pair with database 0.1.44 (V00052), retrieved from its Experimental origin feed with a Production ceiling.
+    $isCommander044ReleaseBase = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '[+-]', 2)[0] -cin @('0.1.29', '0.1.30', '0.1.31')
     $isDatabase044 = [string]::Equals($DatabasePackagePinnedVersion, '0.1.44', [StringComparison]::Ordinal)
     if ($isCommander044ReleaseBase -or $isDatabase044) {
-      if (-not ($ProductId -ceq 'AceCommander' -and $ReleaseVersion -cin @('0.1.29', '0.1.30') -and $isDatabase044)) {
-        throw 'AceCommander 0.1.29 or 0.1.30 and database 0.1.44 must be selected together at exact versions.'
+      if (-not ($ProductId -ceq 'AceCommander' -and $ReleaseVersion -cin @('0.1.29', '0.1.30', '0.1.31') -and $isDatabase044)) {
+        throw 'AceCommander 0.1.29, 0.1.30 or 0.1.31 and database 0.1.44 must be selected together at exact versions.'
       }
       if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
         throw 'AceCommander database 0.1.44 permits only the Experimental Build route.'

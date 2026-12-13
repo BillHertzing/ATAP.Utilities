@@ -75,6 +75,21 @@ BeforeAll {
     Save-FixtureContext $fixture
     $fixture
   }
+  function New-Commander044ContextFixture {
+    param([string] $Version = '0.1.31')
+    # AceCommander 0.1.29, 0.1.30 or 0.1.31 with database 0.1.44 from its Experimental origin feed and a Production ceiling.
+    $fixture = New-ReleaseContextFixture -Version $Version
+    $fixture.Context.experimentalFeed = 'releasebundle-experimental'
+    $fixture.Context.feedVersion = $Version
+    $fixture.Context.ceilingTier = 'Production'
+    $fixture.Context.databasePackageReference = [ordered]@{
+      id = 'ATAPUtilities.Database'; pinnedVersion = '0.1.44'; compatibleVersionRange = '[0.1.44]'
+      lifecycleCeiling = 'database-production'; feed = 'database-experimental'
+      nupkgSha256 = 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24'
+    }
+    Save-FixtureContext $fixture
+    $fixture
+  }
 }
 
 Describe 'Application release fail-closed preparation' {
@@ -570,6 +585,77 @@ Describe 'Exact 023 Commander Production context preparation with database 0.1.4
   It 'refuses database 0.1.43 paired with the 0.1.20 successor release' {
     $fixture = New-Commander043ContextFixture
     $fixture.Context.version = '0.1.20'; $fixture.Context.feedVersion = '0.1.20'
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+}
+
+Describe 'Exact 029, 030 and 031 Commander Production context preparation with database 0.1.44' -Tag 'Admission044' {
+  BeforeEach {
+    Mock Import-Module { throw 'Unexpected module import' }
+    Mock Resolve-ApplicationReleaseSecret { throw 'Unexpected secret lookup' }
+    Mock Invoke-WebRequest { throw 'Unexpected download' }
+    Mock Invoke-RestMethod { throw 'Unexpected upload or promotion' }
+    Mock Start-Transcript { throw 'Unexpected transcript' }
+  }
+  AfterEach {
+    Should -Invoke Import-Module -Times 0 -Exactly
+    Should -Invoke Resolve-ApplicationReleaseSecret -Times 0 -Exactly
+    Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    Should -Invoke Start-Transcript -Times 0 -Exactly
+  }
+  It 'admits <_> with 0.1.44 at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31') {
+    $fixture = New-Commander044ContextFixture -Version $_
+    $tiers = @('Experimental','Development','Integration','QA','Production')
+    $runRoot = Join-Path $fixture.Context.evidenceRoot '42'
+    for ($index=0; $index -lt $tiers.Count; $index++) {
+      $stage = $tiers[$index]
+      if ($index -gt 0) {
+        { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -WhatIf } | Should -Throw
+        [IO.Directory]::CreateDirectory($runRoot) | Out-Null
+        @{success=$true; contextSha256=$fixture.Hash; bundleSha256=$fixture.Context.bundleSha256; buildId='42';stage=$tiers[$index-1]} | ConvertTo-Json | Set-Content (Join-Path $runRoot ($tiers[$index-1]+'.json'))
+      }
+      { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash $stage 42 -WhatIf } | Should -Not -Throw
+    }
+  }
+  It 'refuses altered 0.1.31 release coordinate <Field> = <Value> before effects' -ForEach @(
+    @{ Field = 'version'; Value = '0.1.31+metadata' },
+    @{ Field = 'version'; Value = '0.1.31-pre' },
+    @{ Field = 'version'; Value = '0.1.32' },
+    @{ Field = 'version'; Value = '0.1.28' },
+    @{ Field = 'feedVersion'; Value = '0.1.30' },
+    @{ Field = 'ceilingTier'; Value = 'Experimental' },
+    @{ Field = 'experimentalFeed'; Value = 'releasebundle-production' },
+    @{ Field = 'productId'; Value = 'AceOutpost' }
+  ) {
+    $fixture = New-Commander044ContextFixture -Version '0.1.31'
+    $fixture.Context[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+  It 'refuses altered 0.1.44 database field <Field> = <Value> for 0.1.31 before effects' -ForEach @(
+    @{ Field = 'id'; Value = 'Other.Database' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.43' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.45' },
+    @{ Field = 'compatibleVersionRange'; Value = '[0.1.44,0.1.45)' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-stable' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-experimental' },
+    @{ Field = 'feed'; Value = 'database-stable' },
+    @{ Field = 'feed'; Value = 'database-qa' },
+    @{ Field = 'nupkgSha256'; Value = 'A' * 64 }
+  ) {
+    $fixture = New-Commander044ContextFixture -Version '0.1.31'
+    $fixture.Context.databasePackageReference[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+  It 'refuses database 0.1.44 paired with the 0.1.43-era release 0.1.28' {
+    $fixture = New-Commander044ContextFixture -Version '0.1.31'
+    $fixture.Context.version = '0.1.28'; $fixture.Context.feedVersion = '0.1.28'
     Save-FixtureContext $fixture
     { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
     Test-Path $fixture.Context.evidenceRoot | Should -BeFalse

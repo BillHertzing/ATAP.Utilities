@@ -29,7 +29,19 @@ function Get-BoltOnReleaseProductRows {
   .OUTPUTS
     PSCustomObject[] with ProductId, Status, Owner, Repository, ProjectPath, TestProjectPath, NuGetLockFile, EntryFile,
     SignedFiles, RetainedSignedFiles, AppFiles, ProductCode, CatalogProductId, DescriptorType,
-    PrivateDataFile and Reason.
+    PrivateDataFile, TargetFramework, EmbeddedSqlResourcePrefix, SectionPath, ProjectLockFiles and Reason.
+    ProjectLockFiles 'Product' passes NuGetLockFile as the global NuGetLockFilePath and builds the project alone
+    (BuildProjectReferences=false). 'EachProject' is for a product with project references: its repository gives each
+    project in the restore graph its own committed win-x64 lock file, so no global lock path is passed and the
+    referenced projects are built.
+    TargetFramework is the framework the product is built for. BuildOutputFolder is its folder under the artifacts
+    bin\<project>\ folder: release_<TargetFramework>_win-x64 for a project that declares TargetFrameworks, and
+    release_win-x64 for one that declares a single TargetFramework (the SDK artifacts layout leaves the framework out).
+    EmbeddedSqlResourcePrefix is the manifest-resource prefix of each templates/*.sql embedded in the entry assembly.
+    SectionPath, when set, is the product repository's committed boltOn section (section schema 2). Prepare freezes
+    it into the approval request after checking it against this row and the payload, and the package uses it with
+    the schema script hashes filled in. When it is null the runner writes the minimal section (no requires, shared
+    assemblies, exports, imports or provisioning binding), as it does for AIProxy.
   .EXAMPLE
     Get-BoltOnReleaseProductRows | Where-Object Status -eq 'Admitted'
   #>
@@ -77,27 +89,102 @@ function Get-BoltOnReleaseProductRows {
       CatalogProductId    = '78c470a2-663a-45a9-848a-2fc8ffaa9038'
       DescriptorType      = 'ATAP.Utilities.BoltOns.AIProxy.AiProxyBoltOnDescriptor'
       PrivateDataFile     = 'AiProxy.Host.sqlite'
+      TargetFramework     = 'net10.0-windows'
+      BuildOutputFolder   = 'release_net10.0-windows_win-x64'
+      EmbeddedSqlResourcePrefix = 'ATAP.Utilities.BoltOns.AIProxy.'
+      SectionPath         = $null
+      ProjectLockFiles    = 'Product'
       Reason              = $null
     }
     [pscustomobject]@{
-      ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; Status = 'NotAdmitted'; Owner = 'Consulting'; Repository = 'Ace'
-      ProjectPath = 'AceOutpost.BoltOn.CoordinatorCommunications/AceOutpost.BoltOn.CoordinatorCommunications.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
-      EntryFile = 'app/AceOutpost.BoltOn.CoordinatorCommunications.dll'; SignedFiles = @(); RetainedSignedFiles = @($foundationInterfaces); AppFiles = @()
-      ProductCode = 'atap-consulting.coordinator-communications'; CatalogProductId = '3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8'; DescriptorType = $null; PrivateDataFile = $null
-      Reason = 'The Ace sign and release scripts require an elevated caller, write into the worktree by default and emit manifest schema 1 or 2; they must be made callable by the BuildMaster service identity first.'
+      # Admitted for 0.1.3 (Bill, 2026-12-13: "the two 0.1.3 BoltOns should be released Through the BuildMaster BoltOn
+      # release pipeline"). Consulting owns it. The Consulting leaf 49A8C6D1 signs the entry and the two Contracts
+      # assemblies it ships and shares (the rule in Ace Deployment/BoltOnRelease/BoltOnSignerPolicy.ps1); the
+      # Foundation-signed Interfaces is kept byte for byte.
+      ProductId           = 'AceOutpost.BoltOn.CoordinatorCommunications'
+      Status              = 'Admitted'
+      Owner               = 'Consulting'
+      Repository          = 'Ace'
+      ProjectPath         = 'AceOutpost.BoltOn.CoordinatorCommunications/AceOutpost.BoltOn.CoordinatorCommunications.csproj'
+      TestProjectPath     = 'AceOutpost.BoltOn.CoordinatorCommunications/tests/AceOutpost.BoltOn.CoordinatorCommunications.Tests/AceOutpost.BoltOn.CoordinatorCommunications.Tests.csproj'
+      NuGetLockFile       = 'AceOutpost.BoltOn.CoordinatorCommunications/packages.win-x64.lock.json'
+      TestFixtureRootVariable = $null
+      EntryFile           = 'app/AceOutpost.BoltOn.CoordinatorCommunications.dll'
+      SignedFiles         = @(
+        'app/AceOutpost.BoltOn.CoordinationLifecycle.Contracts.dll'
+        'app/AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll'
+        'app/AceOutpost.BoltOn.CoordinatorCommunications.dll'
+      )
+      RetainedSignedFiles = @($foundationInterfaces)
+      # The app/ members of the released 0.1.2 package, exactly. Everything else in the build output is host-provided.
+      AppFiles            = @(
+        'ATAP.Utilities.BoltOnFoundation.Interfaces.dll'
+        'ATAP.Utilities.Sqlite.MigrationContract.dll'
+        'AceOutpost.BoltOn.CoordinationLifecycle.Contracts.dll'
+        'AceOutpost.BoltOn.CoordinationLifecycle.Contracts.pdb'
+        'AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll'
+        'AceOutpost.BoltOn.CoordinatorCommunications.Contracts.pdb'
+        'AceOutpost.BoltOn.CoordinatorCommunications.deps.json'
+        'AceOutpost.BoltOn.CoordinatorCommunications.dll'
+        'AceOutpost.BoltOn.CoordinatorCommunications.pdb'
+        'Microsoft.Data.Sqlite.dll'
+        'Microsoft.EntityFrameworkCore.Abstractions.dll'
+        'Microsoft.EntityFrameworkCore.Relational.dll'
+        'Microsoft.EntityFrameworkCore.Sqlite.dll'
+        'Microsoft.EntityFrameworkCore.dll'
+        'Microsoft.Extensions.Caching.Abstractions.dll'
+        'Microsoft.Extensions.Caching.Memory.dll'
+        'Microsoft.Extensions.Configuration.Abstractions.dll'
+        'Microsoft.Extensions.DependencyInjection.Abstractions.dll'
+        'Microsoft.Extensions.DependencyInjection.dll'
+        'Microsoft.Extensions.DependencyModel.dll'
+        'Microsoft.Extensions.Logging.Abstractions.dll'
+        'Microsoft.Extensions.Logging.dll'
+        'Microsoft.Extensions.Options.dll'
+        'Microsoft.Extensions.Primitives.dll'
+        'SQLitePCLRaw.core.dll'
+        'System.IO.Hashing.dll'
+      )
+      ProductCode         = 'atap-consulting.coordinator-communications'
+      CatalogProductId    = '3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8'
+      DescriptorType      = 'AceOutpost.BoltOn.CoordinatorCommunications.CoordinatorCommunicationsBoltOnDescriptor'
+      PrivateDataFile     = 'atap-consulting.coordinator-communications.Host.sqlite'
+      TargetFramework     = 'net10.0'
+      BuildOutputFolder   = 'release_win-x64'
+      EmbeddedSqlResourcePrefix = 'Communications.Schema.'
+      SectionPath         = 'Deployment/BoltOnRelease/Sections/Communications-boltOn-Final.json'
+      ProjectLockFiles    = 'EachProject'
+      Reason              = $null
     }
     [pscustomobject]@{
-      ProductId = 'AceOutpost.BoltOn.Orchestrator'; Status = 'NotAdmitted'; Owner = 'Consulting'; Repository = 'Ace'
-      ProjectPath = 'AceOutpost.BoltOn.Orchestrator/AceOutpost.BoltOn.Orchestrator.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
-      EntryFile = 'app/AceOutpost.BoltOn.Orchestrator.dll'; SignedFiles = @(); RetainedSignedFiles = @($foundationInterfaces); AppFiles = @()
-      ProductCode = 'atap-consulting.coordinator-orchestrator'; CatalogProductId = 'f8706e39-837d-4e6f-9502-d9e09d837dfa'; DescriptorType = $null; PrivateDataFile = $null
-      Reason = 'The Ace sign and release scripts require an elevated caller, write into the worktree by default and emit manifest schema 1 or 2; they must be made callable by the BuildMaster service identity first.'
+      # Admitted 2026-12-13: Bill, "the two 0.1.3 BoltOns should be released Through the BuildMaster BoltOn release
+      # pipeline". The app/ list is the released, signed 0.1.2 manifest's (stream 9, Orchestrator-Admission-Facts.md).
+      ProductId = 'AceOutpost.BoltOn.Orchestrator'; Status = 'Admitted'; Owner = 'Consulting'; Repository = 'Ace'
+      ProjectPath = 'AceOutpost.BoltOn.Orchestrator/AceOutpost.BoltOn.Orchestrator.csproj'
+      TestProjectPath = 'AceOutpost.BoltOn.Orchestrator/tests/AceOutpost.BoltOn.Orchestrator.UnitTests/AceOutpost.BoltOn.Orchestrator.UnitTests.csproj'
+      NuGetLockFile = 'AceOutpost.BoltOn.Orchestrator/packages.win-x64.lock.json'; TestFixtureRootVariable = $null
+      EntryFile = 'app/AceOutpost.BoltOn.Orchestrator.dll'
+      SignedFiles = @('app/AceOutpost.BoltOn.Orchestrator.Contracts.dll', 'app/AceOutpost.BoltOn.Orchestrator.dll')
+      RetainedSignedFiles = @($foundationInterfaces)
+      AppFiles = @(
+        'ATAP.Utilities.BoltOnFoundation.Interfaces.dll', 'ATAP.Utilities.Sqlite.MigrationContract.dll', 'AceOutpost.BoltOn.Orchestrator.Contracts.dll',
+        'AceOutpost.BoltOn.Orchestrator.deps.json', 'AceOutpost.BoltOn.Orchestrator.dll', 'Microsoft.Data.Sqlite.dll',
+        'Microsoft.EntityFrameworkCore.Abstractions.dll', 'Microsoft.EntityFrameworkCore.Relational.dll', 'Microsoft.EntityFrameworkCore.Sqlite.dll',
+        'Microsoft.EntityFrameworkCore.dll', 'Microsoft.Extensions.Caching.Abstractions.dll', 'Microsoft.Extensions.Caching.Memory.dll',
+        'Microsoft.Extensions.Configuration.Abstractions.dll', 'Microsoft.Extensions.DependencyInjection.Abstractions.dll', 'Microsoft.Extensions.DependencyInjection.dll',
+        'Microsoft.Extensions.DependencyModel.dll', 'Microsoft.Extensions.Logging.Abstractions.dll', 'Microsoft.Extensions.Logging.dll',
+        'Microsoft.Extensions.Options.dll', 'Microsoft.Extensions.Primitives.dll', 'SQLitePCLRaw.core.dll', 'System.IO.Hashing.dll')
+      ProductCode = 'atap-consulting.coordinator-orchestrator'; CatalogProductId = 'f8706e39-837d-4e6f-9502-d9e09d837dfa'
+      DescriptorType = 'AceOutpost.BoltOn.Orchestrator.OrchestratorBoltOnDescriptor'; PrivateDataFile = 'atap-consulting.coordinator-orchestrator.Host.sqlite'
+      TargetFramework = 'net10.0'; BuildOutputFolder = 'release_win-x64'; EmbeddedSqlResourcePrefix = 'Orchestrator.Migrations.'; SectionPath = 'Deployment/BoltOnRelease/Sections/Orchestrator-boltOn-Final.json'; ProjectLockFiles = 'EachProject'
+      Reason = $null
     }
     [pscustomobject]@{
       ProductId = 'AceOutpost.Installer'; Status = 'NotAdmitted'; Owner = 'Consulting'; Repository = 'Ace'
       ProjectPath = 'AceOutpost.DeveloperInstaller/AceOutpost.DeveloperInstaller.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
       EntryFile = 'app/AceOutpost.DeveloperInstaller.exe'; SignedFiles = @(); RetainedSignedFiles = @(); AppFiles = @()
       ProductCode = $null; CatalogProductId = $null; DescriptorType = $null; PrivateDataFile = $null
+      TargetFramework = $null; BuildOutputFolder = $null; EmbeddedSqlResourcePrefix = $null; SectionPath = $null; ProjectLockFiles = $null
       Reason = 'No committed publish, sign, pack or feed route exists for the Developer Installer; its pack script is uncommitted and was tested only synthetically.'
     }
   )
@@ -123,6 +210,79 @@ function Get-BoltOnReleaseProduct {
   return $rows[0]
 }
 
+function Resolve-BoltOnReleaseSection {
+  <#
+  .SYNOPSIS
+    Checks a product's committed boltOn section against its product row and payload, and returns it with the schema
+    script hashes filled in.
+  .DESCRIPTION
+    Used for a product whose row names a SectionPath. The section must be section schema 2 with exactly the eleven
+    members the schema-3 manifest carries. Its identity must equal the product row. It must have one private store,
+    the row's PrivateDataFile, whose schemaScripts name exactly the payload's templates/*.sql (in the declared run
+    order). A declared script hash must equal the payload's. Every shared assembly must be a payload member. The
+    consents list must be empty, because the runner packs no consent terms and the descriptor check requires none.
+    Fails closed on anything else.
+  .PARAMETER Section
+    The section as an ordered dictionary (ConvertFrom-Json -AsHashtable).
+  .PARAMETER Product
+    The product row (Get-BoltOnReleaseProduct).
+  .PARAMETER PayloadHashes
+    Dictionary of payload member path to its SHA-256 (upper-case hex), for every payload member.
+  .OUTPUTS
+    System.Collections.Specialized.OrderedDictionary: the section in canonical member order, each schema script as
+    path and sha256.
+  .EXAMPLE
+    Resolve-BoltOnReleaseSection -Section $section -Product $product -PayloadHashes $hashes
+  #>
+  [CmdletBinding()]
+  [OutputType([System.Collections.Specialized.OrderedDictionary])]
+  param(
+    [Parameter(Mandatory)][Collections.IDictionary]$Section,
+    [Parameter(Mandatory)]$Product,
+    [Parameter(Mandatory)][Collections.IDictionary]$PayloadHashes
+  )
+  $members = 'schemaVersion', 'productCode', 'catalogProductId', 'entryAssembly', 'descriptorType', 'privateData',
+    'requires', 'sharedAssemblies', 'exports', 'imports', 'consents'
+  $keys = @($Section.Keys)
+  if ($keys.Count -ne $members.Count -or @($keys | Where-Object { $members -cnotcontains $_ }).Count) {
+    throw "The boltOn section must have exactly these members: $($members -join ', '). It has: $($keys -join ', ')."
+  }
+  if (($Section['schemaVersion'] -isnot [long] -and $Section['schemaVersion'] -isnot [int]) -or $Section['schemaVersion'] -ne 2) { throw 'The boltOn section must be section schema 2.' }
+  foreach ($pair in @(@('productCode', $Product.ProductCode), @('catalogProductId', $Product.CatalogProductId), @('entryAssembly', $Product.EntryFile), @('descriptorType', $Product.DescriptorType))) {
+    if ($Section[$pair[0]] -isnot [string] -or $Section[$pair[0]] -cne $pair[1]) { throw "The boltOn section's $($pair[0]) '$($Section[$pair[0]])' differs from the product row ('$($pair[1])')." }
+  }
+  foreach ($list in 'privateData', 'requires', 'sharedAssemblies', 'exports', 'imports', 'consents') {
+    if ($null -eq $Section[$list] -or $Section[$list] -is [string] -or $Section[$list] -is [Collections.IDictionary] -or $Section[$list] -isnot [Collections.IEnumerable]) { throw "The boltOn section's $list must be a JSON array." }
+  }
+  if (@($Section['consents']).Count -ne 0) { throw 'The boltOn section declares consents; this route packs no consent terms.' }
+  $stores = @($Section['privateData'])
+  if ($stores.Count -ne 1 -or $stores[0] -isnot [Collections.IDictionary] -or $stores[0]['file'] -cne $Product.PrivateDataFile) { throw "The boltOn section must declare exactly one private store, '$($Product.PrivateDataFile)'." }
+  $storeKeys = @($stores[0].Keys)
+  if (@($storeKeys | Where-Object { $_ -cnotin 'file', 'schemaScripts', 'provisioningBinding' }).Count -or $storeKeys -cnotcontains 'schemaScripts') { throw "The private store has members other than file, schemaScripts and provisioningBinding, or no schemaScripts: $($storeKeys -join ', ')." }
+  if ($storeKeys -ccontains 'provisioningBinding' -and ($stores[0]['provisioningBinding'] -isnot [string] -or $stores[0]['provisioningBinding'] -cnotmatch '\A[A-Za-z_][A-Za-z0-9_]{0,127}\z')) { throw 'The provisioningBinding is not an identifier.' }
+  $templates = @($PayloadHashes.Keys | Where-Object { ([string]$_).StartsWith('templates/', [StringComparison]::Ordinal) })
+  $filled = [Collections.Generic.List[object]]::new()
+  foreach ($script in @($stores[0]['schemaScripts'])) {
+    if ($script -isnot [Collections.IDictionary] -or @($script.Keys | Where-Object { $_ -cnotin 'path', 'sha256' }).Count -or $script['path'] -isnot [string]) { throw 'Each schema script must be an object with path and an optional sha256.' }
+    $path = $script['path']
+    if (-not $path.StartsWith('templates/', [StringComparison]::Ordinal) -or -not $PayloadHashes.Contains($path)) { throw "Schema script '$path' is not a templates/ member of the payload." }
+    if (@($filled | Where-Object { $_.path -ceq $path }).Count) { throw "Schema script '$path' is listed twice." }
+    if ($script.Contains('sha256') -and $script['sha256'] -cne $PayloadHashes[$path]) { throw "Schema script '$path' declares a hash that differs from the payload." }
+    $filled.Add([ordered]@{ path = $path; sha256 = [string]$PayloadHashes[$path] })
+  }
+  $declared = [Collections.Generic.HashSet[string]]::new([string[]]@($filled | ForEach-Object { $_.path }), [StringComparer]::Ordinal)
+  if ($filled.Count -eq 0 -or -not $declared.SetEquals([string[]]$templates)) { throw "The schema scripts ($(@($filled | ForEach-Object { $_.path }) -join ', ')) differ from the payload's templates ($($templates -join ', '))." }
+  foreach ($shared in @($Section['sharedAssemblies'])) {
+    if ($shared -isnot [Collections.IDictionary] -or $shared['path'] -isnot [string] -or -not $PayloadHashes.Contains($shared['path'])) { throw "Shared assembly '$($shared['path'])' is not a payload member." }
+  }
+  $store = [ordered]@{ file = $stores[0]['file']; schemaScripts = $filled.ToArray() }
+  if ($storeKeys -ccontains 'provisioningBinding') { $store['provisioningBinding'] = $stores[0]['provisioningBinding'] }
+  $result = [ordered]@{}
+  foreach ($m in $members) { $result[$m] = ($m -ceq 'privateData') ? @($store) : $Section[$m] }
+  foreach ($list in 'requires', 'sharedAssemblies', 'exports', 'imports', 'consents') { $result[$list] = @($result[$list]) }
+  return $result
+}
+
 function Get-BoltOnReleaseTiers {
   <#
   .SYNOPSIS
@@ -144,8 +304,10 @@ function Get-BoltOnReleaseProductionProducts {
     Returns the product ids whose release route may name Production as its ceiling.
   .DESCRIPTION
     Production is held for every product except the ones listed here. Bill's decision of 2026-12-11
-    ("Production, change pipeline") admits the AIProxy route only. Adding a product id to this list is a
-    reviewed change to this file and needs Bill's decision for that product.
+    ("Production, change pipeline") admits the AIProxy route. Bill's decision of 2026-12-13
+    ("Communications & orchestrator should be admitted to production") admits the Coordinator
+    Communications and Orchestrator routes. Adding a product id to this list is a reviewed change to this
+    file and needs Bill's decision for that product.
   .OUTPUTS
     System.String[]
   .EXAMPLE
@@ -154,7 +316,7 @@ function Get-BoltOnReleaseProductionProducts {
   [CmdletBinding()]
   [OutputType([string[]])]
   param()
-  return @('ATAP.Utilities.BoltOns.AIProxy')
+  return @('ATAP.Utilities.BoltOns.AIProxy', 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator')
 }
 
 function Get-BoltOnReleaseHeldTiers {

@@ -9,7 +9,7 @@
 #                   per allowlisted file AS THE BUILDMASTER SERVICE IDENTITY, independent verification in
 #                   a separate process, deterministic package, upload to releasebundle-experimental.
 #   Development, Integration, QA - promote the same bytes one hop, only while stage <= CeilingTier.
-#   Production    - one more hop for a product Get-BoltOnReleaseProductionProducts admits (AIProxy); refused for every other.
+#   Production    - one more hop for a product Get-BoltOnReleaseProductionProducts admits; refused for every other.
 #   A tier stage above CeilingTier ends quietly: it succeeds, promotes nothing and writes no marker.
 #
 # STANDING RULE (Bill, 2026-12-10): no AI chat may call Approve-BuildMasterStage, or use
@@ -440,13 +440,22 @@ function Invoke-BoltOnReleaseBuildMasterStage {
           $r
         })
       $scripts = @($payload.Keys | Where-Object { $_.StartsWith('templates/', [StringComparison]::Ordinal) })
-      $policy = @{ productId = $ProductId; code = $product.ProductCode; catalog = $product.CatalogProductId; store = $product.PrivateDataFile; binding = $null; descriptorType = $product.DescriptorType; scripts = $scripts }
-      $section = [ordered]@{
-        schemaVersion = 2; productCode = $product.ProductCode; catalogProductId = $product.CatalogProductId
-        entryAssembly = $product.EntryFile; descriptorType = $product.DescriptorType
-        privateData = @([ordered]@{ file = $product.PrivateDataFile; schemaScripts = @($scripts | ForEach-Object { [ordered]@{ path = $_; sha256 = (Get-CoordinatorCandidateHash $payload[$_]) } }) })
-        requires = @(); sharedAssemblies = @(); exports = @(); imports = @(); consents = @()
+      $binding = $null
+      if ($null -ne $Request.PSObject.Properties['section'] -and $null -ne $Request.section) {
+        # The section frozen at Prepare, re-checked against these payload bytes, with the script hashes filled in.
+        $hashes = [ordered]@{}; foreach ($path in $payload.Keys) { $hashes[$path] = Get-CoordinatorCandidateHash $payload[$path] }
+        $section = Resolve-BoltOnReleaseSection -Section ($Request.section | ConvertTo-Json -Depth 14 | ConvertFrom-Json -AsHashtable -DateKind String) -Product $product -PayloadHashes $hashes
+        $scripts = @($section.privateData[0].schemaScripts | ForEach-Object { $_.path })
+        if ($section.privateData[0].Contains('provisioningBinding')) { $binding = $section.privateData[0].provisioningBinding }
+      } else {
+        $section = [ordered]@{
+          schemaVersion = 2; productCode = $product.ProductCode; catalogProductId = $product.CatalogProductId
+          entryAssembly = $product.EntryFile; descriptorType = $product.DescriptorType
+          privateData = @([ordered]@{ file = $product.PrivateDataFile; schemaScripts = @($scripts | ForEach-Object { [ordered]@{ path = $_; sha256 = (Get-CoordinatorCandidateHash $payload[$_]) } }) })
+          requires = @(); sharedAssemblies = @(); exports = @(); imports = @(); consents = @()
+        }
       }
+      $policy = @{ productId = $ProductId; code = $product.ProductCode; catalog = $product.CatalogProductId; store = $product.PrivateDataFile; binding = $binding; descriptorType = $product.DescriptorType; scripts = $scripts }
 
       # Descriptor probe in a fresh child process on scratch copies of the application assemblies.
       $probeRoot = Join-Path $OutRoot 'Scratch\Descriptor'
@@ -521,15 +530,20 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       }
       $project = Join-Path $sourceFull $product.ProjectPath
       $rootForward = $artifactsFull.Replace('\', '/')
-      $common = @(
-        "-p:NuGetLockFilePath=$nuGetLockFilePath", '-p:RestorePackagesWithLockFile=true', '-p:RestoreForceEvaluate=false', '-p:NuGetAudit=false',
+      # A product with project references (ProjectLockFiles = 'EachProject') lets its repository give every project in
+      # the restore graph its own committed win-x64 lock file; a global NuGetLockFilePath would point them all at one file.
+      # Its repository selects that file on RuntimeIdentifier, which 'restore --runtime' does not set (it sets the plural
+      # RuntimeIdentifiers), so it is passed explicitly.
+      $lockProperty = ($product.ProjectLockFiles -ceq 'EachProject') ? @('-p:RuntimeIdentifier=win-x64') : @("-p:NuGetLockFilePath=$nuGetLockFilePath")
+      $common = $lockProperty + @(
+        '-p:RestorePackagesWithLockFile=true', '-p:RestoreForceEvaluate=false', '-p:NuGetAudit=false',
         '-p:SelfContained=false', '-p:UseAppHost=false', '-p:CopyLocalLockFileAssemblies=true', '-p:GenerateDependencyFile=true', '-p:GeneratePackageOnBuild=false',
         '-p:PackageLifeCycleStage=Sprint', "-p:ATAPArtifactsRoot=$rootForward", "-p:ATAPArtifactsWorktreeId=$worktreeId", "-p:ATAPArtifactsExecutionId=$executionName",
         '-p:ATAPLoadBearingLockValidation=true')
       $steps = [ordered]@{
         Restore = @('restore', $project, '--runtime', 'win-x64', '--locked-mode', '--disable-build-servers', '--tl:off', '--configfile', $NuGetConfigPath, '--packages', "$buildRoot\NuGet", '--artifacts-path', $buildRoot, '-p:Configuration=Release') + $common
-        Build   = @('build', $project, '--configuration', 'Release', '--framework', 'net10.0-windows', '--runtime', 'win-x64', '--no-restore', '--disable-build-servers', '--tl:off', '--artifacts-path', $buildRoot,
-          "-p:RestoreConfigFile=$NuGetConfigPath", "-p:RestorePackagesPath=$buildRoot\NuGet", '-p:RestoreLockedMode=true', '-p:BuildProjectReferences=false') + $common
+        Build   = @('build', $project, '--configuration', 'Release', '--framework', $product.TargetFramework, '--runtime', 'win-x64', '--no-restore', '--disable-build-servers', '--tl:off', '--artifacts-path', $buildRoot,
+          "-p:RestoreConfigFile=$NuGetConfigPath", "-p:RestorePackagesPath=$buildRoot\NuGet", '-p:RestoreLockedMode=true', "-p:BuildProjectReferences=$(($product.ProjectLockFiles -ceq 'EachProject') ? 'true' : 'false')") + $common
       }
       $tests = $null
       if (-not [string]::IsNullOrEmpty($product.TestProjectPath)) {
@@ -561,7 +575,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       }
 
       # Freeze the unsigned payload: the listed application files plus every templates\*.sql.
-      $bin = Join-Path $buildRoot "bin\$(Split-Path -Leaf (Split-Path -Parent $product.ProjectPath))\release_net10.0-windows_win-x64"
+      $bin = Join-Path $buildRoot "bin\$(Split-Path -Leaf (Split-Path -Parent $product.ProjectPath))\$($product.BuildOutputFolder)"
       $unsignedRoot = Join-Path $prepareRoot 'Unsigned'
       $members = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)
       foreach ($file in $product.AppFiles) { $members.Add("app/$file", (Join-Path $bin $file)) }
@@ -591,8 +605,17 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         throw "Entry assembly facts differ from release $ReleaseVersion at $commit : $($facts | ConvertTo-Json -Depth 4 -Compress)"
       }
       foreach ($row in @($inventory | Where-Object { $_.path.StartsWith('templates/') })) {
-        $resource = "$ProductId." + [IO.Path]::GetFileName($row.path)
+        $resource = $product.EmbeddedSqlResourcePrefix + [IO.Path]::GetFileName($row.path)
         if (-not $facts.EmbeddedSql.Contains($resource) -or $facts.EmbeddedSql[$resource] -cne $row.sha256) { throw "Template '$($row.path)' differs from the migration embedded in the entry assembly." }
+      }
+      # A product with a committed boltOn section: freeze it into the request, checked against the row and payload.
+      $section = $null; $sectionSource = $null
+      if (-not [string]::IsNullOrEmpty($product.SectionPath)) {
+        $sectionFile = Join-Path $sourceFull $product.SectionPath
+        if (-not (Test-Path -LiteralPath $sectionFile -PathType Leaf)) { throw "The committed boltOn section '$sectionFile' is missing." }
+        $hashes = [ordered]@{}; foreach ($row in $inventory) { $hashes[$row.path] = $row.sha256 }
+        $section = Resolve-BoltOnReleaseSection -Section (Get-Content -LiteralPath $sectionFile -Raw | ConvertFrom-Json -AsHashtable -DateKind String) -Product $product -PayloadHashes $hashes
+        $sectionSource = [ordered]@{ path = $product.SectionPath; sha256 = (Get-FileHash -LiteralPath $sectionFile -Algorithm SHA256).Hash; commit = $commit }
       }
       $request = [ordered]@{
         documentType = 'BoltOnReleaseApprovalRequest'; schemaVersion = 1
@@ -601,7 +624,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         informationalVersion = $facts.InformationalVersion; entryMvid = $facts.Mvid
         signer = [ordered]@{ owner = $product.Owner; thumbprint = $signer.Thumbprint; leafSha256 = $signer.LeafSha256; identity = "$env:USERDOMAIN\$env:USERNAME" }
         filesToSign = @($product.SignedFiles); retainedSignedFiles = @($product.RetainedSignedFiles)
-        inventory = $inventory; tests = $tests; build = $phases
+        inventory = $inventory; tests = $tests; build = $phases; section = $section; sectionSource = $sectionSource
         buildMaster = [ordered]@{ application = $ApplicationName; buildId = $BuildMasterBuildId; buildNumber = $BuildNumber; executionId = $ExecutionId }
         approval = 'Bill approves the Experimental stage of this build in BuildMaster. That approval covers signing these files and promotion up to ceilingTier. No AI chat may call Approve-BuildMasterStage or Start-BuildMasterDeployment -Force on this pipeline.'
         preparedUtc = [DateTimeOffset]::UtcNow.ToString('o')

@@ -58,8 +58,6 @@ Describe 'BoltOn release boundary' {
   }
 
   It 'refuses <ProductId> until its release route is admitted' -ForEach @(
-    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications' }
-    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator' }
     @{ ProductId = 'AceOutpost.Installer' }
   ) {
     { Get-BoltOnReleaseProduct -ProductId $ProductId } | Should -Throw '*not admitted*'
@@ -137,7 +135,8 @@ Describe 'BoltOn release boundary' {
   It 'keeps Production held for product <ProductId>' -ForEach @(
     @{ ProductId = '' }
     @{ ProductId = 'atap.utilities.boltons.aiproxy' }
-    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator' }
+    @{ ProductId = 'aceoutpost.boltOn.coordinatorcommunications' }
+    @{ ProductId = 'AceOutpost.BoltOn.orchestrator' }
     @{ ProductId = 'AceOutpost.Installer' }
   ) {
     Get-BoltOnReleaseHeldTiers -ProductId $ProductId | Should -Contain 'Production'
@@ -149,9 +148,23 @@ Describe 'BoltOn release boundary' {
     { Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier 'Production' -ReleaseVersion '0.1.11' -ProductId $ProductId } | Should -Throw '*is not one of*'
   }
 
-  It 'admits only AIProxy to Production' {
-    @(Get-BoltOnReleaseProductionProducts) | Should -BeExactly @('ATAP.Utilities.BoltOns.AIProxy')
-    @(Get-BoltOnReleaseHeldTiers -ProductId 'ATAP.Utilities.BoltOns.AIProxy').Count | Should -Be 0
+  It 'admits exactly AIProxy, Communications and Orchestrator to Production' {
+    @(Get-BoltOnReleaseProductionProducts) | Should -BeExactly @('ATAP.Utilities.BoltOns.AIProxy', 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator')
+    foreach ($id in Get-BoltOnReleaseProductionProducts) { @(Get-BoltOnReleaseHeldTiers -ProductId $id).Count | Should -Be 0 }
+  }
+
+  It 'lets <ProductId> run every stage under a Production ceiling, accepts its Production version.json, and still stops it at a lower ceiling' -ForEach @(
+    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator' }
+  ) {
+    foreach ($stage in 'Experimental', 'Development', 'Integration', 'QA', 'Production') {
+      { Assert-BoltOnReleaseStageAllowed -Stage $stage -CeilingTier 'Production' -ProductId $ProductId } | Should -Not -Throw
+    }
+    { Assert-BoltOnReleaseStageAllowed -Stage 'Production' -CeilingTier 'QA' -ProductId $ProductId } | Should -Throw '*above the approved ceiling*'
+    $path = Join-Path $TestDrive "coord-$([guid]::NewGuid().ToString('N'))\version.json"
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+    Set-Content -LiteralPath $path -Value '{ "version": "0.1.3", "atapCeilingTier": "Production" }' -Encoding utf8NoBOM
+    Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier 'Production' -ReleaseVersion '0.1.3' -ProductId $ProductId | Should -BeExactly 'Production'
   }
 
   It 'accepts a Production version.json for AIProxy and still requires equality (<Case>)' -ForEach @(
@@ -452,5 +465,174 @@ Describe 'BoltOnRelease-5Stage plan, pipeline and runner contract' {
     $clock | Should -BeGreaterThan 0
     $dryReturn | Should -BeGreaterThan $clock
     $firstSign | Should -BeGreaterThan $dryReturn
+  }
+}
+
+Describe 'Coordinator BoltOn admission (Communications 0.1.3)' {
+  BeforeAll {
+    # The committed Ace section of Communications 0.1.3 (Ace d290b79), as a literal so the test needs no Ace checkout.
+    $script:CommsSectionJson = @"
+{
+  "schemaVersion": 2,
+  "productCode": "atap-consulting.coordinator-communications",
+  "catalogProductId": "3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8",
+  "entryAssembly": "app/AceOutpost.BoltOn.CoordinatorCommunications.dll",
+  "descriptorType": "AceOutpost.BoltOn.CoordinatorCommunications.CoordinatorCommunicationsBoltOnDescriptor",
+  "privateData": [
+    {
+      "file": "atap-consulting.coordinator-communications.Host.sqlite",
+      "schemaScripts": [
+        { "path": "templates/V0001__Communications_Tables.sql", "sha256": "61B79417C8CC7CAF6874083EBF854FFBA41C02ADFBE4E3F2D0B38054A9F4E85E" },
+        { "path": "templates/V0002__Communications_Seed.sql", "sha256": "801AD22F1C8A8DA14934CEC8D12DE04CC8AE9E5E6A051BE1C5C548FAB69A9050" }
+      ],
+      "provisioningBinding": "CommunicationsProvisioning"
+    }
+  ],
+  "requires": [],
+  "sharedAssemblies": [
+    { "name": "AceOutpost.BoltOn.CoordinatorCommunications.Contracts", "version": "0.1.0", "compatibleFrom": "0.1.0", "path": "app/AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll" },
+    { "name": "AceOutpost.BoltOn.CoordinationLifecycle.Contracts", "version": "0.1.0", "compatibleFrom": "0.1.0", "path": "app/AceOutpost.BoltOn.CoordinationLifecycle.Contracts.dll" }
+  ],
+  "exports": [
+    { "contractAssembly": "AceOutpost.BoltOn.CoordinatorCommunications.Contracts", "type": "AceOutpost.BoltOn.CoordinatorCommunications.Contracts.ICoordinatorCommunicationsService", "name": "default" }
+  ],
+  "imports": [],
+  "consents": []
+}
+"@
+    $script:Comms = Get-BoltOnReleaseProduct -ProductId 'AceOutpost.BoltOn.CoordinatorCommunications'
+    function New-CommsHashes {
+      param([string[]]$ExtraTemplates = @())
+      $h = [ordered]@{}
+      foreach ($f in $script:Comms.AppFiles) { $h["app/$f"] = ('A' * 64) }
+      $h['templates/V0001__Communications_Tables.sql'] = '61B79417C8CC7CAF6874083EBF854FFBA41C02ADFBE4E3F2D0B38054A9F4E85E'
+      $h['templates/V0002__Communications_Seed.sql'] = '801AD22F1C8A8DA14934CEC8D12DE04CC8AE9E5E6A051BE1C5C548FAB69A9050'
+      foreach ($t in $ExtraTemplates) { $h[$t] = ('B' * 64) }
+      $h
+    }
+    function New-CommsSection { $script:CommsSectionJson | ConvertFrom-Json -AsHashtable -DateKind String }
+  }
+
+  It 'admits Communications with the Consulting signer 49A8C6D1 and its entry and two Contracts to sign' {
+    $script:Comms.Status | Should -BeExactly 'Admitted'
+    $script:Comms.Owner | Should -BeExactly 'Consulting'
+    $signer = Get-ApplicationReleaseOwnerSigner -Owner $script:Comms.Owner
+    $signer.Thumbprint | Should -BeExactly 'C7E6877A2E0FDA79D3FDA98E516E77BC914615A6'
+    $signer.LeafSha256 | Should -BeExactly '49A8C6D1BC13C07B1B098BE1CB5544154A94EFD192E3336A99AF806486E51F26'
+    @($script:Comms.SignedFiles) | Should -Be @('app/AceOutpost.BoltOn.CoordinationLifecycle.Contracts.dll', 'app/AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll', 'app/AceOutpost.BoltOn.CoordinatorCommunications.dll')
+    @($script:Comms.RetainedSignedFiles) | Should -Be @('app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll')
+    @($script:Comms.AppFiles).Count | Should -Be 26
+    foreach ($s in @($script:Comms.SignedFiles) + @($script:Comms.RetainedSignedFiles)) { @($script:Comms.AppFiles | ForEach-Object { "app/$_" }) | Should -Contain $s }
+    $script:Comms.TargetFramework | Should -BeExactly 'net10.0'
+    $script:Comms.BuildOutputFolder | Should -BeExactly 'release_win-x64'
+    $script:Comms.ProjectLockFiles | Should -BeExactly 'EachProject'
+    $script:Comms.EmbeddedSqlResourcePrefix | Should -BeExactly 'Communications.Schema.'
+    $script:Comms.SectionPath | Should -BeExactly 'Deployment/BoltOnRelease/Sections/Communications-boltOn-Final.json'
+    $script:Comms.NuGetLockFile | Should -BeExactly 'AceOutpost.BoltOn.CoordinatorCommunications/packages.win-x64.lock.json'
+  }
+
+  It 'admits Orchestrator with the Consulting signer, its entry and Contracts to sign, and the 0.1.2 app/ list' {
+    $o = Get-BoltOnReleaseProduct -ProductId 'AceOutpost.BoltOn.Orchestrator'
+    $o.Status | Should -BeExactly 'Admitted'
+    (Get-ApplicationReleaseOwnerSigner -Owner $o.Owner).LeafSha256 | Should -BeExactly '49A8C6D1BC13C07B1B098BE1CB5544154A94EFD192E3336A99AF806486E51F26'
+    @($o.SignedFiles) | Should -Be @('app/AceOutpost.BoltOn.Orchestrator.Contracts.dll', 'app/AceOutpost.BoltOn.Orchestrator.dll')
+    @($o.RetainedSignedFiles) | Should -Be @('app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll')
+    @($o.AppFiles).Count | Should -Be 22
+    @($o.AppFiles | Select-Object -Unique).Count | Should -Be 22
+    foreach ($s in @($o.SignedFiles) + @($o.RetainedSignedFiles) + @($o.EntryFile)) { @($o.AppFiles | ForEach-Object { "app/$_" }) | Should -Contain $s }
+    $o.TestProjectPath | Should -BeExactly 'AceOutpost.BoltOn.Orchestrator/tests/AceOutpost.BoltOn.Orchestrator.UnitTests/AceOutpost.BoltOn.Orchestrator.UnitTests.csproj'
+    $o.NuGetLockFile | Should -BeExactly 'AceOutpost.BoltOn.Orchestrator/packages.win-x64.lock.json'
+    $o.DescriptorType | Should -BeExactly 'AceOutpost.BoltOn.Orchestrator.OrchestratorBoltOnDescriptor'
+    $o.PrivateDataFile | Should -BeExactly 'atap-consulting.coordinator-orchestrator.Host.sqlite'
+    $o.TargetFramework | Should -BeExactly 'net10.0'
+    $o.BuildOutputFolder | Should -BeExactly 'release_win-x64'
+    $o.EmbeddedSqlResourcePrefix | Should -BeExactly 'Orchestrator.Migrations.'
+    $o.SectionPath | Should -BeExactly 'Deployment/BoltOnRelease/Sections/Orchestrator-boltOn-Final.json'
+    $o.ProjectLockFiles | Should -BeExactly 'EachProject'
+  }
+
+  It 'keeps the AIProxy build framework, resource prefix and minimal section' {
+    $p = Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy'
+    $p.TargetFramework | Should -BeExactly 'net10.0-windows'
+    $p.BuildOutputFolder | Should -BeExactly 'release_net10.0-windows_win-x64'
+    $p.ProjectLockFiles | Should -BeExactly 'Product'
+    $p.EmbeddedSqlResourcePrefix | Should -BeExactly 'ATAP.Utilities.BoltOns.AIProxy.'
+    $p.SectionPath | Should -BeNullOrEmpty
+  }
+
+  It 'gives every product row the same members' {
+    $names = @((Get-BoltOnReleaseProductRows)[0].PSObject.Properties.Name)
+    foreach ($row in Get-BoltOnReleaseProductRows) { @($row.PSObject.Properties.Name) | Should -Be $names }
+    $names | Should -Contain 'TargetFramework'
+    $names | Should -Contain 'EmbeddedSqlResourcePrefix'
+    $names | Should -Contain 'SectionPath'
+    $names | Should -Contain 'BuildOutputFolder'
+    $names | Should -Contain 'ProjectLockFiles'
+  }
+
+  It 'resolves the committed section into exactly the released 0.1.2 boltOn object' {
+    $resolved = Resolve-BoltOnReleaseSection -Section (New-CommsSection) -Product $script:Comms -PayloadHashes (New-CommsHashes)
+    @($resolved.Keys) | Should -Be @('schemaVersion', 'productCode', 'catalogProductId', 'entryAssembly', 'descriptorType', 'privateData', 'requires', 'sharedAssemblies', 'exports', 'imports', 'consents')
+    $resolved.privateData[0].provisioningBinding | Should -BeExactly 'CommunicationsProvisioning'
+    @($resolved.privateData[0].schemaScripts | ForEach-Object { $_.path }) | Should -Be @('templates/V0001__Communications_Tables.sql', 'templates/V0002__Communications_Seed.sql')
+    $released = 'D:\ATAPArtifacts\AgentWork\Sprint0017\Coordinator-BoltOn-Publisher-20261207\Communications-012-Private-Pack-20261208\Package\AceOutpost.BoltOn.CoordinatorCommunications-0.1.2-ReleaseManifest.json'
+    if (Test-Path -LiteralPath $released) {
+      # The test literal has one export; compare everything but exports with the released object.
+      $expected = (Get-Content -LiteralPath $released -Raw | ConvertFrom-Json -AsHashtable).boltOn
+      foreach ($k in 'schemaVersion', 'productCode', 'catalogProductId', 'entryAssembly', 'descriptorType', 'privateData', 'requires', 'sharedAssemblies', 'imports', 'consents') {
+        ($resolved[$k] | ConvertTo-Json -Depth 8 -Compress) | Should -BeExactly ($expected[$k] | ConvertTo-Json -Depth 8 -Compress)
+      }
+    }
+  }
+
+  It 'fills a schema script hash the section leaves out' {
+    $section = New-CommsSection
+    $section.privateData[0].schemaScripts[1].Remove('sha256')
+    $resolved = Resolve-BoltOnReleaseSection -Section $section -Product $script:Comms -PayloadHashes (New-CommsHashes)
+    $resolved.privateData[0].schemaScripts[1].sha256 | Should -BeExactly '801AD22F1C8A8DA14934CEC8D12DE04CC8AE9E5E6A051BE1C5C548FAB69A9050'
+  }
+
+  It 'refuses a section that <Case>' -ForEach @(
+    @{ Case = 'is section schema 1'; Edit = { param($s) $s.schemaVersion = 1 }; Extra = @(); Message = '*section schema 2*' }
+    @{ Case = 'carries hostContract'; Edit = { param($s) $s.hostContract = @{} }; Extra = @(); Message = '*exactly these members*' }
+    @{ Case = 'lacks consents'; Edit = { param($s) $s.Remove('consents') }; Extra = @(); Message = '*exactly these members*' }
+    @{ Case = 'names another product'; Edit = { param($s) $s.productCode = 'atap-consulting.coordinator-orchestrator' }; Extra = @(); Message = '*productCode*differs*' }
+    @{ Case = 'names another descriptor'; Edit = { param($s) $s.descriptorType = 'X.Y' }; Extra = @(); Message = '*descriptorType*differs*' }
+    @{ Case = 'declares consents'; Edit = { param($s) $s.consents = @(@{ consentId = 'c' }) }; Extra = @(); Message = '*declares consents*' }
+    @{ Case = 'names another store'; Edit = { param($s) $s.privateData[0].file = 'Other.sqlite' }; Extra = @(); Message = '*exactly one private store*' }
+    @{ Case = 'keeps databaseSchemaVersion'; Edit = { param($s) $s.privateData[0].databaseSchemaVersion = 1 }; Extra = @(); Message = '*members other than*' }
+    @{ Case = 'has a non-identifier binding'; Edit = { param($s) $s.privateData[0].provisioningBinding = 'temp.Bad' }; Extra = @(); Message = '*not an identifier*' }
+    @{ Case = 'declares a wrong script hash'; Edit = { param($s) $s.privateData[0].schemaScripts[0].sha256 = ('C' * 64) }; Extra = @(); Message = '*hash that differs*' }
+    @{ Case = 'names a script the payload lacks'; Edit = { param($s) $s.privateData[0].schemaScripts[0].path = 'templates/V0009__Missing.sql' }; Extra = @(); Message = '*not a templates/ member*' }
+    @{ Case = 'omits a template the payload ships (a retired script)'; Edit = { param($s) }; Extra = @('templates/0001-Tables.sql'); Message = '*differ from the payload*' }
+    @{ Case = 'lists a script twice'; Edit = { param($s) $s.privateData[0].schemaScripts = @($s.privateData[0].schemaScripts[0], $s.privateData[0].schemaScripts[0]) }; Extra = @(); Message = '*listed twice*' }
+    @{ Case = 'shares an assembly the payload lacks'; Edit = { param($s) $s.sharedAssemblies[0].path = 'app/Missing.dll' }; Extra = @(); Message = '*not a payload member*' }
+    @{ Case = 'has a non-array imports'; Edit = { param($s) $s.imports = 'none' }; Extra = @(); Message = '*must be a JSON array*' }
+  ) {
+    $section = New-CommsSection
+    & $Edit $section
+    { Resolve-BoltOnReleaseSection -Section $section -Product $script:Comms -PayloadHashes (New-CommsHashes -ExtraTemplates $Extra) } | Should -Throw $Message
+  }
+
+  It 'has the runner build with the row framework and check templates against the row resource prefix' {
+    $script:RunnerText | Should -Not -Match "'net10\.0-windows'"
+    $script:RunnerText | Should -Match "'--framework', \`$product\.TargetFramework"
+    $script:RunnerText.Contains('bin\$(Split-Path -Leaf (Split-Path -Parent $product.ProjectPath))\$($product.BuildOutputFolder)') | Should -BeTrue
+    $script:RunnerText | Should -Not -Match 'release_net10'
+    $script:RunnerText | Should -Match '\$resource = \$product\.EmbeddedSqlResourcePrefix \+'
+  }
+
+  It 'has the runner pass a global lock path only for a single-lock product, and RuntimeIdentifier for an each-project one' {
+    $script:RunnerText.Contains("(`$product.ProjectLockFiles -ceq 'EachProject') ? @('-p:RuntimeIdentifier=win-x64') : @(`"-p:NuGetLockFilePath=`$nuGetLockFilePath`")") | Should -BeTrue
+    $script:RunnerText.Contains("-p:BuildProjectReferences=`$((`$product.ProjectLockFiles -ceq 'EachProject') ? 'true' : 'false')") | Should -BeTrue
+  }
+
+  It 'has the runner freeze the committed section at Prepare and re-resolve it against the packed payload' {
+    $prepare = $script:RunnerText.IndexOf("if (`$Stage -ceq 'Prepare') {")
+    $freeze = $script:RunnerText.IndexOf('$section = Resolve-BoltOnReleaseSection -Section (Get-Content -LiteralPath $sectionFile')
+    $freeze | Should -BeGreaterThan $prepare
+    $script:RunnerText | Should -Match 'section = \$section; sectionSource = \$sectionSource'
+    $script:RunnerText | Should -Match '\$section = Resolve-BoltOnReleaseSection -Section \(\$Request\.section \| ConvertTo-Json'
+    $script:RunnerText | Should -Match 'binding = \$binding'
   }
 }

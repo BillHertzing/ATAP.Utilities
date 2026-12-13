@@ -27,7 +27,7 @@ BEGIN
     IF @VerificationPhase <> N'Before'
        OR EXISTS (SELECT 1 FROM @Procedures AS p WHERE OBJECT_ID(N'Ace.' + QUOTENAME(p.[Name])) IS NOT NULL)
         THROW 61827, N'This migration''s history is missing, or the predecessor already carries its procedures.', 1;
-    SELECT N'BeforeV6OP' AS [FixturePhase];
+    SELECT N'BeforeV6OP52' AS [FixturePhase];
     RETURN;
 END;
 
@@ -60,4 +60,4 @@ IF @Commander IS NULL
                               OBJECT_ID(N'Ace.UserPreferences')))
     THROW 61828, N'A Commander own-profile procedure or its permission differs.', 1;
 
-SELECT CASE WHEN @VerificationPhase = N'Before' THEN N'BeforeV6OP' ELSE N'AfterV6OP' END AS [FixturePhase];
+SELECT CASE WHEN @VerificationPhase = N'Before' THEN N'BeforeV6OP52' ELSE N'AfterV6OP52' END AS [FixturePhase];

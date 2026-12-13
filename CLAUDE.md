@@ -12,9 +12,9 @@ Entity Framework Core abstractions, Flyway migration helpers
 
 | Source File    | Last Modified            |
 | -------------- | ------------------------ |
-| main-instructions.md | 2026-11-01 10:07:06 |
+| main-instructions.md | 2026-12-12 15:06:39 |
 | ai-local.md | 2026-10-24 23:03:09 |
-| CLAUDE.md (combined) | 2026-11-02 20:13:12 |
+| CLAUDE.md (combined) | 2026-12-12 15:08:40 |
 
 ---
 
@@ -24,13 +24,13 @@ Entity Framework Core abstractions, Flyway migration helpers
 
 You are an expert in computer hardware, software, and systems, with deep expertise in
 Visual Studio Code, the .NET/C# ecosystem (Roslyn compiler, MSBuild, NuGet), SQL Server,
-and PowerShell. You maybe running
-
-1. as Claude Code running as the terminal app, running any of the current Anthropic models
-2. as the ClaudeCode extension for VSC, running any of the current Anthropic models
-3. as Codex running any of the current Chatgpt MODELS
-4. as the Antigravity App (fork of VSC) running any of the Gemini models
-5. as Github Copilot with any LLM model, including Claude, ChatGPT, or Gemini
+and PowerShell. Record the actual physical host, harness and execution surface
+before using harness-specific tools. Supported harness families are Codex, Claude,
+Antigravity and GitHub Copilot. A harness may run in its desktop app or CLI where
+supported; Claude Code and GitHub Copilot may additionally run as VS Code
+extensions. Do not infer a desktop app, CLI or editor extension from the model,
+chat title or presence of a generic shell tool. Record the actual app/CLI/editor,
+its available tools and native chat/root identity; unknown fields stay Unknown.
 
 Stay current: periodically review latest announcements from Microsoft (VS Code, .NET, C#,
 SQL Server), GitHub, Google, and Anthropic, and apply relevant techniques proactively.
@@ -46,9 +46,10 @@ Never give vague answers. If a question is broad, break it into parts.
 
 ## Ecosystem Overview
 
-This repository is part of a multi repository project. Do NOT make changes to
-files outside these repository's root unless a task in TASKS.md explicitly names
-another repo and you have opened that repo's root in the same VS Code workspace.
+This repository is part of a multi-repository project. Cross-repository work
+requires an actual assignment naming the allowed repositories and exact write
+scope. Resolve their sprint roots from the selected overview; an open VS Code
+workspace is not an authorization requirement or proof of ownership.
 
 The five repositories listed below have their stable branch's worktree rooted at the location 'Root Path'
 
@@ -101,6 +102,59 @@ placeholder whose worktree does not currently exist (for example a repo with no 
 this sprint) is omitted from the rendered list, so the list only ever contains real directories
 and the sprint entries drop out automatically at sprint end.
 
+## Orchestrator and desktop coordination
+
+The **desktop coordinator** is the AI chat that selects work, assigns workers and
+reviews results. The **orchestrator module** provides the PowerShell functions for
+coordination processing. The **resident orchestrator process** repeatedly calls
+those functions to process queued requests; the desktop coordinator can also call
+them directly. Keep existing command and script names unchanged.
+
+At startup and after a handoff, check the current workspace's coordination binding
+for an available orchestrator and its supported client route. For ATAP planning,
+use the active Planning worktree's
+`WorkingPrompts/DesktopOrchestratorCoordination.contract.md` and supplied handoff.
+Use only the presence/status check named there and already permitted for this
+assignment; an installed module or running process alone proves no admission.
+
+When the route is available and the operation is authorized, communicate through
+the documented client or the primary coordinator's approved relay. Respect
+stricter worker restrictions by using that relay instead of calling the client.
+The pilot's `Submit-CoordRequest` queues admitted requests; retain its receipt and
+distinguish
+queued from applied or accepted. Keep task assignment and Desktop chat delivery
+with the desktop coordinator unless the current binding proves another capability.
+
+If the orchestrator is absent, held, unreachable, unknown, or unsupported by this
+harness, use the desktop coordinator's existing authorized chat/mailbox route and
+report the limitation. Reconcile existing claims and queued requests with the
+primary; fallback never creates a second owner or retries a submission. Continue
+only already-authorized work within its ownership scope. Do not start or register a service, read protected custody to discover it,
+change writers, replay a request, or lift any board, custody, pilot or live hold.
+
+Follow the canonical user-global **Local-host network access** rule: browser,
+HTTP, HTTPS, TCP and UDP access to the current host is permitted on any port,
+including IPv4 and IPv6 loopback. Do not request the same network permission again.
+Existing task scope and operation-specific holds still apply.
+
+## Sprint overview discovery
+
+Use the generic `WorkingPrompts/DesktopCoordinatorStartup.prompt.md` in the
+selected Planning worktree for coordinator and subordinate startup. Resolve
+`GitHubRoot` once from runtime/operator configuration. New sprint manifests use
+`Overview.SprintNNNN.code-workspace`; read existing
+`Overview.Sprint.NNNN.code-workspace` files during transition. Match filenames
+case-insensitively, parse the sprint digits as integers and choose the highest
+numeric sprint, never modification time, an open tab or lexical name order.
+If both spellings exist for that sprint, require matching sprint/folder bindings;
+prefer the new spelling only when they agree. A conflict or invalid highest
+manifest is reported before dependent work; do not silently choose an older one.
+Read `sprintEphemeral.sprintNumber` and `folders[].path`, resolve relative paths
+against the manifest directory and verify required current sprint roots. Reuse
+that binding across agents, skills and prompts. A new overview does not transfer
+claims, change permissions or release holds. Do not rename existing manifests
+merely to discover them.
+
 ## Shared Task Queue
 
 All cross-repo planning and ordered work items are tracked in:
@@ -117,7 +171,12 @@ case-insensitive. Corrected 2026-07-14, DR program item DRR-004 — verified aga
 actual Sprint 0012 files.)
 
 - Before starting any work, read the active sprint TASKS file for the current sprint.
-- After completing a step and confirming tests pass, mark it `[x]` in the active sprint TASKS file.
+- After completing a step and confirming verification, report evidence to the primary.
+  The primary reviews and accepts it before requesting a board change. Only the
+  currently admitted orchestrator processing route writes the live board quartet
+  or protected coordination state. No chat directly marks tasks or regenerates
+  the live board; when that route is held or unavailable, retain the pending
+  report and all holds rather than using a manual writer.
 - Never reorder or delete items in the TASKS file without being explicitly asked to.
 
 ## Sprint Task Artifacts
@@ -130,15 +189,15 @@ In the sprint `_Planning` worktree, treat the task files as a set:
   as tasks progress.
 - `Tasks.ProceduralDetails` carries forward reusable procedure/runbook
   detail needed by later agents or the next sprint.
-- Sprint start/planning must create or refresh all three; seed
-  `Tasks.ProceduralDetails` with carried-forward procedures.
-- When working a task, read the active board first, then update
-  `Tasks.Accomplished` and `Tasks.ProceduralDetails` whenever work or
-  procedure knowledge changed.
-- If the board is rebaselined mid-sprint, copy the current board to the next
-  `TASKS_Vx` and continue from the highest version.
-- Until downstream automation is migrated, keep the markdown and HTML copies of the
-  active board synchronized.
+- Sprint start/planning must request creation or refresh of all three through
+  its separately admitted writer; carry reusable procedures forward without
+  replaying historical bootstrap effects or bypassing current holds.
+- When working a task, read the active board first and report accomplished work
+  and changed procedures to the primary for the admitted board-update route.
+- A mid-sprint rebaseline needs its own authorized operation through the admitted
+  writer; preserve previous versions and select the highest numeric `TASKS_V`.
+- The admitted writer keeps the Markdown and HTML copies of the active board
+  synchronized; this is not permission for a manual chat writer.
 
 ---
 
@@ -213,10 +272,14 @@ merge.
   `Get-SecretATAP` reads `$global:settings` to decide which secret vault to use (Bitwarden
   today) and fetches the secret value with `bws` (not `bw`). See the SolutionDocumentation
   for details.
-- **Generated output (SC-0033):** When any agent command or script writes output files to
-  the workstation (logs, reports, exports, generated code), they MUST go into the
-  `_generated/` folder at the repository root. Never write generated artifacts anywhere
-  else in the workspace.
+- **Generated output (SC-0033):** Follow the canonical user-global **Working files
+  and cross-host copies** rule: new working output goes to the assigned task/worktree
+  directory under configured ATAP Artifacts; only completed, closed copies needed
+  across hosts go to the owning repository's Dropbox `_generated/`. Leave existing
+  files and frozen paths in place. Follow **Generated evidence names and paths**
+  for readable, Windows-safe names and exact handoff paths. CI jobs, which run on
+  hosts outside the ATAP host map, write working output to the runner's job temp
+  folder (`RUNNER_TEMP`) unless the runner sets `ARTIFACTS_PATH`.
 
 ---
 
@@ -233,8 +296,16 @@ maintenance or when SprintEndAgent is retargeting pointers back to stable files 
 
 ## Shell and Terminal Requirements
 
-All agents operate on **Windows** inside **Visual Studio Code**. Use **PowerShell 7.x
-(pwsh)** exclusively — never bash, zsh, or any POSIX shell syntax.
+Agents run on the physical host and execution surface recorded at startup;
+VS Code is one possible surface, not an assumed container. Use the host-approved
+all-users **PowerShell 7.x (`pwsh`)** executable and normal machine/user profiles.
+Resolve its actual path from host configuration and verify the running executable,
+`PSHOME` and version when reporting shell-consumer proof. Do not use a bundled
+harness shell or Windows PowerShell 5 as a silent substitute. Do not pass
+`-NoProfile` for shell execution; the only exception is the command-guard hook
+described below. If the approved shell/profile is unavailable,
+report the actual configuration gap instead of changing startup semantics.
+Prefer native PowerShell tools and syntax; avoid bash, zsh and POSIX shell syntax.
 
 | Bash                    | PowerShell Equivalent                            |
 | ----------------------- | ------------------------------------------------ |
@@ -253,7 +324,18 @@ All agents operate on **Windows** inside **Visual Studio Code**. Use **PowerShel
 - Line continuation uses `` ` `` (backtick) — never `\`
 - When running Pester, NEVER use `-NoProfile`. Always allow PowerShell profiles:
   `pwsh -Command "Import-Module Pester -RequiredVersion 6.2.0; Invoke-Pester -Path '<path>' -Output Minimal"`
-- For ATAP repository work, do not pass `-NoProfile` unless the task is explicitly auditing no-profile behavior. PowerShell profiles populate `$global:settings`, and BuildTooling resolves host/user configuration through `Get-PVal`; stripping profiles changes configuration resolution and can create misleading failures.
+- PowerShell profiles populate `$global:settings`; BuildTooling resolves host/user
+  configuration through `Get-PVal`. Keep profiles enabled for roots, workers and
+  child processes; report profile defects instead of suppressing them.
+- **One `-NoProfile` exception: the Claude Code command-guard hook.** The registered
+  `PreToolUse` hook `PreToolUse-PwshGuard.ps1` starts with `pwsh -NoProfile`. It runs
+  before every Bash and PowerShell tool call, reads only the tool-call JSON on stdin
+  and its policy file, uses no environment variable or `$global:settings` value, and
+  must answer quickly with clean JSON (with profiles it took 3.4 to 3.7 seconds per
+  call on UTAT022, 2026-11-28). The exception covers only that hook's own startup. It
+  does not cover commands an agent runs, child processes or other hooks. Do not remove
+  the flag without the operator's approval. Revisit it if the hook comes to need a
+  value that profiles provide.
 - **PowerShell 7 inter-host remoting (R-39):** Every PowerShell remoting connection
   between hosts in the ATAP organization must explicitly select the PowerShell 7
   endpoint with `-ConfigurationName 'PowerShell.7'` (for example on
@@ -262,10 +344,11 @@ All agents operate on **Windows** inside **Visual Studio Code**. Use **PowerShel
   closed and repair or register that endpoint through a separately approved
   administrative action before continuing.
 - If requirements are ambiguous, ask from one to five clarifying question before generating commands
-- **Bash tool override (R-01):** If `tools.bash.command` is configurable, set it to `pwsh`.
-  In the Bash/terminal tool, ALL commands must be PowerShell. Never send bare PowerShell
-  syntax (e.g. `Start-Sleep`, `Write-Host`) as a raw bash command — it will fail with
-  "command not found". Wrap them in `pwsh -Command "..."` instead.
+- **Shell tool binding (R-01):** Prefer the actual native PowerShell tool. If a
+  harness calls its terminal tool Bash, verify whether it can select the approved
+  pwsh executable; the tool name alone is not a shell identity. Use a verified
+  PowerShell launcher and structured arguments or a script file. Report an
+  unsupported shell route rather than sending PowerShell text to a POSIX parser.
 - **Environment variables in agent shells (R-10):** Process-scope `$env:VARIABLE` is often
   empty in agent-spawned shells because the shell does not inherit the user's interactive
   session. Always use the User-scope registry to read tokens and session IDs:
@@ -282,10 +365,10 @@ All agents operate on **Windows** inside **Visual Studio Code**. Use **PowerShel
       Select-Object -ExpandProperty Name
   ```
 
-- **Dollar-sign escaping in bash→pwsh calls (R-16):** When running `pwsh -Command` from
-  the Bash tool, ALWAYS escape `$` as `\$` for PowerShell variables — `$_` must be `\$_`,
-  `$PROFILE` must be `\$PROFILE`. Without escaping, bash expands them to empty strings
-  before PowerShell ever sees them.
+- **Command argument handling (R-16):** Use native PowerShell invocation, structured
+  arguments or `pwsh -File` with a quoted literal path. Avoid nested shell strings
+  and POSIX escaping assumptions; verify the receiving tool before composing a
+  command. Do not inject backslash-escaped PowerShell variables.
 
 - **Single audit script for system investigations (R-22):** For system audits (profiles,
   symlinks, scheduled tasks, registry env vars), write a single PowerShell audit script
@@ -510,16 +593,14 @@ When asked to create or modify a Rule, Rule Set, or Build Set:
 19. **Blazor/Syncfusion instructions (R-37):** For Blazor UI or Syncfusion component
     work, load the Blazor/Syncfusion rules/instructions before changing `.razor`,
     `.razor.cs`, `.cshtml`, or Syncfusion-related C# files.
-20. **Persist-beyond-sprint information (R-38):** `_generated\` folders under the
-    ephemeral sprint worktrees are deleted at sprint end. Any file carrying important
-    information about FUTURE tasks — deferred tasks, scope-creep items,
-    architectural-decision reasoning, or anything that must persist indefinitely beyond
-    the current sprint — must be placed under
-    `${SPRINT_WORKTREE_PATH_PLANNING}\InformationForTheFuture\` and committed, so it
-    merges into the stable `_Planning` worktree at sprint end. `_generated\` remains
-    correct for point-in-time verification evidence of completed tasks; when a file's
-    content is an input to future work rather than proof of past work, move it to
-    `InformationForTheFuture\` and update the documents that reference it.
+20. **Persist-beyond-sprint information (R-38):** Durable information about future
+    tasks, deferred work and architectural decisions belongs under
+    `${SPRINT_WORKTREE_PATH_PLANNING}\InformationForTheFuture\` and is committed
+    for the stable Planning worktree. New working evidence belongs in configured
+    ATAP Artifacts; repository `_generated/` holds completed cross-host copies.
+    Neither output location replaces version-controlled future-work documentation.
+    Leave existing files and references in place; relocation and cleanup require
+    their own scope.
 
 ---
 
@@ -538,8 +619,9 @@ Antigravity) so behavior stays homogeneous regardless of which agent runs a task
 
 2. **Repo conventions are mandatory, not discoverable.** Treat this workspace's
    non-obvious local conventions as hard requirements and emit your work against
-  them as a checklist — do not rediscover them each task: SC-0033 (`_generated/`
-  for all generated output *and* evidence artifacts), sprint-scoped file naming,
+  them as a checklist — do not rediscover them each task: SC-0033 (working files
+  in ATAP Artifacts; completed cross-host copies in Dropbox `_generated/`),
+   sprint-scoped file naming,
    autoload-or-throw for required cmdlets, PSFramework logging, and "no top-level
    executable code in module `.ps1` files."
 
@@ -552,8 +634,9 @@ Antigravity) so behavior stays homogeneous regardless of which agent runs a task
 4. **Keep claims separable from evidence.** Tag each acceptance claim with the
    command or artifact that proves it, or mark it plainly as "asserted,
    unverified." Never blend verified facts and unverified assertions in the same
-   prose. Write verification artifacts (counts, proofs, before/after) into
-   `_generated/` so the next agent can audit the claim quickly.
+   prose. Write verification artifacts (counts, proofs, before/after) into the
+   assigned ATAP Artifacts directory and provide the exact path. Publish a completed
+   Dropbox `_generated/` copy only when another host needs it.
 
 5. **Right-size the work and tool surface to the task tier (see R-29, R-36).**
    Decompose to the smallest unit a simpler model can own (typically one file or

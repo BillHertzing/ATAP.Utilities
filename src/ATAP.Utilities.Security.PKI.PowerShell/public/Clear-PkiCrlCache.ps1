@@ -110,7 +110,7 @@ function Clear-PkiCrlCache {
             $result.VerifySummary = ($output | Where-Object { $_ -match 'revok|0x8009|Leaf certificate|CertUtil:' } |
                 Select-Object -First 8) -join [Environment]::NewLine
           } finally {
-            Remove-Item -LiteralPath $verifyPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $verifyPath -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
           }
         }
       }

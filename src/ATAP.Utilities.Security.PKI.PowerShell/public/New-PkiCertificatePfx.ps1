@@ -204,9 +204,9 @@ function New-PkiCertificatePfx {
     } finally {
       $password = $null
       if ($null -ne $process) { $process.Dispose() }
-      if ($chainFile) { Remove-Item -LiteralPath $chainFile -Force -ErrorAction SilentlyContinue }
+      if ($chainFile) { Remove-Item -LiteralPath $chainFile -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
       if (-not $succeeded) {
-        Remove-Item -LiteralPath $resolvedPfxPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $resolvedPfxPath -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
       }
     }
   }

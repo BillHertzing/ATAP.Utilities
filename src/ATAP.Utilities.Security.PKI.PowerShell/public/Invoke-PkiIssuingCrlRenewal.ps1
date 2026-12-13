@@ -172,7 +172,7 @@ function Invoke-PkiIssuingCrlRenewal {
         [System.IO.File]::WriteAllText($caPem, [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CaCertificatePath).ExportCertificatePem(), [System.Text.Encoding]::ASCII)
         $openSsl = Invoke-PkiOpenSslProbe -Operation 'verify renewed CRL' -ArgumentList @('crl', '-inform', 'DER', '-in', $Crl.CrlPath, '-CAfile', $caPem, '-noout')
       } finally {
-        Remove-Item -LiteralPath $caPem -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $caPem -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
       }
       $Checks.OpenSslVerifies = $openSsl.ExitCode -eq 0 -and $openSsl.Text -match 'verify OK'
 

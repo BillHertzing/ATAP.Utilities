@@ -158,7 +158,7 @@ function New-PkiStoreCaCertificateRevocationList {
         if (-not $check.IsValid) { throw "The new CRL failed its checks and was not installed: $($check.Failures -join ' ')" }
         Move-Item -LiteralPath $temporary -Destination $destination -Force
       } finally {
-        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
       }
       Set-Content -LiteralPath $crlNumberPath -Value $number.ToString() -NoNewline -Encoding ascii
 

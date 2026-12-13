@@ -26,7 +26,7 @@ function Remove-PkiTransientPassphraseFile {
     } catch {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Could not zero-overwrite the transient passphrase file '$Path': $($_.Exception.Message)"
     } finally {
-      Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
     }
     if (Test-Path -LiteralPath $Path) {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "The transient passphrase file '$Path' could not be deleted."

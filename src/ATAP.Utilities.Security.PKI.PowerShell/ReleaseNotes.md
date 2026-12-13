@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.1.14
+
+- Temporary-file cleanup is no longer skipped when a caller runs with `-WhatIf`, or prompted for when it runs
+  with `-Confirm`. Under `-WhatIf`, `Test-PkiCertificateRevocationList` (used by the 0.1.13 store-CA
+  dry run) used to leave its temporary public CA-certificate `.pem` in the temp folder. Every transient-file
+  `Remove-Item` in the shipped functions now passes `-WhatIf:$false -Confirm:$false`; the CRL cache purge in
+  `Clear-PkiCrlCache` still honors `-WhatIf`.
+- The transient passphrase file is always deleted after use, including under an inherited `-WhatIf`.
+- New tests: a static check of every `Remove-Item` in the shipped functions, and `-WhatIf` runs that must
+  leave an isolated temp folder empty.
+
 ## 0.1.13
 
 - `Invoke-PkiIssuingCrlRenewal` also renews the CRLs of store-key CAs (the ATAP Consulting device

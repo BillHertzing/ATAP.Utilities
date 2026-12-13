@@ -163,7 +163,7 @@ function Get-PkiCrlHealth {
         [PSCustomObject]$result
       }
     } finally {
-      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
     }
   }
   end {

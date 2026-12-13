@@ -29,7 +29,7 @@ function Remove-PkiSensitiveTree {
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Could not zero-overwrite '$($file.FullName)': $($_.Exception.Message)"
       }
     }
-    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
     $gone = -not (Test-Path -LiteralPath $Path)
     if (-not $gone) { Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "The working folder '$Path' could not be removed." }
     $gone

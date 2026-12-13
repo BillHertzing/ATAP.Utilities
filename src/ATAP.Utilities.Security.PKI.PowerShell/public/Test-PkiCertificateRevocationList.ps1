@@ -114,7 +114,7 @@ function Test-PkiCertificateRevocationList {
         $verifyOutput = @(& (Get-Command -Name 'openssl' -CommandType Application | Select-Object -First 1).Source crl -inform $crl.Inform -in $CrlPath -noout -CAfile $caPem 2>&1 | ForEach-Object { [string]$_ })
         $result.SignatureValid = ($LASTEXITCODE -eq 0) -and [bool]($verifyOutput -match '^verify OK')
       } finally {
-        Remove-Item -LiteralPath $caPem -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $caPem -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
       }
       if (-not $result.SignatureValid) { $failures.Add('The CRL signature does not verify with the CA certificate.') }
 

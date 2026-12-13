@@ -27,7 +27,7 @@ function Copy-PkiPublicationFile {
       [System.IO.File]::WriteAllBytes($temporary, $Bytes)
       Move-Item -LiteralPath $temporary -Destination $Destination -Force
     } finally {
-      Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
     }
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Wrote '$Destination'." -Tag 'Publish'
     (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash

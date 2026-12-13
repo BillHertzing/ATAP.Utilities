@@ -260,6 +260,74 @@ Describe 'Invoke-PkiIssuingCrlRenewal' -Tag 'Unit' -Skip:$script:openSslMissing 
   }
 }
 
+Describe 'Temporary-file cleanup ignores -WhatIf and -Confirm (0.1.14)' -Tag 'Unit' {
+  It 'gives every Remove-Item in the shipped functions -WhatIf:$false and -Confirm:$false, except the CRL cache purge itself' {
+    $offenders = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:ModuleRoot 'public'), (Join-Path $script:ModuleRoot 'private') -Filter '*.ps1') {
+      $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+      $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Remove-Item' }, $true)
+      foreach ($call in $calls) {
+        $text = $call.Extent.Text
+        # Clear-PkiCrlCache deletes the cached CRL files on purpose; that deletion must honor -WhatIf.
+        if ($file.Name -eq 'Clear-PkiCrlCache.ps1' -and $text -match '\$file\.FullName') { continue }
+        if ($text -notmatch '-WhatIf:\$false' -or $text -notmatch '-Confirm:\$false') { "$($file.Name):$($call.Extent.StartLineNumber) $text" }
+      }
+    }
+    $offenders | Should -BeNullOrEmpty
+  }
+
+  Context 'behavior' -Skip:$script:openSslMissing {
+    BeforeAll {
+      $script:SavedTmp = $env:TMP; $script:SavedTemp = $env:TEMP
+      $script:CaTemp = Join-Path $TestDrive 'cleanup-temp'
+      $script:CleanupCa = New-TestStoreCa -Name 'Cleanup Device CA'
+      $script:StoreCaByThumbprint[$script:CleanupCa.Thumbprint] = $script:CleanupCa
+      $script:CBase = Join-Path $TestDrive 'cleanup'
+      $script:CStaging = Join-Path $script:CBase 'staging'
+      $null = New-Item -ItemType Directory -Path $script:CStaging -Force
+      $script:CState = Join-Path $script:CBase 'ca\consulting\device-cleanup-r9-1'
+      $script:CCrl = & $script:RealStoreCrl -IssuerCertificate $script:CleanupCa -CaFileStem 'device-cleanup-r9-1' -StatePath $script:CState -Confirm:$false
+    }
+
+    AfterAll {
+      $env:TMP = $script:SavedTmp; $env:TEMP = $script:SavedTemp
+      if ($script:CleanupCa) { $script:CleanupCa.Dispose() }
+    }
+
+    BeforeEach {
+      # An empty, private temp folder: anything left in it after the call is a leak.
+      if (Test-Path -LiteralPath $script:CaTemp) { Remove-Item -LiteralPath $script:CaTemp -Recurse -Force }
+      $null = New-Item -ItemType Directory -Path $script:CaTemp -Force
+      $env:TMP = $script:CaTemp; $env:TEMP = $script:CaTemp
+      Mock -ModuleName $script:ModuleName Resolve-PkiSetting { $null }
+      Register-StoreCaMock
+    }
+
+    AfterEach {
+      $env:TMP = $script:SavedTmp; $env:TEMP = $script:SavedTemp
+    }
+
+    It 'Test-PkiCertificateRevocationList leaves no temporary CA file when a module caller runs under -WhatIf' {
+      [System.IO.Path]::GetTempPath().TrimEnd('\') | Should -Be $script:CaTemp
+      # Preference variables do not cross into a module from the test script, so set -WhatIf inside the
+      # module's scope, as a module function invoked with -WhatIf does.
+      $result = & (Get-Module $script:ModuleName) {
+        param($Crl, $Ca) $WhatIfPreference = $true; Test-PkiCertificateRevocationList -CrlPath $Crl -CaCertificatePath $Ca
+      } $script:CCrl.CrlPath $script:CCrl.CaCertificatePath
+      $result.IsValid | Should -BeTrue
+      @(Get-ChildItem -LiteralPath $script:CaTemp -Force).Name | Should -BeNullOrEmpty
+    }
+
+    It 'Invoke-PkiIssuingCrlRenewal -StoreCaOnly -WhatIf reads the current CRL and leaves no temporary file' {
+      $entry = @{ OrganizationToken = 'consulting'; CaFileStem = 'device-cleanup-r9-1'; Thumbprint = $script:CleanupCa.Thumbprint }
+      $r = Invoke-PkiIssuingCrlRenewal -CaBasePath (Join-Path $script:CBase 'ca') -PublicStagingPath $script:CStaging -EvidencePath (Join-Path $script:CBase 'evidence') `
+        -StoreCaOnly -StoreCa $entry -WhatIf
+      $r.Status | Should -Be 'WouldSign'
+      $r.PreviousCrlNumberHex | Should -Be '1000'
+      @(Get-ChildItem -LiteralPath $script:CaTemp -Force).Name | Should -BeNullOrEmpty
+    }
+  }
+}
+
 Describe 'Invoke-PkiIssuingCrlRenewal store-key CAs (0.1.13)' -Tag 'Unit' -Skip:$script:openSslMissing {
   BeforeAll {
     $script:S = Join-Path $TestDrive 'store'

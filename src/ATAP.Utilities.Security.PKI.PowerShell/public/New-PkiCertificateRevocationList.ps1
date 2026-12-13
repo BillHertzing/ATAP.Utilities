@@ -76,7 +76,7 @@ function New-PkiCertificateRevocationList {
       Move-Item -LiteralPath $derPath -Destination $destination -Force
     } finally {
       if ($passphrase -and $passphrase.IsTransient) { Remove-PkiTransientPassphraseFile -Path $passphrase.Path }
-      foreach ($temporary in @($pemPath, $derPath)) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+      foreach ($temporary in @($pemPath, $derPath)) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
     }
 
     $final = Test-PkiCertificateRevocationList -CrlPath $destination -CaCertificatePath $ca.CaCertificatePath

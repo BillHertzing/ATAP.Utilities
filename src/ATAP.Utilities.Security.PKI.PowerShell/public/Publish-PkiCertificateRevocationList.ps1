@@ -88,7 +88,7 @@ function Publish-PkiCertificateRevocationList {
         [System.IO.File]::WriteAllBytes($temporary, $Bytes)
         Move-Item -LiteralPath $temporary -Destination $destination -Force
       } finally {
-        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
       }
       $actual = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
       [PSCustomObject]@{ Path = $destination; Sha256 = $actual; HashMatches = ($actual -eq $ExpectedSha256) }
@@ -114,7 +114,7 @@ function Publish-PkiCertificateRevocationList {
         Invoke-OpenSslCommand -Operation 'convert CRL to DER' -ArgumentList @('crl', '-in', $CrlPath, '-outform', 'DER', '-out', $derTemporary) | Out-Null
         [System.IO.File]::ReadAllBytes($derTemporary)
       } finally {
-        Remove-Item -LiteralPath $derTemporary -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $derTemporary -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
       }
     }
     $items = [System.Collections.Generic.List[object]]::new()

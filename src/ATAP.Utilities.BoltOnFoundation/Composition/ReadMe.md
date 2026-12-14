@@ -97,6 +97,12 @@ the member is optional, so sections without it read as before. Readers before 0.
 
 ## Release notes
 
+### 0.1.3
+
+- No code or contract change from 0.1.2. 0.1.3 is 0.1.2's source released through the signed C# package stage, so its
+  assembly carries the ATAP Foundation Authenticode signature, as 0.1.1's does.
+- 0.1.2 was published with an unsigned assembly and is withdrawn. Pin `[0.1.3]`, not `[0.1.2]`.
+
 ### 0.1.2
 
 - Added: the optional `uploadStreams` list (C5 option A). `BoltOnManifestSection.UploadStreams` is an init-only

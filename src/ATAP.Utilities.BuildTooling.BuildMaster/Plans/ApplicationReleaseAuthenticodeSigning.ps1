@@ -11,12 +11,15 @@ Set-StrictMode -Version Latest
 #
 # Row grammar (pipe-separated, in order):
 #   ProductId | ProductRecordPath | PublishEntryPoint | BundleEntryPoint | InstallerRelativePath
-#   | ArtifactKind | SignedFileNames (semicolon-separated exact leaf names under the publish root)
+#   | ArtifactKind | SignedFileNames (semicolon-separated exact names under the publish root: a leaf name, or
+#     one folder and a leaf joined by '/', such as tray/AceOutpostTray.exe; never rooted, '..', or a backslash)
 #
 # SignedFileNames describe the current exact ATAP-owned signing contracts. Ace Outpost releases
 # before 0.1.19 retain the historical six files without AceOutpost.Database.Sqlite.dll, and releases before 0.1.28
 # retain those seven without Core's registration and licensing assemblies (AceOutpost.Enrolment.Client.dll,
-# AceOutpost.Core.Registration.dll, AceOutpost.Core.Licensing.dll), which ship from c4548dc onward.
+# AceOutpost.Core.Registration.dll, AceOutpost.Core.Licensing.dll), which ship from c4548dc onward. Releases from
+# 0.1.37 also carry the tray under tray/ (framework-dependent publish: its app host, its assembly and its own copy of
+# the local console contracts), so 15 owned files; earlier releases keep no tray/ files.
 # Third-party assemblies in the publish root are never signed by us and are deliberately absent.
 # AceCommander's product record declares only AceCommander.dll and AceCommander.Client.dll; the
 # four additional owned assemblies were signed in COMMANDER02 and are kept here so that the
@@ -28,7 +31,7 @@ function Get-ApplicationReleaseAuthenticodeContractRows {
   [OutputType([string[]])]
   param()
   return @(
-    'AceOutpost|AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|AceOutpost.Windows/Deployment/New-AceOutpostReleaseBundle.ps1|AceOutpost.Windows/Deployment/Install-AceOutpostRelease.ps1|WindowsApplicationOrService|AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Database.Sqlite.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll;AceOutpost.Enrolment.Client.dll;AceOutpost.Core.Registration.dll;AceOutpost.Core.Licensing.dll;AceOutpost.Windows.LocalConsole.Client.dll;AceOutpost.Windows.LocalConsole.Contracts.dll'
+    'AceOutpost|AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|AceOutpost.Windows/Deployment/New-AceOutpostReleaseBundle.ps1|AceOutpost.Windows/Deployment/Install-AceOutpostRelease.ps1|WindowsApplicationOrService|AceOutpostService.exe;AceOutpostService.dll;AceOutpost.Database.dll;AceOutpost.Database.Sqlite.dll;AceOutpost.Instrumentation.dll;AceCommon.dll;AceETW.dll;AceOutpost.Enrolment.Client.dll;AceOutpost.Core.Registration.dll;AceOutpost.Core.Licensing.dll;AceOutpost.Windows.LocalConsole.Client.dll;AceOutpost.Windows.LocalConsole.Contracts.dll;tray/AceOutpostTray.exe;tray/AceOutpostTray.dll;tray/AceOutpost.Windows.LocalConsole.Contracts.dll'
     'AceCommander|AceCommander/ApplicationRecords/AceCommander.application.json|Build/Invoke-DeterministicApplicationPublish.ps1|BuildTooling::New-CommanderReleaseBundle|AceCommander/Deployment/Install-AceCommanderRelease.ps1|HostedWebApplication|AceCommander.dll;AceCommander.Client.dll;AceCommander.Server.DefaultConfiguration.dll;AceCommander.Server.StringConstants.dll;AceCommander.Shared.dll;AceCommon.dll'
   )
 }
@@ -86,6 +89,22 @@ function Test-ApplicationReleaseAceOutpostLocalConsoleCutover {
   return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 32))
 }
 
+function Test-ApplicationReleaseAceOutpostTrayCutover {
+  # Ace Outpost releases from 0.1.37 carry the tray in Core's signed bundle under tray/ (N5 and N10, 2026-12-14; tray
+  # plan Tray-Shipping-Plan-02 section 1, reviewer 05j). Releases 0.1.32 to 0.1.36 keep their twelve-file signing set.
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z')]
+    [string]$ReleaseVersion
+  )
+
+  $major, $minor, $patch = (($ReleaseVersion -split '\+', 2)[0] -split '\.') |
+    ForEach-Object { [Numerics.BigInteger]::Parse($_) }
+  return ($major -gt 0 -or $minor -gt 1 -or ($minor -eq 1 -and $patch -ge 37))
+}
+
 function Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement {
   # Ace Outpost releases from 0.1.31 keep Core's data in the SQLite host file, so they take no live Production
   # ATAPUtilities SQL evidence (Bill, 2026-12-11: "Remove the requirement for Core 0.1.31 and later"). Earlier
@@ -137,11 +156,20 @@ function Get-ApplicationReleaseAuthenticodeContract {
     $localConsole = @('AceOutpost.Windows.LocalConsole.Client.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll')
     $signedFileNames = @($signedFileNames | Where-Object { $localConsole -cnotcontains $_ })
   }
+  if ($ProductId -ceq 'AceOutpost' -and -not (Test-ApplicationReleaseAceOutpostTrayCutover -ReleaseVersion $ReleaseVersion)) {
+    $signedFileNames = @($signedFileNames | Where-Object { -not $_.StartsWith('tray/', [StringComparison]::Ordinal) })
+  }
   if ($signedFileNames.Count -eq 0) { throw "Application-release contract row for '$ProductId' declares no signed files." }
   foreach ($name in $signedFileNames) {
-    if ($name -match '[\\/]' -or $name -notmatch '\.(dll|exe)$') {
-      throw "Application-release contract row for '$ProductId' has an invalid signed file name '$name': leaf names ending in .dll or .exe only."
+    # A leaf, or exactly one folder and a leaf joined by '/'. Each segment starts with a letter or digit and holds only
+    # letters, digits, '.', '-' and '_', so no '..', no rooted or drive path, no backslash and no empty segment.
+    if ($name -cnotmatch '\A(?:[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*\.(?:dll|exe)\z' -or $name.Contains('..')) {
+      throw "Application-release contract row for '$ProductId' has an invalid signed file name '$name': a leaf name, or one folder and a leaf joined by '/', ending in .dll or .exe."
     }
+  }
+  if (@($signedFileNames | Sort-Object -Unique -CaseSensitive).Count -ne $signedFileNames.Count -or
+      @($signedFileNames | ForEach-Object { $_.ToUpperInvariant() } | Sort-Object -Unique).Count -ne $signedFileNames.Count) {
+    throw "Application-release contract row for '$ProductId' names a signed file twice (names are compared without case)."
   }
   $bundleEntryPoint = $parts[3]
   $bundleKind = if ($bundleEntryPoint -like 'BuildTooling::*') { 'BuildToolingFunction' } else { 'RepositoryScript' }
@@ -621,7 +649,9 @@ function Invoke-ApplicationReleaseSignTool {
       throw "SignTool exited $($process.ExitCode) for '$([IO.Path]::GetFileName($path))': $($stdout.Result) $($stderr.Result)"
     }
     $checked = Assert-ApplicationReleaseSignedFile -Path $path -ExpectedSignerThumbprint $Thumbprint
-    $checked | Add-Member -NotePropertyName SignToolExit -NotePropertyValue $process.ExitCode -PassThru
+    $checked | Add-Member -NotePropertyName SignToolExit -NotePropertyValue $process.ExitCode
+    # The full path identifies the file: two signed files may share a leaf name (tray/ keeps its own contracts copy).
+    $checked | Add-Member -NotePropertyName Path -NotePropertyValue ([IO.Path]::GetFullPath($path)) -PassThru
   }
   $files = @($files)
   return [pscustomobject]@{ SignedCount = $files.Count; Files = $files }
@@ -632,9 +662,11 @@ function Get-ApplicationReleaseSignedFileContract {
   .SYNOPSIS
     Resolves the exact files to sign under a publish root, failing closed on any absence.
   .DESCRIPTION
-    Every allowlisted file must exist directly under PublishRoot (no recursion - the owned
-    assemblies live at the root of a published application). A missing file is a throw,
-    because signing a subset and shipping would be a partially-signed release.
+    Every allowlisted file must exist at its exact relative name under PublishRoot: at the root,
+    or for Ace Outpost 0.1.37 and later also under tray/. A missing file is a throw, because
+    signing a subset and shipping would be a partially-signed release. For Ace Outpost, every
+    .dll or .exe under tray/ must be allowlisted, at any depth and in any release (a tray/
+    folder in an earlier release is refused). Name is the relative name with '/'.
   #>
   [CmdletBinding()]
   [OutputType([pscustomobject[]])]
@@ -654,6 +686,14 @@ function Get-ApplicationReleaseSignedFileContract {
       $contract.SignedFileNames -cnotcontains $_.Name
     })
     if ($unexpected.Count) { throw "Publish root contains unexpected Ace Outpost owned files: $($unexpected.Name -join ', ')." }
+    $trayRoot = Join-Path -Path $PublishRoot -ChildPath 'tray'
+    if (Test-Path -LiteralPath $trayRoot) {
+      $rootFull = (Get-Item -LiteralPath $PublishRoot).FullName
+      $strayTray = @(Get-ChildItem -LiteralPath $trayRoot -Recurse -File -Force | Where-Object { $_.Extension -in '.dll', '.exe' } |
+        ForEach-Object { [IO.Path]::GetRelativePath($rootFull, $_.FullName).Replace('\', '/') } |
+        Where-Object { $contract.SignedFileNames -cnotcontains $_ })
+      if ($strayTray.Count) { throw "Publish root contains unexpected Ace Outpost tray files: $($strayTray -join ', ')." }
+    }
   }
   $missing = [System.Collections.Generic.List[string]]::new()
   $files = foreach ($name in $contract.SignedFileNames) {
@@ -751,7 +791,8 @@ function Get-ApplicationReleaseAuthenticodeReleaseContract {
   [CmdletBinding()]
   [OutputType([pscustomobject])]
   param([ValidateNotNullOrEmpty()][string]$AceOutpostReleaseVersion = '0.1.18')
-  $outpostCount = if (Test-ApplicationReleaseAceOutpostLocalConsoleCutover -ReleaseVersion $AceOutpostReleaseVersion) { 12 }
+  $outpostCount = if (Test-ApplicationReleaseAceOutpostTrayCutover -ReleaseVersion $AceOutpostReleaseVersion) { 15 }
+    elseif (Test-ApplicationReleaseAceOutpostLocalConsoleCutover -ReleaseVersion $AceOutpostReleaseVersion) { 12 }
     elseif (Test-ApplicationReleaseAceOutpostRegistrationCutover -ReleaseVersion $AceOutpostReleaseVersion) { 10 }
     elseif (Test-ApplicationReleaseAceOutpostSqliteCutover -ReleaseVersion $AceOutpostReleaseVersion) { 7 } else { 6 }
   $commanderCount = 6

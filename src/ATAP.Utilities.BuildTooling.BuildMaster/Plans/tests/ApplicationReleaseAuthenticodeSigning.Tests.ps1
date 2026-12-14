@@ -177,7 +177,11 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     @{ Version = '0.1.31+be444f2'; Count = 10; HasSqlite = $true; HasRegistration = $true }
     @{ Version = '0.1.32'; Count = 12; HasSqlite = $true; HasRegistration = $true }
     @{ Version = '0.1.32+990016a'; Count = 12; HasSqlite = $true; HasRegistration = $true }
-    @{ Version = '0.2.0'; Count = 12; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.1.36'; Count = 12; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.1.36+5812ea1'; Count = 12; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.1.37'; Count = 15; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.1.37+candidate'; Count = 15; HasSqlite = $true; HasRegistration = $true }
+    @{ Version = '0.2.0'; Count = 15; HasSqlite = $true; HasRegistration = $true }
   ) {
     $contract = Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion $Version
     $outpost = $contract.Products | Where-Object ProductId -CEQ 'AceOutpost'
@@ -187,7 +191,10 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
       ($outpost.SignedFileNames -ccontains $name) | Should -Be $HasRegistration
     }
     foreach ($name in @('AceOutpost.Windows.LocalConsole.Client.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll')) {
-      ($outpost.SignedFileNames -ccontains $name) | Should -Be ($Count -eq 12)
+      ($outpost.SignedFileNames -ccontains $name) | Should -Be ($Count -ge 12)
+    }
+    foreach ($name in @('tray/AceOutpostTray.exe', 'tray/AceOutpostTray.dll', 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll')) {
+      ($outpost.SignedFileNames -ccontains $name) | Should -Be ($Count -eq 15)
     }
     $outpost.SignedFileNames | Should -Not -Contain 'sqlite3mc.dll'
     $contract.SignedFiles.Count | Should -Be (6 + $Count)
@@ -206,6 +213,42 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement -ReleaseVersion $Version | Should -Be $Retired
   }
 
+  It 'starts the tray at 0.1.37 for <Version>: <Tray>' -ForEach @(
+    @{ Version = '0.1.36'; Tray = $false }
+    @{ Version = '0.1.36+5812ea1'; Tray = $false }
+    @{ Version = '0.1.37'; Tray = $true }
+    @{ Version = '0.1.100'; Tray = $true }
+    @{ Version = '0.2.0'; Tray = $true }
+    @{ Version = '1.0.0'; Tray = $true }
+  ) {
+    Test-ApplicationReleaseAceOutpostTrayCutover -ReleaseVersion $Version | Should -Be $Tray
+  }
+
+  It 'refuses a malformed version for the tray cutover' {
+    { Test-ApplicationReleaseAceOutpostTrayCutover -ReleaseVersion '0.1.37-beta' } | Should -Throw
+  }
+
+  It 'refuses an unsafe signed name <Name>' -ForEach @(
+    @{ Name = '../AceOutpostTray.exe' }
+    @{ Name = 'tray/../AceOutpostTray.exe' }
+    @{ Name = 'tray\AceOutpostTray.exe' }
+    @{ Name = '/tray/AceOutpostTray.exe' }
+    @{ Name = 'C:/tray/AceOutpostTray.exe' }
+    @{ Name = 'tray//AceOutpostTray.exe' }
+    @{ Name = 'a/b/AceOutpostTray.exe' }
+    @{ Name = '.tray/AceOutpostTray.exe' }
+    @{ Name = 'tray/AceOutpostTray..exe' }
+    @{ Name = 'tray/AceOutpostTray.pdb' }
+  ) {
+    Mock Get-ApplicationReleaseAuthenticodeContractRows { @("AceOutpost|r|p|b|i|WindowsApplicationOrService|AceOutpostService.exe;$Name") }
+    { Get-ApplicationReleaseAuthenticodeContract -ProductId 'AceOutpost' -ReleaseVersion '0.1.37' } | Should -Throw -ExpectedMessage '*invalid signed file name*'
+  }
+
+  It 'refuses a signed name listed twice, also in another case' {
+    Mock Get-ApplicationReleaseAuthenticodeContractRows { @('AceOutpost|r|p|b|i|WindowsApplicationOrService|AceOutpostService.exe;tray/AceOutpostTray.exe;TRAY/aceoutposttray.exe') }
+    { Get-ApplicationReleaseAuthenticodeContract -ProductId 'AceOutpost' -ReleaseVersion '0.1.37' } | Should -Throw -ExpectedMessage '*names a signed file twice*'
+  }
+
   It 'refuses a malformed version for the SQL evidence retirement test' {
     { Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement -ReleaseVersion '0.1.31-beta' } | Should -Throw
   }
@@ -218,6 +261,11 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     $c.SignedFileNames | Should -Contain 'AceCommander.dll'
     $c.SignedFileNames | Should -Contain 'AceCommon.dll'
     $c.SignedFileNames | Should -Not -Contain 'AceCommander.Server.dll'
+  }
+
+  It 'from 0.1.37 signs the three tray files under tray/ and nothing else outside the root' {
+    $outpost = (Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion '0.1.37').Products | Where-Object ProductId -CEQ 'AceOutpost'
+    @($outpost.SignedFileNames | Where-Object { $_.Contains('/') }) | Should -Be @('tray/AceOutpostTray.exe', 'tray/AceOutpostTray.dll', 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll')
   }
 
   It 'signs only ATAP-owned leaf names ending in .dll or .exe' {
@@ -458,6 +506,42 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
         Should -Throw -ExpectedMessage '*unexpected Ace Outpost owned files*AceOutpost.Windows.LocalConsole.Client.dll*'
     }
 
+    It 'requires the three tray files under tray/ from 0.1.37 and not before' {
+      $twelve = 'AceOutpostService.exe', 'AceOutpostService.dll', 'AceOutpost.Database.dll', 'AceOutpost.Database.Sqlite.dll', 'AceOutpost.Instrumentation.dll', 'AceCommon.dll', 'AceETW.dll', 'AceOutpost.Enrolment.Client.dll', 'AceOutpost.Core.Registration.dll', 'AceOutpost.Core.Licensing.dll', 'AceOutpost.Windows.LocalConsole.Client.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $tray = 'AceOutpostTray.exe', 'AceOutpostTray.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+      foreach ($n in $twelve) { Set-Content -LiteralPath (Join-Path $script:publishRoot $n) -Value 'x' }
+      @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.36').Count | Should -Be 12
+      { Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.37' } |
+        Should -Throw -ExpectedMessage '*missing allowlisted signable files*tray/AceOutpostTray.exe*'
+      $trayRoot = New-Item -ItemType Directory -Path (Join-Path $script:publishRoot 'tray') -Force
+      foreach ($n in $tray) { Set-Content -LiteralPath (Join-Path $trayRoot $n) -Value 'x' }
+      Set-Content -LiteralPath (Join-Path $trayRoot 'AceOutpostTray.deps.json') -Value '{}'
+      $files = @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.37')
+      $files.Count | Should -Be 15
+      @($files.Path | Sort-Object -Unique).Count | Should -Be 15
+      @($files | Where-Object Name -CEQ 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll').Path | Should -Be (Join-Path $trayRoot 'AceOutpost.Windows.LocalConsole.Contracts.dll')
+      @($files | Where-Object Name -CEQ 'AceOutpost.Windows.LocalConsole.Contracts.dll').Path | Should -Be (Join-Path $script:publishRoot 'AceOutpost.Windows.LocalConsole.Contracts.dll')
+      # A tree that carries a tray cannot be signed as a 0.1.36 release.
+      { Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.36' } |
+        Should -Throw -ExpectedMessage '*unexpected Ace Outpost tray files*tray/AceOutpostTray.exe*'
+    }
+
+    It 'refuses any stray binary under tray/, at any depth' -ForEach @(
+      @{ Relative = 'tray/Extra.dll' }
+      @{ Relative = 'tray/sub/AceOutpostTray.exe' }
+      @{ Relative = 'tray/Newtonsoft.Json.dll' }
+    ) {
+      $twelve = 'AceOutpostService.exe', 'AceOutpostService.dll', 'AceOutpost.Database.dll', 'AceOutpost.Database.Sqlite.dll', 'AceOutpost.Instrumentation.dll', 'AceCommon.dll', 'AceETW.dll', 'AceOutpost.Enrolment.Client.dll', 'AceOutpost.Core.Registration.dll', 'AceOutpost.Core.Licensing.dll', 'AceOutpost.Windows.LocalConsole.Client.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+      foreach ($n in $twelve) { Set-Content -LiteralPath (Join-Path $script:publishRoot $n) -Value 'x' }
+      $trayRoot = New-Item -ItemType Directory -Path (Join-Path $script:publishRoot 'tray') -Force
+      foreach ($n in 'AceOutpostTray.exe', 'AceOutpostTray.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll') { Set-Content -LiteralPath (Join-Path $trayRoot $n) -Value 'x' }
+      $stray = Join-Path $script:publishRoot $Relative
+      New-Item -ItemType Directory -Path (Split-Path -Parent $stray) -Force | Out-Null
+      Set-Content -LiteralPath $stray -Value 'x'
+      { Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:publishRoot -ReleaseVersion '0.1.37' } |
+        Should -Throw -ExpectedMessage "*unexpected Ace Outpost tray files*$Relative*"
+    }
+
     It 'fails closed when the publish root does not exist' {
       { Get-ApplicationReleaseSignedFileContract -ProductId 'AceCommander' -PublishRoot (Join-Path $script:publishRoot 'absent') } | Should -Throw -ExpectedMessage '*does not exist*'
     }
@@ -475,10 +559,11 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
 
     It 'the product record''s declared assemblies are a subset of the signed set' -Skip:(-not $script:AceAvailable) {
       # The Ace record lists the release policy of the tree it is in: the registration assemblies join it with the
-      # 0.1.28 cutover and the local console assemblies with the 0.1.32 one, so compare it with the contract for the
+      # 0.1.28 cutover, the local console assemblies with the 0.1.32 one and the tray with the 0.1.37 one, so compare it with the contract for the
       # release line it describes.
       $outpostRecord = Get-Content -LiteralPath (Join-Path $script:AceRoot[0] 'AceOutpost.Windows/ApplicationRecords/AceOutpost.application.json') -Raw | ConvertFrom-Json -Depth 20
-      $recordVersion = if (@($outpostRecord.releaseBundle.signedFilesRequired) -ccontains 'AceOutpost.Windows.LocalConsole.Client.dll') { '0.1.32' }
+      $recordVersion = if (@($outpostRecord.releaseBundle.signedFilesRequired) -ccontains 'tray/AceOutpostTray.exe') { '0.1.37' }
+        elseif (@($outpostRecord.releaseBundle.signedFilesRequired) -ccontains 'AceOutpost.Windows.LocalConsole.Client.dll') { '0.1.32' }
         elseif (@($outpostRecord.releaseBundle.signedFilesRequired) -ccontains 'AceOutpost.Core.Registration.dll') { '0.1.28' } else { '0.1.19' }
       foreach ($product in (Get-ApplicationReleaseAuthenticodeReleaseContract -AceOutpostReleaseVersion $recordVersion).Products) {
         $record = Get-Content -LiteralPath (Join-Path $script:AceRoot[0] $product.ProductRecordPath) -Raw | ConvertFrom-Json -Depth 20

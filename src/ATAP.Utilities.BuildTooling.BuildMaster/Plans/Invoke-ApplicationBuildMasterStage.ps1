@@ -396,8 +396,11 @@ function Invoke-ApplicationBuildMasterStage {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($toSign.Count) owned files as '$signer' ($env:USERNAME)."
       $signing = Invoke-ApplicationReleaseSignTool -SignTool $signTool -Thumbprint $signer -FilePath @($toSign.Path)
       if ($signing.SignedCount -ne $toSign.Count) { throw "Signed $($signing.SignedCount) of $($toSign.Count) allowlisted files." }
-      $signedNames = @($signing.Files | ForEach-Object { $_.Name })
-      if ($signedNames.Count -ne $toSign.Count -or @($toSign.Name | Where-Object { $signedNames -cnotcontains $_ }).Count) {
+      # Match by full path: two owned files may share a leaf name (Ace Outpost 0.1.37 tray/ keeps its own contracts copy).
+      $signedPaths = @($signing.Files | ForEach-Object { $_.Path })
+      $toSignPaths = @($toSign | ForEach-Object { [IO.Path]::GetFullPath($_.Path) })
+      if ($signedPaths.Count -ne $toSign.Count -or @($signedPaths | Sort-Object -Unique).Count -ne $toSign.Count -or
+          @($toSignPaths | Where-Object { $signedPaths -cnotcontains $_ }).Count) {
         throw 'The signing receipt does not match the exact owned binary set.'
       }
       # Independent re-verification of every file in the signed tree that we own.
@@ -411,7 +414,7 @@ function Invoke-ApplicationBuildMasterStage {
       $signaturesPath = Join-Path $buildEvidence 'signatures.json'
       $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
         schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
-        files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true; timestampForm = 'RFC3161'; timestampGenTimeUtc = $_.TimestampGenTimeUtc.ToString('o') } })
+        files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; path = [IO.Path]::GetRelativePath($signedRoot, $_.Path).Replace('\', '/'); sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true; timestampForm = 'RFC3161'; timestampGenTimeUtc = $_.TimestampGenTimeUtc.ToString('o') } })
         signTool = [ordered]@{ path = $signTool.Path; version = $signTool.Version; sha256 = $signTool.Sha256 }
       })
     }

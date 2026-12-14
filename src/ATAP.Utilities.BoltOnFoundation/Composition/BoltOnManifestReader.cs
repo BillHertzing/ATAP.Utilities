@@ -9,7 +9,7 @@ namespace ATAP.Utilities.BoltOnFoundation.Composition;
 
 /// <summary>
 /// Reads the <c>boltOn</c> object of a release manifest. Every field is required except the optional <c>ui</c>
-/// reference and a private data file's <c>provisioningBinding</c>; unknown or duplicate fields are refused, and every value is checked for type and form. A failure throws <see cref="InvalidDataException"/>.
+/// reference, the optional <c>uploadStreams</c> list and a private data file's <c>provisioningBinding</c>; unknown or duplicate fields are refused, and every value is checked for type and form. A failure throws <see cref="InvalidDataException"/>.
 /// </summary>
 public static class BoltOnManifestReader
 {
@@ -43,6 +43,9 @@ public static class BoltOnManifestReader
   private static readonly Regex ConsentVersionPattern = new(
     @"\A[A-Za-z0-9.-]{1,32}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+  private static readonly Regex StreamCodePattern = new(
+    @"\A[A-Z][A-Za-z0-9]{0,63}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
   private static readonly Regex BindingNamePattern = new(
     @"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
@@ -52,7 +55,7 @@ public static class BoltOnManifestReader
     var fields = Fields(section,
       ["schemaVersion", "productCode", "catalogProductId", "entryAssembly", "descriptorType",
         "privateData", "requires", "sharedAssemblies", "exports", "imports", "consents"],
-      ["ui"]);
+      ["ui", "uploadStreams"]);
     if (fields["schemaVersion"].ValueKind != JsonValueKind.Number ||
         fields["schemaVersion"].GetRawText() != BoltOnManifestSection.SchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
     {
@@ -171,6 +174,11 @@ public static class BoltOnManifestReader
     // Optional: omitted when the BoltOn has no screens. When present it must be an object; null is refused.
     BoltOnManifestUi? ui = fields.TryGetValue("ui", out var uiElement) ? Ui(uiElement) : null;
 
+    // Optional: omitted when the BoltOn uploads nothing. When present it is a non-empty array; [] and null are refused.
+    IReadOnlyList<string> uploadStreams = fields.TryGetValue("uploadStreams", out var streamsElement)
+      ? UploadStreams(streamsElement)
+      : [];
+
     Unique(privateData.Select(static item => item.File), StringComparer.OrdinalIgnoreCase, "private data file");
     Unique(requires.Select(static item => item.ProductCode), StringComparer.Ordinal, "requirement");
     Unique(shared.Select(static item => item.Name), StringComparer.OrdinalIgnoreCase, "shared assembly");
@@ -194,7 +202,41 @@ public static class BoltOnManifestReader
     }
 
     return new BoltOnManifestSection(productCode, catalogProductId, entryAssembly, descriptorType,
-      privateData, requires, shared, exports, imports, consents, ui);
+      privateData, requires, shared, exports, imports, consents, ui)
+    {
+      UploadStreams = uploadStreams,
+    };
+  }
+
+  // The uploadStreams list: 1 to MaximumUploadStreams stream codes, each [A-Z][A-Za-z0-9]{0,63}, strictly ascending
+  // (ordinal). The order is required, not just preferred, so a signed section has exactly one byte form. Which codes
+  // are accepted is the host's decision, so Composition does not check them against a list.
+  private static IReadOnlyList<string> UploadStreams(JsonElement value)
+  {
+    if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() is 0 or > BoltOnManifestSection.MaximumUploadStreams)
+    {
+      throw new InvalidDataException(
+        $"The boltOn uploadStreams must be an array of 1 to {BoltOnManifestSection.MaximumUploadStreams} stream codes; omit it when there are none.");
+    }
+
+    var codes = value.EnumerateArray().Select(static item =>
+    {
+      var code = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+      return code is not null && StreamCodePattern.IsMatch(code)
+        ? code
+        : throw new InvalidDataException("A boltOn upload stream code must match [A-Z][A-Za-z0-9]{0,63}.");
+    }).ToArray();
+
+    Unique(codes, StringComparer.Ordinal, "upload stream");
+    for (var index = 1; index < codes.Length; index++)
+    {
+      if (string.CompareOrdinal(codes[index - 1], codes[index]) > 0)
+      {
+        throw new InvalidDataException("The boltOn uploadStreams must be in ascending ordinal order.");
+      }
+    }
+
+    return codes;
   }
 
   // The ui reference: exactly path, sha256 and uiSchemaVersion. The path is exactly ui/ui.json (ordinal), the hash is

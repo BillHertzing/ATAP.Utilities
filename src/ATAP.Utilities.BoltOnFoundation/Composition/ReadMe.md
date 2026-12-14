@@ -3,7 +3,7 @@
 Plans the load order of a selected set of BoltOns from the `boltOn` section of their release manifests.
 
 - `BoltOnManifestReader.Read` reads and strictly validates a `boltOn` section (section schema 2, carried by release
-  manifest schema 3). Every field is required; unknown and duplicate fields are refused.
+  manifest schema 3). Every field is required except the optional `ui` and `uploadStreams`; unknown and duplicate fields are refused.
 - `BoltOnCompositionPlanner.Plan` takes only the BoltOns of the signed selection. It refuses the whole selection when a
   selected BoltOn requires one that is not selected, when a selected version is outside a required range, when the
   set has a cycle, when a required import has no export, when a contract version is incompatible, or when shared
@@ -84,7 +84,27 @@ The reader checks only this reference. The host and the Installer check that the
 hash, and that no payload file sits under `ui/` when `ui` is absent. The UI file's content, and which
 `uiSchemaVersion` values are supported, belong to `ATAP.Utilities.BoltOnFoundation.UiDeclaration`, so Composition
 accepts any version of at least 1.
+
+`uploadStreams` is optional: omit it when the BoltOn uploads no stream to AceCommander. When present it is a JSON
+array, never `null` or `[]`, of 1 to 16 stream codes:
+
+- each code matches `[A-Z][A-Za-z0-9]{0,63}`, for example `AISupervisorExchange`;
+- the list is strictly ascending in ordinal order, so it has no duplicates and a signed section has one byte form.
+
+`BoltOnManifestSection.UploadStreams` is the list, or empty when the member is absent. The reader checks form only.
+Which codes a host grants, and what it does with an unknown one, is the host's decision. The section schema stays 2:
+the member is optional, so sections without it read as before. Readers before 0.1.2 refuse a section that has it.
+
 ## Release notes
+
+### 0.1.2
+
+- Added: the optional `uploadStreams` list (C5 option A). `BoltOnManifestSection.UploadStreams` is an init-only
+  property, empty when the member is absent, and `BoltOnManifestSection.MaximumUploadStreams` is 16. The constructor
+  and `Deconstruct` are unchanged, so code built against 0.1.1 still binds.
+- Unchanged: section schema 2, and every other member. Every section 0.1.1 accepts, 0.1.2 reads the same way.
+- A section with `uploadStreams` is refused by 0.1.1, so a BoltOn that declares streams can be admitted and loaded
+  only by an Installer and a host on 0.1.2 or later.
 
 ### 0.1.1 (breaking; patch number per the 0.1.x rule)
 

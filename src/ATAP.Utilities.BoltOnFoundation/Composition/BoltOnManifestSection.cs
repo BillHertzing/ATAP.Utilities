@@ -40,6 +40,21 @@ public sealed record BoltOnManifestSection(
   /// <summary>The only supported value of the section's <c>schemaVersion</c>.</summary>
   public const int SchemaVersion = 2;
 
+  /// <summary>The most stream codes the optional <c>uploadStreams</c> member may list.</summary>
+  public const int MaximumUploadStreams = 16;
+
+  /// <summary>
+  /// Gets the codes of the streams this BoltOn uploads, from the optional <c>uploadStreams</c> member: strictly
+  /// ascending (ordinal), so unique, each matching <c>[A-Z][A-Za-z0-9]{0,63}</c>, at most
+  /// <see cref="MaximumUploadStreams"/>. It is empty when the manifest omits the member because the BoltOn uploads
+  /// nothing. Which codes a host accepts is the host's decision, not Composition's.
+  /// </summary>
+  /// <remarks>
+  /// An init-only property rather than a positional parameter, so the constructor and <c>Deconstruct</c> keep their
+  /// 0.1.1 signatures for code built against that version.
+  /// </remarks>
+  public IReadOnlyList<string> UploadStreams { get; init; } = [];
+
   /// <summary>Gets the directory, relative to the tier root, that holds this BoltOn's private data.</summary>
   public string PrivateDirectory => $"data/boltons/{ProductCode}";
 }

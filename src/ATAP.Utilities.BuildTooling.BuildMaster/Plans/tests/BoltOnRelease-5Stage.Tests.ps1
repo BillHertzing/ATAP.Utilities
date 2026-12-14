@@ -808,3 +808,98 @@ Describe 'BoltOn upload streams (C5 option A)' {
     }
   }
 }
+
+Describe 'BoltOn release source inputs (N10 item 3: wider dirty check)' {
+  BeforeAll {
+    $script:Repo = Join-Path $TestDrive 'repo'
+    function New-Csproj([string]$Relative, [string[]]$References = @()) {
+      $full = Join-Path $script:Repo $Relative; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $full) | Out-Null
+      $items = ($References | ForEach-Object { "<ProjectReference Include=`"$_`" />" }) -join ''
+      Set-Content -LiteralPath $full -Value "<Project Sdk=`"Microsoft.NET.Sdk`"><ItemGroup>$items</ItemGroup></Project>"
+    }
+    New-Csproj 'Product/Product.csproj' @('..\Product.Contracts\Product.Contracts.csproj', '..\Shared\Shared.csproj')
+    New-Csproj 'Product.Contracts/Product.Contracts.csproj' @('..\Shared\Shared.csproj')
+    New-Csproj 'Shared/Shared.csproj'
+    New-Csproj 'Product/tests/Product.Tests/Product.Tests.csproj' @('..\..\Product.csproj', '..\..\..\TestKit\TestKit.csproj')
+    New-Csproj 'TestKit/TestKit.csproj'
+    New-Csproj 'Unrelated/Unrelated.csproj'
+    $script:Product = [pscustomobject]@{ ProjectPath = 'Product/Product.csproj'; TestProjectPath = 'Product/tests/Product.Tests/Product.Tests.csproj'
+      SectionPath = 'Deployment/BoltOnRelease/Sections/Product-boltOn-Final.json'; NuGetLockFile = 'Product/packages.lock.json' }
+    $script:Inputs = @(Get-BoltOnReleaseSourceInputPaths -SourceRoot $script:Repo -Product $script:Product)
+  }
+
+  It 'covers the whole ProjectReference closure of the product and its tests, and nothing unrelated' {
+    foreach ($folder in 'Product', 'Product.Contracts', 'Shared', 'Product/tests/Product.Tests', 'TestKit') { $script:Inputs | Should -Contain $folder }
+    $script:Inputs | Should -Not -Contain 'Unrelated'
+  }
+
+  It 'covers the section file, the lock file and the pipeline files' {
+    $script:Inputs | Should -Contain 'Deployment/BoltOnRelease/Sections/Product-boltOn-Final.json'
+    $script:Inputs | Should -Contain 'Product/packages.lock.json'
+    $script:Inputs | Should -Contain 'src/ATAP.Utilities.BuildTooling.BuildMaster/Plans'
+  }
+
+  It 'covers root and intermediate MSBuild and SDK inputs, existing or not' {
+    foreach ($name in 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'NuGet.config', '.editorconfig') {
+      $script:Inputs | Should -Contain $name
+      $script:Inputs | Should -Contain "Product/tests/$name"
+    }
+  }
+
+  It 'returns ordinal-sorted, unique, forward-slash paths' {
+    $sorted = [string[]]$script:Inputs.Clone(); [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    ($script:Inputs -join '|') | Should -BeExactly ($sorted -join '|')
+    @($script:Inputs | Sort-Object -Unique -CaseSensitive).Count | Should -Be $script:Inputs.Count
+    $script:Inputs | Where-Object { $_ -match '\\' } | Should -BeNullOrEmpty
+  }
+
+  It 'accepts a product row without section, lock or test project properties' {
+    $bare = [pscustomobject]@{ ProjectPath = 'Shared/Shared.csproj' }
+    @(Get-BoltOnReleaseSourceInputPaths -SourceRoot $script:Repo -Product $bare) | Should -Contain 'Shared'
+  }
+
+  It 'refuses a ProjectReference outside the repository' {
+    New-Csproj 'Escapes/Escapes.csproj' @('..\..\outside\Outside.csproj')
+    { Get-BoltOnReleaseSourceInputPaths -SourceRoot $script:Repo -Product ([pscustomobject]@{ ProjectPath = 'Escapes/Escapes.csproj' }) } | Should -Throw '*outside the repository*'
+  }
+
+  It 'refuses a missing referenced project' {
+    New-Csproj 'Dangling/Dangling.csproj' @('..\Missing\Missing.csproj')
+    { Get-BoltOnReleaseSourceInputPaths -SourceRoot $script:Repo -Product ([pscustomobject]@{ ProjectPath = 'Dangling/Dangling.csproj' }) } | Should -Throw '*absent*Missing/Missing.csproj*'
+  }
+
+  It 'follows explicit Imports transitively and skips SDK imports (DC-1)' {
+    $p = Join-Path $script:Repo 'Importer/Importer.csproj'; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $p), (Join-Path $script:Repo 'build') | Out-Null
+    Set-Content -LiteralPath $p -Value '<Project Sdk="Microsoft.NET.Sdk"><Import Project="..\build\Theme.targets" /><Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" /></Project>'
+    Set-Content -LiteralPath (Join-Path $script:Repo 'build/Theme.targets') -Value '<Project><Import Project="Inner.props" /></Project>'
+    Set-Content -LiteralPath (Join-Path $script:Repo 'build/Inner.props') -Value '<Project />'
+    $inputs = @(Get-BoltOnReleaseSourceInputPaths -SourceRoot $script:Repo -Product ([pscustomobject]@{ ProjectPath = 'Importer/Importer.csproj' }))
+    $inputs | Should -Contain 'build/Theme.targets'
+    $inputs | Should -Contain 'build/Inner.props'
+    $inputs | Where-Object { $_ -like '*Sdk.targets' } | Should -BeNullOrEmpty
+    $inputs | Should -Contain 'Importer'
+  }
+
+  It 'refuses an Import outside the repository, a missing one and an unresolvable one (DC-1)' -TestCases @(
+    @{ Name = 'ImportOut'; Import = '..\..\outside\x.targets'; Expect = '*outside the repository*' }
+    @{ Name = 'ImportMissing'; Import = 'nothere.props'; Expect = '*absent*nothere.props*' }
+    @{ Name = 'ImportProperty'; Import = '$(SolutionDir)x.props'; Expect = '*cannot be resolved*' }
+    @{ Name = 'ImportWildcard'; Import = '*.props'; Expect = '*cannot be resolved*' }
+  ) {
+    $p = Join-Path $script:Repo "$Name/$Name.csproj"; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $p) | Out-Null
+    Set-Content -LiteralPath $p -Value "<Project Sdk=`"Microsoft.NET.Sdk`"><Import Project=`"$Import`" /></Project>"
+    { Get-BoltOnReleaseSourceInputPaths -SourceRoot $script:Repo -Product ([pscustomobject]@{ ProjectPath = "$Name/$Name.csproj" }) } | Should -Throw $Expect
+  }
+
+  It 'is what the runner passes to git status' {
+    $script:RunnerText | Should -Match 'Get-BoltOnReleaseSourceInputPaths -SourceRoot \$sourceFull -Product \$product'
+    $script:RunnerText | Should -Match 'status --porcelain --untracked-files=all -- \$inputPaths'
+  }
+
+  It 'covers the Contracts projects of the frozen Orchestrator 0.1.3 source' -Skip:(-not (Test-Path -LiteralPath 'D:\ATAPArtifacts\FrozenWorktrees\BoltOnRelease-Ace-7625aa5\AceOutpost.BoltOn.Orchestrator\AceOutpost.BoltOn.Orchestrator.csproj')) {
+    $inputs = @(Get-BoltOnReleaseSourceInputPaths -SourceRoot 'D:\ATAPArtifacts\FrozenWorktrees\BoltOnRelease-Ace-7625aa5' -Product (Get-BoltOnReleaseProduct -ProductId 'AceOutpost.BoltOn.Orchestrator'))
+    $inputs | Should -Contain 'AceOutpost.BoltOn.Orchestrator'
+    $inputs | Should -Contain 'AceOutpost.BoltOn.Orchestrator.Contracts'
+    $inputs | Should -Contain 'Deployment/BoltOnRelease/Sections/Orchestrator-boltOn-Final.json'
+  }
+}

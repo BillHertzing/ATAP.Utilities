@@ -391,6 +391,97 @@ function Get-BoltOnReleaseProductionProducts {
   return @('ATAP.Utilities.BoltOns.AIProxy', 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator')
 }
 
+function Get-BoltOnReleaseSourceInputPaths {
+  <#
+  .SYNOPSIS
+    Returns the repository-relative paths whose committed bytes a BoltOn release builds from.
+  .DESCRIPTION
+    The Prepare stage refuses a release while any of these paths has uncommitted or untracked changes. They are:
+    - the folder of every project in the ProjectReference closure of the product and of its test project (the
+      Contracts projects included);
+    - the product's section file and NuGet lock file, when it has them;
+    - every file those projects bring in by an explicit <Import Project="..."/>, transitively (SDK imports skipped);
+    - the MSBuild and SDK inputs that apply to those projects: Directory.Build.props, Directory.Build.targets,
+      Directory.Packages.props, global.json, NuGet.config and .editorconfig at the repository root and in every
+      folder between the root and each project, whether or not they exist yet (a new untracked one changes the
+      build too);
+    - the pipeline files (src/ATAP.Utilities.BuildTooling.BuildMaster/Plans). This pathspec only matters for a
+      product whose repository is ATAP.Utilities; in another repository it matches nothing.
+    A ProjectReference or Import outside the repository is refused, as is an Import whose path uses an MSBuild
+    property, item or wildcard, or names a missing file.
+  .PARAMETER SourceRoot
+    The product repository's committed worktree.
+  .PARAMETER Product
+    One row from Get-BoltOnReleaseProduct.
+  .OUTPUTS
+    System.String[] (ordinal-sorted, '/' separated)
+  .EXAMPLE
+    Get-BoltOnReleaseSourceInputPaths -SourceRoot D:\ATAPArtifacts\FrozenWorktrees\BoltOnRelease-Ace-60f9412 -Product (Get-BoltOnReleaseProduct -ProductId 'AceOutpost.BoltOn.Orchestrator')
+  #>
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param([Parameter(Mandatory)][string]$SourceRoot, [Parameter(Mandatory)][object]$Product)
+  $root = [IO.Path]::GetFullPath($SourceRoot).TrimEnd('\', '/')
+  $paths = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+  $folders = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $pending = [Collections.Generic.Queue[string]]::new()
+  function Get-ProductValue([string]$Name) { $property = $Product.PSObject.Properties[$Name]; if ($null -eq $property) { $null } else { [string]$property.Value } }
+  foreach ($start in @((Get-ProductValue 'ProjectPath'), (Get-ProductValue 'TestProjectPath'))) {
+    if (-not [string]::IsNullOrEmpty($start)) { $pending.Enqueue([IO.Path]::GetFullPath((Join-Path $root $start))) }
+  }
+  function ConvertTo-RepositoryPath([string]$Full) {
+    if (-not $Full.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw "Release input '$Full' is outside the repository '$root'." }
+    $Full.Substring($root.Length + 1).Replace('\', '/')
+  }
+  # DC-1: follow explicit <Import Project="..."/> in each project and, transitively, in each imported file. An SDK
+  # import (Sdk attribute) is skipped; a Project value with an MSBuild property or item reference cannot be resolved
+  # here and is refused, as is one outside the repository or missing.
+  $importsSeen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  function Add-ImportClosure([string]$File, [xml]$Xml) {
+    foreach ($import in @($Xml.SelectNodes('//*[local-name()="Import"]'))) {
+      if ($import.HasAttribute('Sdk')) { continue }
+      $project = $import.GetAttribute('Project')
+      if ([string]::IsNullOrWhiteSpace($project)) { throw "An Import without Project in '$(ConvertTo-RepositoryPath $File)'." }
+      if ($project -match '[$@%]\(' -or $project -match '[*?]') { throw "Import '$project' in '$(ConvertTo-RepositoryPath $File)' uses a property, item or wildcard and cannot be resolved; the release refuses it." }
+      $full = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $File) $project.Replace('\', [IO.Path]::DirectorySeparatorChar)))
+      $relative = ConvertTo-RepositoryPath $full
+      if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { throw "Imported file is absent: $relative" }
+      $null = $paths.Add($relative)
+      if ($importsSeen.Add($full)) { Add-ImportClosure -File $full -Xml ([xml](Get-Content -LiteralPath $full -Raw)) }
+    }
+  }
+  while ($pending.Count) {
+    $csproj = $pending.Dequeue()
+    if (-not $seen.Add($csproj)) { continue }
+    $relative = ConvertTo-RepositoryPath $csproj
+    if (-not (Test-Path -LiteralPath $csproj -PathType Leaf)) { throw "Referenced project is absent: $relative" }
+    $folder = Split-Path -Parent $relative
+    if ([string]::IsNullOrEmpty($folder)) { throw "Project '$relative' is at the repository root; its folder would cover the whole repository." }
+    $null = $folders.Add($folder.Replace('\', '/'))
+    $xml = [xml](Get-Content -LiteralPath $csproj -Raw)
+    foreach ($reference in @($xml.SelectNodes('//*[local-name()="ProjectReference"]/@Include'))) {
+      $pending.Enqueue([IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $csproj) $reference.Value.Replace('\', [IO.Path]::DirectorySeparatorChar))))
+    }
+    Add-ImportClosure -File $csproj -Xml $xml
+  }
+  $buildInputs = @('Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'NuGet.config', '.editorconfig')
+  foreach ($name in $buildInputs) { $null = $paths.Add($name) }
+  foreach ($folder in $folders) {
+    $null = $paths.Add($folder)
+    $parts = $folder.Split('/')
+    for ($i = 1; $i -lt $parts.Count; $i++) {
+      $ancestor = ($parts[0..($i - 1)] -join '/')
+      foreach ($name in $buildInputs) { $null = $paths.Add("$ancestor/$name") }
+    }
+  }
+  foreach ($extra in @((Get-ProductValue 'SectionPath'), (Get-ProductValue 'NuGetLockFile'))) {
+    if (-not [string]::IsNullOrEmpty($extra)) { $null = $paths.Add((ConvertTo-RepositoryPath ([IO.Path]::GetFullPath((Join-Path $root $extra))))) }
+  }
+  $null = $paths.Add('src/ATAP.Utilities.BuildTooling.BuildMaster/Plans')
+  return [string[]]@($paths)
+}
+
 function Get-BoltOnReleaseHeldTiers {
   <#
   .SYNOPSIS

@@ -28,7 +28,8 @@
 #   Development, Integration, QA
 #                 - promote the same bytes one hop.
 #   Production    - one more hop, only for a product that
-#                   Get-BoltOnReleaseProductionProducts admits (AIProxy);
+#                   Get-BoltOnReleaseProductionProducts admits (AIProxy,
+#                   Coordinator Communications and Orchestrator);
 #                   refused for every other.
 #   A tier stage above $CeilingTier ends quietly: it succeeds, promotes
 #   nothing and writes no marker.

@@ -367,10 +367,12 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       if ($LASTEXITCODE -ne 0 -or $head -notmatch '\A[0-9a-f]{40}\z') { throw "Cannot resolve HEAD of '$sourceFull'." }
       $tagCommit = (& git -C $sourceFull rev-parse "$SourceTag^{commit}" 2>$null | Out-String).Trim()
       if ($LASTEXITCODE -ne 0 -or $tagCommit -cne $head) { throw "SourceTag '$SourceTag' does not peel to HEAD '$head' of '$sourceFull'." }
-      $projectFolder = Split-Path -Parent $product.ProjectPath
-      $dirty = @(& git -C $sourceFull status --porcelain --untracked-files=all -- $projectFolder 'src/ATAP.Utilities.BuildTooling.BuildMaster/Plans')
+      # Every committed input of the build: the project closure (Contracts included), section and lock files, the
+      # MSBuild/SDK inputs on the way to each project, and the pipeline files (Get-BoltOnReleaseSourceInputPaths).
+      $inputPaths = @(Get-BoltOnReleaseSourceInputPaths -SourceRoot $sourceFull -Product $product)
+      $dirty = @(& git -C $sourceFull status --porcelain --untracked-files=all -- $inputPaths)
       if ($LASTEXITCODE -ne 0) { throw 'git status failed.' }
-      if ($dirty.Count -gt 0) { throw "Uncommitted changes under the product or the pipeline files; release only committed bytes: $($dirty -join '; ')" }
+      if ($dirty.Count -gt 0) { throw "Uncommitted changes under the product's build inputs or the pipeline files; release only committed bytes: $($dirty -join '; ')" }
       return $head
     }
 

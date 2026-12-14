@@ -441,6 +441,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         })
       $scripts = @($payload.Keys | Where-Object { $_.StartsWith('templates/', [StringComparison]::Ordinal) })
       $binding = $null
+      $streams = [string[]]@(Get-BoltOnReleaseUploadStreams -Product $product)
       if ($null -ne $Request.PSObject.Properties['section'] -and $null -ne $Request.section) {
         # The section frozen at Prepare, re-checked against these payload bytes, with the script hashes filled in.
         $hashes = [ordered]@{}; foreach ($path in $payload.Keys) { $hashes[$path] = Get-CoordinatorCandidateHash $payload[$path] }
@@ -454,8 +455,9 @@ function Invoke-BoltOnReleaseBuildMasterStage {
           privateData = @([ordered]@{ file = $product.PrivateDataFile; schemaScripts = @($scripts | ForEach-Object { [ordered]@{ path = $_; sha256 = (Get-CoordinatorCandidateHash $payload[$_]) } }) })
           requires = @(); sharedAssemblies = @(); exports = @(); imports = @(); consents = @()
         }
+        if ($streams.Count) { $section['uploadStreams'] = $streams }
       }
-      $policy = @{ productId = $ProductId; code = $product.ProductCode; catalog = $product.CatalogProductId; store = $product.PrivateDataFile; binding = $binding; descriptorType = $product.DescriptorType; scripts = $scripts }
+      $policy = @{ productId = $ProductId; code = $product.ProductCode; catalog = $product.CatalogProductId; store = $product.PrivateDataFile; binding = $binding; descriptorType = $product.DescriptorType; scripts = $scripts; uploadStreams = $streams }
 
       # Descriptor probe in a fresh child process on scratch copies of the application assemblies.
       $probeRoot = Join-Path $OutRoot 'Scratch\Descriptor'
@@ -610,6 +612,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       }
       # A product with a committed boltOn section: freeze it into the request, checked against the row and payload.
       $section = $null; $sectionSource = $null
+      $uploadStreams = @(Get-BoltOnReleaseUploadStreams -Product $product)
       if (-not [string]::IsNullOrEmpty($product.SectionPath)) {
         $sectionFile = Join-Path $sourceFull $product.SectionPath
         if (-not (Test-Path -LiteralPath $sectionFile -PathType Leaf)) { throw "The committed boltOn section '$sectionFile' is missing." }
@@ -624,7 +627,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         informationalVersion = $facts.InformationalVersion; entryMvid = $facts.Mvid
         signer = [ordered]@{ owner = $product.Owner; thumbprint = $signer.Thumbprint; leafSha256 = $signer.LeafSha256; identity = "$env:USERDOMAIN\$env:USERNAME" }
         filesToSign = @($product.SignedFiles); retainedSignedFiles = @($product.RetainedSignedFiles)
-        inventory = $inventory; tests = $tests; build = $phases; section = $section; sectionSource = $sectionSource
+        inventory = $inventory; tests = $tests; build = $phases; section = $section; sectionSource = $sectionSource; uploadStreams = [string[]]$uploadStreams
         buildMaster = [ordered]@{ application = $ApplicationName; buildId = $BuildMasterBuildId; buildNumber = $BuildNumber; executionId = $ExecutionId }
         approval = 'Bill approves the Experimental stage of this build in BuildMaster. That approval covers signing these files and promotion up to ceilingTier. No AI chat may call Approve-BuildMasterStage or Start-BuildMasterDeployment -Force on this pipeline.'
         preparedUtc = [DateTimeOffset]::UtcNow.ToString('o')
@@ -634,8 +637,9 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         "# Approval request: $ProductId $ReleaseVersion", '',
         "- BuildMaster: application $ApplicationName, build $BuildNumber (id $BuildMasterBuildId)",
         "- Source: $($product.Repository) commit $commit, tag $SourceTag", "- Build version: $($facts.InformationalVersion)",
-        "- Highest tier this approval covers: **$CeilingTier** (version.json atapCeilingTier: $versionTier)", "- Signer: $($product.Owner) leaf $($signer.Thumbprint), as $env:USERDOMAIN\$env:USERNAME",
+        "- Highest tier this approval covers: **$CeilingTier** (version.json tier: $versionTier)", "- Signer: $($product.Owner) leaf $($signer.Thumbprint), as $env:USERDOMAIN\$env:USERNAME",
         "- Files to sign: $($product.SignedFiles -join ', ')", "- Payload files: $($inventory.Count)",
+        "- Upload streams declared to Core: $(if ($uploadStreams.Count) { $uploadStreams -join ', ' } else { 'none' })",
         "- Tests: $(if ($tests) { "$($tests.passed) passed, $($tests.failed) failed, $($tests.notExecuted) not run, of $($tests.total)" } else { 'none configured' })",
         "- Request file: $($requestFact.path)", "- Request SHA-256: $($requestFact.sha256)", '',
         'To approve: approve the Experimental stage of this build in BuildMaster. Nothing is signed before that.')
@@ -652,6 +656,8 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     }
     if ($request.ceilingTier -cne $CeilingTier) { throw "CeilingTier is now '$CeilingTier' but the approval request Bill read says '$($request.ceilingTier)'. The ceiling cannot change after Prepare." }
     if ($request.signer.thumbprint -cne $signer.Thumbprint) { throw 'The signer leaf changed since Prepare.' }
+    $frozenStreams = @(if ($null -ne $request.PSObject.Properties['uploadStreams']) { $request.uploadStreams })
+    if (($frozenStreams -join "`n") -cne (@(Get-BoltOnReleaseUploadStreams -Product $product) -join "`n")) { throw 'The upload streams changed since Prepare.' }
     $unsignedRoot = Join-Path $prepareRoot 'Unsigned'
     foreach ($row in $request.inventory) {
       if ((Get-FileHash -LiteralPath (Join-Path $unsignedRoot $row.path) -Algorithm SHA256).Hash -cne $row.sha256) { throw "Frozen unsigned file '$($row.path)' changed since Prepare." }

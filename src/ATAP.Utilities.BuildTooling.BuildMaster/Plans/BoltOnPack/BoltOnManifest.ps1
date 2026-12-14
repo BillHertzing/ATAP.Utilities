@@ -28,12 +28,27 @@ function Assert-BoltOnManifestSchema3 {
 
   $keys = 'schemaVersion', 'productCode', 'catalogProductId', 'entryAssembly', 'descriptorType', 'privateData',
     'requires', 'sharedAssemblies', 'exports', 'imports', 'consents'
+  $optionalKeys = @('uploadStreams')
   $entryPath = "app/$ProductId.dll"
-  if ($null -eq $Section -or $Section.Count -ne $keys.Count -or @($Section.Keys | Where-Object { $_ -cnotin $keys }).Count -or
+  if ($null -eq $Section -or @($keys | Where-Object { -not $Section.Contains($_) }).Count -or
+      @($Section.Keys | Where-Object { $_ -cnotin $keys -and $_ -cnotin $optionalKeys }).Count -or
       ($Section.schemaVersion -isnot [long] -and $Section.schemaVersion -isnot [int]) -or $Section.schemaVersion -ne 2 -or
       $Section.productCode -cne $expectedCode -or
       $Section.catalogProductId -cne $expectedCatalog -or $Section.entryAssembly -cne $entryPath) {
     throw 'Schema 3 requires the exact nested-2 Communications identity and members.'
+  }
+  # uploadStreams: optional; present exactly when the policy lists streams, and then equal to that list.
+  $expectedStreams = @(if ($CoordinatorPolicy -and $CoordinatorPolicy.ContainsKey('uploadStreams')) { $CoordinatorPolicy.uploadStreams })
+  if ($Section.Contains('uploadStreams')) {
+    $streams = $Section['uploadStreams']
+    if ($null -eq $streams -or $streams -is [string] -or $streams -is [Collections.IDictionary] -or $streams -isnot [Collections.IEnumerable] -or
+        @($streams).Count -eq 0 -or @($streams).Count -gt 16 -or
+        @(@($streams) | Where-Object { $_ -isnot [string] -or $_ -cnotmatch '\A[A-Z][A-Za-z0-9]{0,63}\z' }).Count -or
+        (@($streams) -join "`n") -cne ($expectedStreams -join "`n")) {
+      throw 'Schema 3 requires uploadStreams to be the non-empty, valid list the product declares.'
+    }
+  } elseif ($expectedStreams.Count) {
+    throw 'Schema 3 requires the uploadStreams the product declares.'
   }
   $stores = @($Section.privateData)
   if ($stores.Count -ne 1 -or $stores[0].file -cne $expectedStore -or

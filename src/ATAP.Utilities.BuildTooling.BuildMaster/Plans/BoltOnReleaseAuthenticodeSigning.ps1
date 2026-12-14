@@ -29,7 +29,7 @@ function Get-BoltOnReleaseProductRows {
   .OUTPUTS
     PSCustomObject[] with ProductId, Status, Owner, Repository, ProjectPath, TestProjectPath, NuGetLockFile, EntryFile,
     SignedFiles, RetainedSignedFiles, AppFiles, ProductCode, CatalogProductId, DescriptorType,
-    PrivateDataFile, TargetFramework, EmbeddedSqlResourcePrefix, SectionPath, ProjectLockFiles and Reason.
+    PrivateDataFile, TargetFramework, EmbeddedSqlResourcePrefix, SectionPath, ProjectLockFiles, UploadStreams and Reason.
     ProjectLockFiles 'Product' passes NuGetLockFile as the global NuGetLockFilePath and builds the project alone
     (BuildProjectReferences=false). 'EachProject' is for a product with project references: its repository gives each
     project in the restore graph its own committed win-x64 lock file, so no global lock path is passed and the
@@ -42,6 +42,10 @@ function Get-BoltOnReleaseProductRows {
     it into the approval request after checking it against this row and the payload, and the package uses it with
     the schema script hashes filled in. When it is null the runner writes the minimal section (no requires, shared
     assemblies, exports, imports or provisioning binding), as it does for AIProxy.
+    UploadStreams lists the upload streams the BoltOn declares to Core (Bill's C5 option A). The package's boltOn section
+    carries them as the optional member uploadStreams, in ordinal order; the member is left out when the list is empty,
+    which means the BoltOn uploads nothing. A committed section must declare exactly the row's list. Core refuses
+    activation for a stream it does not know, so the runner does not keep its own list of valid streams.
   .EXAMPLE
     Get-BoltOnReleaseProductRows | Where-Object Status -eq 'Admitted'
   #>
@@ -94,6 +98,7 @@ function Get-BoltOnReleaseProductRows {
       EmbeddedSqlResourcePrefix = 'ATAP.Utilities.BoltOns.AIProxy.'
       SectionPath         = $null
       ProjectLockFiles    = 'Product'
+      UploadStreams       = @('AISupervisorExchange')
       Reason              = $null
     }
     [pscustomobject]@{
@@ -154,6 +159,7 @@ function Get-BoltOnReleaseProductRows {
       EmbeddedSqlResourcePrefix = 'Communications.Schema.'
       SectionPath         = 'Deployment/BoltOnRelease/Sections/Communications-boltOn-Final.json'
       ProjectLockFiles    = 'EachProject'
+      UploadStreams       = @()
       Reason              = $null
     }
     [pscustomobject]@{
@@ -176,7 +182,7 @@ function Get-BoltOnReleaseProductRows {
         'Microsoft.Extensions.Options.dll', 'Microsoft.Extensions.Primitives.dll', 'SQLitePCLRaw.core.dll', 'System.IO.Hashing.dll')
       ProductCode = 'atap-consulting.coordinator-orchestrator'; CatalogProductId = 'f8706e39-837d-4e6f-9502-d9e09d837dfa'
       DescriptorType = 'AceOutpost.BoltOn.Orchestrator.OrchestratorBoltOnDescriptor'; PrivateDataFile = 'atap-consulting.coordinator-orchestrator.Host.sqlite'
-      TargetFramework = 'net10.0'; BuildOutputFolder = 'release_win-x64'; EmbeddedSqlResourcePrefix = 'Orchestrator.Migrations.'; SectionPath = 'Deployment/BoltOnRelease/Sections/Orchestrator-boltOn-Final.json'; ProjectLockFiles = 'EachProject'
+      TargetFramework = 'net10.0'; BuildOutputFolder = 'release_win-x64'; EmbeddedSqlResourcePrefix = 'Orchestrator.Migrations.'; SectionPath = 'Deployment/BoltOnRelease/Sections/Orchestrator-boltOn-Final.json'; ProjectLockFiles = 'EachProject'; UploadStreams = @()
       Reason = $null
     }
     [pscustomobject]@{
@@ -184,7 +190,7 @@ function Get-BoltOnReleaseProductRows {
       ProjectPath = 'AceOutpost.DeveloperInstaller/AceOutpost.DeveloperInstaller.csproj'; TestProjectPath = $null; NuGetLockFile = $null; TestFixtureRootVariable = $null
       EntryFile = 'app/AceOutpost.DeveloperInstaller.exe'; SignedFiles = @(); RetainedSignedFiles = @(); AppFiles = @()
       ProductCode = $null; CatalogProductId = $null; DescriptorType = $null; PrivateDataFile = $null
-      TargetFramework = $null; BuildOutputFolder = $null; EmbeddedSqlResourcePrefix = $null; SectionPath = $null; ProjectLockFiles = $null
+      TargetFramework = $null; BuildOutputFolder = $null; EmbeddedSqlResourcePrefix = $null; SectionPath = $null; ProjectLockFiles = $null; UploadStreams = @()
       Reason = 'No committed publish, sign, pack or feed route exists for the Developer Installer; its pack script is uncommitted and was tested only synthetically.'
     }
   )
@@ -210,6 +216,56 @@ function Get-BoltOnReleaseProduct {
   return $rows[0]
 }
 
+function Assert-BoltOnReleaseUploadStreamList {
+  <#
+  .SYNOPSIS
+    Throws unless a list of upload stream names is well formed.
+  .DESCRIPTION
+    At most 16 names. Each is a string of an upper-case letter followed by up to 63 letters or digits (exact case; the contract in Outpost-Core\C5-uploadStreams-Contract-Proposal.md). No name may
+    repeat, and the list must be in ordinal order, so the manifest bytes do not depend on how the list was written.
+    An empty list is valid here; a committed section refuses an empty array separately.
+  .PARAMETER Streams
+    The names.
+  .PARAMETER Label
+    Where the list came from, for the error message.
+  .EXAMPLE
+    Assert-BoltOnReleaseUploadStreamList -Streams @('AISupervisorExchange') -Label 'The product row'
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Streams,
+    [Parameter(Mandatory)][string]$Label
+  )
+  if ($Streams.Count -gt 16) { throw "$Label declares $($Streams.Count) upload streams; at most 16 are allowed." }
+  foreach ($name in $Streams) {
+    if ($name -isnot [string] -or $name -cnotmatch '\A[A-Z][A-Za-z0-9]{0,63}\z') { throw "$Label has upload stream '$name', which is not a name of an upper-case letter followed by up to 63 letters or digits." }
+  }
+  $unique = [Collections.Generic.HashSet[string]]::new([string[]]$Streams, [StringComparer]::Ordinal)
+  if ($unique.Count -ne $Streams.Count) { throw "$Label lists an upload stream more than once: $($Streams -join ', ')." }
+  $sorted = [string[]]$Streams.Clone(); [Array]::Sort($sorted, [StringComparer]::Ordinal)
+  if (($sorted -join "`n") -cne ($Streams -join "`n")) { throw "$Label must list its upload streams in ordinal order: $($sorted -join ', ')." }
+}
+
+function Get-BoltOnReleaseUploadStreams {
+  <#
+  .SYNOPSIS
+    Returns the product row's upload streams, checked; an empty array when the BoltOn declares none.
+  .PARAMETER Product
+    The product row (Get-BoltOnReleaseProduct).
+  .OUTPUTS
+    System.String[]
+  .EXAMPLE
+    @(Get-BoltOnReleaseUploadStreams -Product (Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy'))
+  #>
+  [CmdletBinding()]
+  [OutputType([string[]])]
+  param([Parameter(Mandatory)]$Product)
+  $property = $Product.PSObject.Properties['UploadStreams']
+  $streams = @(if ($null -ne $property -and $null -ne $property.Value) { $property.Value })
+  Assert-BoltOnReleaseUploadStreamList -Streams $streams -Label "The product row of '$($Product.ProductId)'"
+  return [string[]]$streams
+}
+
 function Resolve-BoltOnReleaseSection {
   <#
   .SYNOPSIS
@@ -217,7 +273,9 @@ function Resolve-BoltOnReleaseSection {
     script hashes filled in.
   .DESCRIPTION
     Used for a product whose row names a SectionPath. The section must be section schema 2 with exactly the eleven
-    members the schema-3 manifest carries. Its identity must equal the product row. It must have one private store,
+    members the schema-3 manifest carries, plus the optional uploadStreams. uploadStreams, when present, is a
+    non-empty JSON array equal to the row's UploadStreams (Get-BoltOnReleaseUploadStreams); it must be present when the
+    row lists streams and absent when it lists none. Its identity must equal the product row. It must have one private store,
     the row's PrivateDataFile, whose schemaScripts name exactly the payload's templates/*.sql (in the declared run
     order). A declared script hash must equal the payload's. Every shared assembly must be a payload member. The
     consents list must be empty, because the runner packs no consent terms and the descriptor check requires none.
@@ -243,9 +301,22 @@ function Resolve-BoltOnReleaseSection {
   )
   $members = 'schemaVersion', 'productCode', 'catalogProductId', 'entryAssembly', 'descriptorType', 'privateData',
     'requires', 'sharedAssemblies', 'exports', 'imports', 'consents'
+  $optional = @('uploadStreams')
   $keys = @($Section.Keys)
-  if ($keys.Count -ne $members.Count -or @($keys | Where-Object { $members -cnotcontains $_ }).Count) {
-    throw "The boltOn section must have exactly these members: $($members -join ', '). It has: $($keys -join ', ')."
+  if (@($members | Where-Object { $keys -cnotcontains $_ }).Count -or @($keys | Where-Object { $members -cnotcontains $_ -and $optional -cnotcontains $_ }).Count) {
+    throw "The boltOn section must have exactly these members: $($members -join ', '), and optionally $($optional -join ', '). It has: $($keys -join ', ')."
+  }
+  $rowStreams = @(Get-BoltOnReleaseUploadStreams -Product $Product)
+  $streams = $null
+  if ($keys -ccontains 'uploadStreams') {
+    $declared = $Section['uploadStreams']
+    if ($null -eq $declared -or $declared -is [string] -or $declared -is [Collections.IDictionary] -or $declared -isnot [Collections.IEnumerable]) { throw "The boltOn section's uploadStreams must be a JSON array." }
+    $streams = @($declared)
+    if ($streams.Count -eq 0) { throw "The boltOn section's uploadStreams is empty. Leave the member out when the BoltOn uploads nothing." }
+    Assert-BoltOnReleaseUploadStreamList -Streams $streams -Label 'The boltOn section'
+    if (($streams -join "`n") -cne ($rowStreams -join "`n")) { throw "The boltOn section's uploadStreams ($($streams -join ', ')) differ from the product row ($($rowStreams -join ', '))." }
+  } elseif ($rowStreams.Count) {
+    throw "The product row lists upload streams ($($rowStreams -join ', ')) but the boltOn section has no uploadStreams."
   }
   if (($Section['schemaVersion'] -isnot [long] -and $Section['schemaVersion'] -isnot [int]) -or $Section['schemaVersion'] -ne 2) { throw 'The boltOn section must be section schema 2.' }
   foreach ($pair in @(@('productCode', $Product.ProductCode), @('catalogProductId', $Product.CatalogProductId), @('entryAssembly', $Product.EntryFile), @('descriptorType', $Product.DescriptorType))) {
@@ -280,6 +351,7 @@ function Resolve-BoltOnReleaseSection {
   $result = [ordered]@{}
   foreach ($m in $members) { $result[$m] = ($m -ceq 'privateData') ? @($store) : $Section[$m] }
   foreach ($list in 'requires', 'sharedAssemblies', 'exports', 'imports', 'consents') { $result[$list] = @($result[$list]) }
+  if ($null -ne $streams) { $result['uploadStreams'] = [string[]]$streams }
   return $result
 }
 
@@ -438,8 +510,8 @@ function Assert-BoltOnReleaseVersionTier {
     Throws unless the product's version.json names this release version and a ceiling tier equal to CeilingTier.
   .DESCRIPTION
     Bill's decision of 2026-12-11: the committed version.json of a BoltOn carries a top-level string
-    property "atapCeilingTier", the highest tier that version may be released to. The atap prefix keeps
-    it clear of Nerdbank.GitVersioning's own keys. A release is refused when the file or the property is
+    property "tier", the highest tier that version may be released to (SC-0606 restored this name; the
+    former prefixed name is refused). A release is refused when the file or the property is
     missing, when the value is not a releasable tier name (exact case; a held tier is never valid, and
     Production is held unless ProductId is admitted by Get-BoltOnReleaseProductionProducts), when it
     differs from the release variable CeilingTier, or when the file's "version" differs from
@@ -469,13 +541,13 @@ function Assert-BoltOnReleaseVersionTier {
   try { $document = Get-Content -LiteralPath $VersionJsonPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
   catch { throw "version.json '$VersionJsonPath' cannot be read as JSON: $($_.Exception.Message)" }
   if ($document -isnot [Collections.IDictionary]) { throw "version.json '$VersionJsonPath' is not a JSON object." }
-  $names = @($document.Keys | Where-Object { $_ -ceq 'atapCeilingTier' })
-  if ($names.Count -ne 1) { throw "version.json '$VersionJsonPath' has no ""atapCeilingTier"" property (exact case). Add the highest tier this version may be released to." }
-  $tier = $document['atapCeilingTier']
+  $names = @($document.Keys | Where-Object { $_ -ceq 'tier' })
+  if ($names.Count -ne 1) { throw "version.json '$VersionJsonPath' has no ""tier"" property (exact case). Add the highest tier this version may be released to." }
+  $tier = $document['tier']
   $held = @(Get-BoltOnReleaseHeldTiers -ProductId $ProductId)
   $tiers = @(Get-BoltOnReleaseTiers | Where-Object { $held -cnotcontains $_ })
-  if ($tier -isnot [string] -or $tiers -cnotcontains $tier) { throw "version.json '$VersionJsonPath' names atapCeilingTier '$tier', which is not one of: $($tiers -join ', ')." }
-  if ($tier -cne $CeilingTier) { throw "version.json names atapCeilingTier '$tier' but the release variable CeilingTier is '$CeilingTier'. They must be equal." }
+  if ($tier -isnot [string] -or $tiers -cnotcontains $tier) { throw "version.json '$VersionJsonPath' names tier '$tier', which is not one of: $($tiers -join ', ')." }
+  if ($tier -cne $CeilingTier) { throw "version.json names tier '$tier' but the release variable CeilingTier is '$CeilingTier'. They must be equal." }
   $version = $document['version']
   if ($version -isnot [string] -or $version -cne $ReleaseVersion) { throw "version.json names version '$version' but the release variable ReleaseVersion is '$ReleaseVersion'. They must be equal." }
   return $tier
@@ -532,7 +604,8 @@ function Get-BoltOnReleasePackLibraryPins {
   .SYNOPSIS
     Returns the SHA-256 pins of the pack library files under Plans\BoltOnPack.
   .DESCRIPTION
-    The three library files are the byte-identical files that packed AIProxy 0.1.7 and 0.1.8. The pins
+    The library files are the byte-identical files that packed AIProxy 0.1.7 and 0.1.8, except BoltOnManifest.ps1,
+    which since the uploadStreams change also accepts and checks the optional boltOn member uploadStreams. The pins
     catch an accidental edit: a deliberate change updates the pin in the same commit.
   .OUTPUTS
     System.Collections.Specialized.OrderedDictionary from file name to SHA-256.
@@ -544,7 +617,7 @@ function Get-BoltOnReleasePackLibraryPins {
   param()
   return [ordered]@{
     'Pack-CoordinatorReleaseCandidate.ps1' = 'B1BFD29532B96B15921D0693F3BD2528290119583361C24C0BE42EF2F29E84E2'
-    'BoltOnManifest.ps1'                   = 'A027590CBAB01741F1907C8DED893E1075FF3508CF3660642B6E3C20EEE10B01'
+    'BoltOnManifest.ps1'                   = '35A311275B41CE1BECF0589C082CC1636BB90BA63B91657E9229B54490DB1E0D'
     'CoordinatorBoltOnPublisherPolicy.ps1' = 'BA8647104326F93FE41D4D37BD1DF78DB16E871022866D008FF06449C5424F2F'
     'Probe-AIProxyDescriptor.ps1'          = '6A851CD35F0457F58D863240FCF980CBDBEA1A2C660AFC42708903C1DCB8120E'
   }

@@ -144,7 +144,7 @@ Describe 'BoltOn release boundary' {
     { Assert-BoltOnReleaseStageAllowed -Stage 'Experimental' -CeilingTier 'Production' -ProductId $ProductId } | Should -Throw '*is held*'
     $path = Join-Path $TestDrive "held-$([guid]::NewGuid().ToString('N'))\version.json"
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
-    Set-Content -LiteralPath $path -Value '{ "version": "0.1.11", "atapCeilingTier": "Production" }' -Encoding utf8NoBOM
+    Set-Content -LiteralPath $path -Value '{ "version": "0.1.11", "tier": "Production" }' -Encoding utf8NoBOM
     { Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier 'Production' -ReleaseVersion '0.1.11' -ProductId $ProductId } | Should -Throw '*is not one of*'
   }
 
@@ -163,7 +163,7 @@ Describe 'BoltOn release boundary' {
     { Assert-BoltOnReleaseStageAllowed -Stage 'Production' -CeilingTier 'QA' -ProductId $ProductId } | Should -Throw '*above the approved ceiling*'
     $path = Join-Path $TestDrive "coord-$([guid]::NewGuid().ToString('N'))\version.json"
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
-    Set-Content -LiteralPath $path -Value '{ "version": "0.1.3", "atapCeilingTier": "Production" }' -Encoding utf8NoBOM
+    Set-Content -LiteralPath $path -Value '{ "version": "0.1.3", "tier": "Production" }' -Encoding utf8NoBOM
     Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier 'Production' -ReleaseVersion '0.1.3' -ProductId $ProductId | Should -BeExactly 'Production'
   }
 
@@ -176,7 +176,7 @@ Describe 'BoltOn release boundary' {
   ) {
     $path = Join-Path $TestDrive "prod-$([guid]::NewGuid().ToString('N'))\version.json"
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
-    Set-Content -LiteralPath $path -Value (@{ version = $Version; atapCeilingTier = $Tier } | ConvertTo-Json) -Encoding utf8NoBOM
+    Set-Content -LiteralPath $path -Value (@{ version = $Version; tier = $Tier } | ConvertTo-Json) -Encoding utf8NoBOM
     $call = { Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier $Ceiling -ReleaseVersion '0.1.11' -ProductId 'ATAP.Utilities.BoltOns.AIProxy' }
     if ($Message) { $call | Should -Throw $Message } else { & $call | Should -BeExactly 'Production' }
   }
@@ -188,32 +188,32 @@ Describe 'BoltOn release boundary' {
     $runner | Should -Match '-ReleaseVersion \$ReleaseVersion -ProductId \$ProductId'
   }
 
-  It 'accepts a version.json whose atapCeilingTier and version equal the release variables (<Tier>)' -ForEach @(
+  It 'accepts a version.json whose tier and version equal the release variables (<Tier>)' -ForEach @(
     @{ Tier = 'Experimental' }
     @{ Tier = 'QA' }
   ) {
     $path = Join-Path $TestDrive "ok-$Tier\version.json"
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
-    Set-Content -LiteralPath $path -Value (@{ version = '0.1.10'; atapCeilingTier = $Tier } | ConvertTo-Json) -Encoding utf8NoBOM
+    Set-Content -LiteralPath $path -Value (@{ version = '0.1.10'; tier = $Tier } | ConvertTo-Json) -Encoding utf8NoBOM
     Assert-BoltOnReleaseVersionTier -VersionJsonPath $path -CeilingTier $Tier -ReleaseVersion '0.1.10' | Should -BeExactly $Tier
   }
 
   It 'refuses version.json: <Case>' -ForEach @(
-    @{ Case = 'no tier property'; Json = '{ "version": "0.1.10" }'; Ceiling = 'QA'; Message = '*has no "atapCeilingTier" property*' }
-    @{ Case = 'property in another case'; Json = '{ "version": "0.1.10", "AtapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*has no "atapCeilingTier" property*' }
-    @{ Case = 'plain tier property only'; Json = '{ "version": "0.1.10", "tier": "QA" }'; Ceiling = 'QA'; Message = '*has no "atapCeilingTier" property*' }
-    @{ Case = 'empty tier'; Json = '{ "version": "0.1.10", "atapCeilingTier": "" }'; Ceiling = 'QA'; Message = '*is not one of*' }
-    @{ Case = 'tier in another case'; Json = '{ "version": "0.1.10", "atapCeilingTier": "qa" }'; Ceiling = 'QA'; Message = '*is not one of*' }
-    @{ Case = 'unknown tier'; Json = '{ "version": "0.1.10", "atapCeilingTier": "Stable" }'; Ceiling = 'QA'; Message = '*is not one of*' }
-    @{ Case = 'tier is not a string'; Json = '{ "version": "0.1.10", "atapCeilingTier": 4 }'; Ceiling = 'QA'; Message = '*is not one of*' }
-    @{ Case = 'Production, even with a Production ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "Production" }'; Ceiling = 'Production'; Message = '*is not one of*' }
-    @{ Case = 'tier below the ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "Experimental" }'; Ceiling = 'QA'; Message = '*CeilingTier is*They must be equal*' }
-    @{ Case = 'tier above the ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "QA" }'; Ceiling = 'Experimental'; Message = '*CeilingTier is*They must be equal*' }
-    @{ Case = 'empty ceiling'; Json = '{ "version": "0.1.10", "atapCeilingTier": "QA" }'; Ceiling = ''; Message = '*CeilingTier is*They must be equal*' }
-    @{ Case = 'another version'; Json = '{ "version": "0.1.9", "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
-    @{ Case = 'version with a suffix'; Json = '{ "version": "0.1.10-beta", "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
-    @{ Case = 'no version'; Json = '{ "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
-    @{ Case = 'not JSON'; Json = 'atapCeilingTier: QA'; Ceiling = 'QA'; Message = '*cannot be read as JSON*' }
+    @{ Case = 'no tier property'; Json = '{ "version": "0.1.10" }'; Ceiling = 'QA'; Message = '*has no "tier" property*' }
+    @{ Case = 'property in another case'; Json = '{ "version": "0.1.10", "Tier": "QA" }'; Ceiling = 'QA'; Message = '*has no "tier" property*' }
+    @{ Case = 'the retired atapCeilingTier name only (SC-0606)'; Json = '{ "version": "0.1.10", "atapCeilingTier": "QA" }'; Ceiling = 'QA'; Message = '*has no "tier" property*' }
+    @{ Case = 'empty tier'; Json = '{ "version": "0.1.10", "tier": "" }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'tier in another case'; Json = '{ "version": "0.1.10", "tier": "qa" }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'unknown tier'; Json = '{ "version": "0.1.10", "tier": "Stable" }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'tier is not a string'; Json = '{ "version": "0.1.10", "tier": 4 }'; Ceiling = 'QA'; Message = '*is not one of*' }
+    @{ Case = 'Production, even with a Production ceiling'; Json = '{ "version": "0.1.10", "tier": "Production" }'; Ceiling = 'Production'; Message = '*is not one of*' }
+    @{ Case = 'tier below the ceiling'; Json = '{ "version": "0.1.10", "tier": "Experimental" }'; Ceiling = 'QA'; Message = '*CeilingTier is*They must be equal*' }
+    @{ Case = 'tier above the ceiling'; Json = '{ "version": "0.1.10", "tier": "QA" }'; Ceiling = 'Experimental'; Message = '*CeilingTier is*They must be equal*' }
+    @{ Case = 'empty ceiling'; Json = '{ "version": "0.1.10", "tier": "QA" }'; Ceiling = ''; Message = '*CeilingTier is*They must be equal*' }
+    @{ Case = 'another version'; Json = '{ "version": "0.1.9", "tier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'version with a suffix'; Json = '{ "version": "0.1.10-beta", "tier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'no version'; Json = '{ "tier": "QA" }'; Ceiling = 'QA'; Message = '*ReleaseVersion is*They must be equal*' }
+    @{ Case = 'not JSON'; Json = 'tier: QA'; Ceiling = 'QA'; Message = '*cannot be read as JSON*' }
     @{ Case = 'not an object'; Json = '[ "QA" ]'; Ceiling = 'QA'; Message = '*not a JSON object*' }
   ) {
     $path = Join-Path $TestDrive "bad-$([guid]::NewGuid().ToString('N'))\version.json"
@@ -650,5 +650,161 @@ Describe 'BoltOnRelease runner child process arguments' {
     $run = Invoke-BoltOnReleaseProcess -FilePath ([Environment]::ProcessPath) -ArgumentList @('-NoLogo', '-NonInteractive', '-File', $script:EchoScript, '-hostDirList', '')
     $run.ExitCode | Should -Be 0
     $run.StdOut | Should -Match 'count=0 hostDirList=\[\]'
+  }
+}
+
+Describe 'BoltOn upload streams (C5 option A)' {
+  BeforeAll {
+    $script:UsComms = Get-BoltOnReleaseProduct -ProductId 'AceOutpost.BoltOn.CoordinatorCommunications'
+    $script:UsSectionJson = @"
+{
+  "schemaVersion": 2,
+  "productCode": "atap-consulting.coordinator-communications",
+  "catalogProductId": "3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8",
+  "entryAssembly": "app/AceOutpost.BoltOn.CoordinatorCommunications.dll",
+  "descriptorType": "AceOutpost.BoltOn.CoordinatorCommunications.CoordinatorCommunicationsBoltOnDescriptor",
+  "privateData": [ { "file": "atap-consulting.coordinator-communications.Host.sqlite", "schemaScripts": [ { "path": "templates/V0001__Communications_Tables.sql" } ], "provisioningBinding": "CommunicationsProvisioning" } ],
+  "requires": [], "sharedAssemblies": [], "exports": [], "imports": [], "consents": []
+}
+"@
+    function New-UsSection { $script:UsSectionJson | ConvertFrom-Json -AsHashtable -DateKind String }
+    function New-UsHashes { [ordered]@{ 'app/AceOutpost.BoltOn.CoordinatorCommunications.dll' = ('A' * 64); 'templates/V0001__Communications_Tables.sql' = ('B' * 64) } }
+    function New-UsProduct([object[]]$Streams) {
+      $p = $script:UsComms.PSObject.Copy()
+      $p.UploadStreams = $Streams
+      $p
+    }
+
+    # A minimal valid schema-3 manifest input, AIProxy-shaped, for the pinned pack library.
+    $script:UsLibrary = Join-Path $script:Plans 'BoltOnPack'
+    function Invoke-UsManifest([object]$Streams, [bool]$PolicyHasStreams, [object[]]$PolicyStreams) {
+      Set-StrictMode -Off
+      . (Join-Path $script:UsLibrary 'BoltOnManifest.ps1')
+      $id = 'ATAP.Utilities.BoltOns.AIProxy'
+      $rows = @(
+        [ordered]@{ path = "app/$id.dll"; sizeBytes = [long]10; checksumSha256 = ('C' * 64); timestampCertificateSha256 = ('D' * 64) }
+        [ordered]@{ path = 'templates/V0001__AiProxy.sql'; sizeBytes = [long]5; checksumSha256 = ('E' * 64) }
+      )
+      $section = [ordered]@{
+        schemaVersion = 2; productCode = 'atap-foundation.ai-proxy'; catalogProductId = '78c470a2-663a-45a9-848a-2fc8ffaa9038'
+        entryAssembly = "app/$id.dll"; descriptorType = 'ATAP.Utilities.BoltOns.AIProxy.AiProxyBoltOnDescriptor'
+        privateData = @([ordered]@{ file = 'AiProxy.Host.sqlite'; schemaScripts = @([ordered]@{ path = 'templates/V0001__AiProxy.sql'; sha256 = ('E' * 64) }) })
+        requires = @(); sharedAssemblies = @(); exports = @(); imports = @(); consents = @()
+      }
+      if ($null -ne $Streams) { $section['uploadStreams'] = $Streams }
+      $policy = @{ productId = $id; code = 'atap-foundation.ai-proxy'; catalog = '78c470a2-663a-45a9-848a-2fc8ffaa9038'; store = 'AiProxy.Host.sqlite'; binding = $null; descriptorType = 'X'; scripts = @('templates/V0001__AiProxy.sql') }
+      if ($PolicyHasStreams) { $policy['uploadStreams'] = [string[]]$PolicyStreams }
+      $bytes = New-CoordinatorCandidateManifestBytes -ProductId $id -Version '0.1.12' -RuntimeIdentifier 'win-x64' -BuildProductVersion '0.1.12.4+abc' `
+        -SizeBytes 100 -ArchiveSha256 ('F' * 64) -CertificateSha256 ('1' * 64) -RootSha256 ('2' * 64) -Rows $rows -BoltOn $section -CoordinatorPolicy $policy
+      [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
+    }
+  }
+
+  It 'declares AISupervisorExchange for AIProxy and no streams for every other product' {
+    @(Get-BoltOnReleaseUploadStreams -Product (Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy')) | Should -BeExactly @('AISupervisorExchange')
+    foreach ($row in Get-BoltOnReleaseProductRows | Where-Object ProductId -cne 'ATAP.Utilities.BoltOns.AIProxy') {
+      $row.PSObject.Properties.Name | Should -Contain 'UploadStreams'
+      @(Get-BoltOnReleaseUploadStreams -Product $row).Count | Should -Be 0
+    }
+  }
+
+  It 'accepts a well-formed stream list (<Case>)' -ForEach @(
+    @{ Case = 'empty'; Streams = @() }
+    @{ Case = 'one'; Streams = @('AISupervisorExchange') }
+    @{ Case = 'ordinal order, capitals before lower case'; Streams = @('AB', 'Aa') }
+    @{ Case = 'sixteen'; Streams = @(1..16 | ForEach-Object { 'S{0:D2}' -f $_ }) }
+  ) {
+    { Assert-BoltOnReleaseUploadStreamList -Streams $Streams -Label 'Test' } | Should -Not -Throw
+  }
+
+  It 'refuses a stream list that <Case>' -ForEach @(
+    @{ Case = 'has seventeen names'; Streams = @(1..17 | ForEach-Object { 'S{0:D2}' -f $_ }); Message = '*at most 16*' }
+    @{ Case = 'has a non-string entry'; Streams = @(4); Message = '*is not a name*' }
+    @{ Case = 'has an empty name'; Streams = @(''); Message = '*is not a name*' }
+    @{ Case = 'has a name starting with a digit'; Streams = @('1Stream'); Message = '*is not a name*' }
+    @{ Case = 'has a name with a hyphen'; Streams = @('AI-Supervisor'); Message = '*is not a name*' }
+    @{ Case = 'has a name of 65 characters'; Streams = @('A' * 65); Message = '*is not a name*' }
+    @{ Case = 'repeats a name'; Streams = @('AISupervisorExchange', 'AISupervisorExchange'); Message = '*more than once*' }
+    @{ Case = 'is out of ordinal order'; Streams = @('Aa', 'AB'); Message = '*ordinal order*' }
+    @{ Case = 'has a name starting with a lower-case letter'; Streams = @('aISupervisorExchange'); Message = '*is not a name*' }
+  ) {
+    { Assert-BoltOnReleaseUploadStreamList -Streams $Streams -Label 'Test' } | Should -Throw $Message
+  }
+
+  It 'resolves a section without uploadStreams for a product that declares none, and adds no member' {
+    $resolved = Resolve-BoltOnReleaseSection -Section (New-UsSection) -Product $script:UsComms -PayloadHashes (New-UsHashes)
+    $resolved.Contains('uploadStreams') | Should -BeFalse
+    @($resolved.Keys).Count | Should -Be 11
+  }
+
+  It 'resolves a section whose uploadStreams equals the row, as the twelfth member' {
+    $section = New-UsSection
+    $section['uploadStreams'] = @('AISupervisorExchange')
+    $resolved = Resolve-BoltOnReleaseSection -Section $section -Product (New-UsProduct @('AISupervisorExchange')) -PayloadHashes (New-UsHashes)
+    @($resolved.Keys)[-1] | Should -BeExactly 'uploadStreams'
+    @($resolved.uploadStreams) | Should -BeExactly @('AISupervisorExchange')
+    ($resolved | ConvertTo-Json -Depth 8 -Compress) | Should -Match '"uploadStreams":\["AISupervisorExchange"\]'
+  }
+
+  It 'refuses a section whose uploadStreams <Case>' -ForEach @(
+    @{ Case = 'is present when the row declares none'; Row = @(); Value = @('AISupervisorExchange'); Absent = $false; Message = '*differ from the product row*' }
+    @{ Case = 'is absent when the row declares streams'; Row = @('AISupervisorExchange'); Value = $null; Absent = $true; Message = '*has no uploadStreams*' }
+    @{ Case = 'is an empty array'; Row = @(); Value = @(); Absent = $false; Message = '*is empty*Leave the member out*' }
+    @{ Case = 'is a string, not an array'; Row = @('AISupervisorExchange'); Value = 'AISupervisorExchange'; Absent = $false; Message = '*must be a JSON array*' }
+    @{ Case = 'is in another case'; Row = @('AISupervisorExchange'); Value = @('AiSupervisorExchange'); Absent = $false; Message = '*differ from the product row*' }
+    @{ Case = 'repeats a stream'; Row = @('AISupervisorExchange'); Value = @('AISupervisorExchange', 'AISupervisorExchange'); Absent = $false; Message = '*more than once*' }
+    @{ Case = 'has a non-string entry'; Row = @('AISupervisorExchange'); Value = @(7); Absent = $false; Message = '*is not a name*' }
+    @{ Case = 'names a stream the row does not'; Row = @('AISupervisorExchange'); Value = @('AISupervisorExchange', 'Other'); Absent = $false; Message = '*differ from the product row*' }
+  ) {
+    $section = New-UsSection
+    if (-not $Absent) { $section['uploadStreams'] = $Value }
+    { Resolve-BoltOnReleaseSection -Section $section -Product (New-UsProduct $Row) -PayloadHashes (New-UsHashes) } | Should -Throw $Message
+  }
+
+  It 'refuses the member under another spelling' {
+    $section = New-UsSection
+    $section['UploadStreams'] = @('AISupervisorExchange')
+    { Resolve-BoltOnReleaseSection -Section $section -Product $script:UsComms -PayloadHashes (New-UsHashes) } | Should -Throw '*exactly these members*'
+  }
+
+  It 'writes uploadStreams into the signed manifest only when the product declares streams' {
+    $with = Invoke-UsManifest -Streams ([string[]]@('AISupervisorExchange')) -PolicyHasStreams $true -PolicyStreams @('AISupervisorExchange')
+    @($with.boltOn.uploadStreams) | Should -BeExactly @('AISupervisorExchange')
+    @($with.boltOn.Keys)[-1] | Should -BeExactly 'uploadStreams'
+    $without = Invoke-UsManifest -Streams $null -PolicyHasStreams $true -PolicyStreams @()
+    $without.boltOn.Contains('uploadStreams') | Should -BeFalse
+    $legacy = Invoke-UsManifest -Streams $null -PolicyHasStreams $false -PolicyStreams @()
+    @($legacy.boltOn.Keys).Count | Should -Be 11
+  }
+
+  It 'has the pack library refuse uploadStreams that <Case>' -ForEach @(
+    @{ Case = 'the product does not declare'; Streams = [string[]]@('AISupervisorExchange'); Has = $true; Policy = @(); Message = '*non-empty, valid list*' }
+    @{ Case = 'arrive with no policy list'; Streams = [string[]]@('AISupervisorExchange'); Has = $false; Policy = @(); Message = '*non-empty, valid list*' }
+    @{ Case = 'are missing'; Streams = $null; Has = $true; Policy = @('AISupervisorExchange'); Message = '*requires the uploadStreams*' }
+    @{ Case = 'are empty'; Streams = [string[]]@(); Has = $true; Policy = @(); Message = '*non-empty, valid list*' }
+    @{ Case = 'differ in case'; Streams = [string[]]@('AiSupervisorExchange'); Has = $true; Policy = @('AISupervisorExchange'); Message = '*non-empty, valid list*' }
+    @{ Case = 'hold a non-string'; Streams = @(5); Has = $true; Policy = @('AISupervisorExchange'); Message = '*non-empty, valid list*' }
+  ) {
+    { Invoke-UsManifest -Streams $Streams -PolicyHasStreams $Has -PolicyStreams $Policy } | Should -Throw $Message
+  }
+
+  It 'pins the edited pack library' {
+    $pins = Get-BoltOnReleasePackLibraryPins
+    foreach ($name in $pins.Keys) { (Get-FileHash -LiteralPath (Join-Path $script:UsLibrary $name) -Algorithm SHA256).Hash | Should -BeExactly $pins[$name] }
+  }
+
+  It 'has the runner freeze the streams at Prepare, show them to Bill, recheck them later and pass them to the pack' {
+    $script:RunnerText | Should -Match ([regex]::Escape('$uploadStreams = @(Get-BoltOnReleaseUploadStreams -Product $product)'))
+    $script:RunnerText | Should -Match ([regex]::Escape('uploadStreams = [string[]]$uploadStreams'))
+    $script:RunnerText | Should -Match ([regex]::Escape('- Upload streams declared to Core:'))
+    $script:RunnerText | Should -Match ([regex]::Escape("throw 'The upload streams changed since Prepare.'"))
+    $script:RunnerText | Should -Match ([regex]::Escape("if (`$streams.Count) { `$section['uploadStreams'] = `$streams }"))
+    $script:RunnerText | Should -Match ([regex]::Escape('scripts = $scripts; uploadStreams = $streams }'))
+  }
+
+  It 'names version.json tier, not atapCeilingTier, everywhere in the plans (SC-0606)' {
+    foreach ($file in Get-ChildItem -LiteralPath $script:Plans -Filter '*BoltOnRelease*.ps1') {
+      (Get-Content -LiteralPath $file.FullName -Raw) | Should -Not -Match 'atapCeilingTier'
+    }
   }
 }

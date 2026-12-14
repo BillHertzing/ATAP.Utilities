@@ -392,12 +392,22 @@ function Invoke-ApplicationBuildMasterStage {
       if (Test-Path -LiteralPath $signedRoot) { Remove-Item -LiteralPath $signedRoot -Recurse -Force }
       [IO.Directory]::CreateDirectory($signedRoot) | Out-Null
       Copy-Item -Path (Join-Path $publishRoot '*') -Destination $signedRoot -Recurse -Force
-      $toSign = Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot -ReleaseVersion $ReleaseVersion
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($toSign.Count) owned files as '$signer' ($env:USERNAME)."
-      $signing = Invoke-ApplicationReleaseSignTool -SignTool $signTool -Thumbprint $signer -FilePath @($toSign.Path)
-      if ($signing.SignedCount -ne $toSign.Count) { throw "Signed $($signing.SignedCount) of $($toSign.Count) allowlisted files." }
+      $toSign = @(Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot -ReleaseVersion $ReleaseVersion)
+      # TC-2: a sign-once copy target (Ace Outpost 0.1.37 tray/ contracts) is never signed itself. Its unsigned bytes
+      # must equal its source's before signing; afterwards it receives the source's signed bytes, verified.
+      $signOnce = @(Assert-ApplicationReleaseSignOnceInput -File $toSign)
+      $signOperations = @($toSign | Where-Object { -not $_.CopyOf })
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($signOperations.Count) owned files and copying $($signOnce.Count) signed copies as '$signer' ($env:USERNAME)."
+      $signing = Invoke-ApplicationReleaseSignTool -SignTool $signTool -Thumbprint $signer -FilePath @($signOperations.Path)
+      if ($signing.SignedCount -ne $signOperations.Count) { throw "Signed $($signing.SignedCount) of $($signOperations.Count) allowlisted files." }
+      $copied = @(foreach ($target in @($toSign | Where-Object { $_.CopyOf })) {
+          $source = @($signOperations | Where-Object { $_.Name -ceq $target.CopyOf })[0]
+          Copy-ApplicationReleaseSignedFile -SourcePath $source.Path -TargetPath $target.Path -ExpectedSignerThumbprint $signer
+        })
+      if ($copied.Count -ne $signOnce.Count) { throw "Copied $($copied.Count) of $($signOnce.Count) sign-once files." }
+      $signedFiles = @($signing.Files) + @($copied)
       # Match by full path: two owned files may share a leaf name (Ace Outpost 0.1.37 tray/ keeps its own contracts copy).
-      $signedPaths = @($signing.Files | ForEach-Object { $_.Path })
+      $signedPaths = @($signedFiles | ForEach-Object { $_.Path })
       $toSignPaths = @($toSign | ForEach-Object { [IO.Path]::GetFullPath($_.Path) })
       if ($signedPaths.Count -ne $toSign.Count -or @($signedPaths | Sort-Object -Unique).Count -ne $toSign.Count -or
           @($toSignPaths | Where-Object { $signedPaths -cnotcontains $_ }).Count) {
@@ -414,7 +424,9 @@ function Invoke-ApplicationBuildMasterStage {
       $signaturesPath = Join-Path $buildEvidence 'signatures.json'
       $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
         schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
-        files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; path = [IO.Path]::GetRelativePath($signedRoot, $_.Path).Replace('\', '/'); sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true; timestampForm = 'RFC3161'; timestampGenTimeUtc = $_.TimestampGenTimeUtc.ToString('o') } })
+        files = @($signedFiles | ForEach-Object { [ordered]@{ name = $_.Name; path = [IO.Path]::GetRelativePath($signedRoot, $_.Path).Replace('\', '/'); sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true; timestampForm = 'RFC3161'; timestampGenTimeUtc = $_.TimestampGenTimeUtc.ToString('o')
+              copiedFrom = $(if ($_.PSObject.Properties['CopiedFrom']) { [IO.Path]::GetRelativePath($signedRoot, $_.CopiedFrom).Replace('\', '/') } else { $null }) } })
+        signingOperations = $signing.SignedCount; signOnceCopies = @($signOnce | ForEach-Object { [ordered]@{ target = $_.Target; source = $_.Source; bytes = $_.Bytes; unsignedSha256 = $_.UnsignedSha256.ToLowerInvariant() } })
         signTool = [ordered]@{ path = $signTool.Path; version = $signTool.Version; sha256 = $signTool.Sha256 }
       })
     }
@@ -676,7 +688,7 @@ function Invoke-ApplicationBuildMasterStage {
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Built, signed and $feedState : $ProductId $ReleaseVersion ($bundleSha) on $ExperimentalFeed; context $contextPath"
     [pscustomobject]@{
       Succeeded = $true; ProductId = $ProductId; Version = $ReleaseVersion; SourceCommit = $sourceCommit; SourceTag = $SourceTag
-      Signer = $signer; SignedBy = "$env:USERDOMAIN\$env:USERNAME"; SignedCount = $signing.SignedCount
+      Signer = $signer; SignedBy = "$env:USERDOMAIN\$env:USERNAME"; SignedCount = $signedFiles.Count; SigningOperations = $signing.SignedCount
       PublishRoot = $publishRoot; SignedRoot = $signedRoot; BundlePath = $bundlePath; BundleSha256 = $bundleSha
       Feed = $ExperimentalFeed; FeedState = $feedState; ContextPath = $contextPath; ContextSha256 = $contextSha; EvidenceRoot = $buildEvidence
     }

@@ -547,6 +547,116 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
     }
   }
 
+  Context 'TC-2 sign-once copy of the tray contracts (reviewer 05r addendum 3)' {
+    BeforeAll {
+      $script:SignedPe = Join-Path $PSHOME 'pwsh.exe'
+      $script:SignedPeLeaf = (Get-AuthenticodeSignature -LiteralPath $script:SignedPe).SignerCertificate.Thumbprint
+      $script:Twelve = 'AceOutpostService.exe', 'AceOutpostService.dll', 'AceOutpost.Database.dll', 'AceOutpost.Database.Sqlite.dll', 'AceOutpost.Instrumentation.dll', 'AceCommon.dll', 'AceETW.dll', 'AceOutpost.Enrolment.Client.dll', 'AceOutpost.Core.Registration.dll', 'AceOutpost.Core.Licensing.dll', 'AceOutpost.Windows.LocalConsole.Client.dll', 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $script:RunnerPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'Invoke-ApplicationBuildMasterStage.ps1'
+    }
+    BeforeEach {
+      $script:copyRoot = Join-Path ([IO.Path]::GetTempPath()) "appsign_tc2_$([guid]::NewGuid().ToString('N'))"
+      New-Item -ItemType Directory -Path (Join-Path $script:copyRoot 'tray') -Force | Out-Null
+      foreach ($n in $script:Twelve) { Set-Content -LiteralPath (Join-Path $script:copyRoot $n) -Value "x-$n" }
+      foreach ($n in 'AceOutpostTray.exe', 'AceOutpostTray.dll') { Set-Content -LiteralPath (Join-Path $script:copyRoot "tray\$n") -Value "x-$n" }
+      Copy-Item -LiteralPath (Join-Path $script:copyRoot 'AceOutpost.Windows.LocalConsole.Contracts.dll') -Destination (Join-Path $script:copyRoot 'tray\AceOutpost.Windows.LocalConsole.Contracts.dll')
+    }
+    AfterEach { Remove-Item -LiteralPath $script:copyRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'names exactly one sign-once copy from 0.1.37: the tray contracts receive the root contracts' {
+      $copies = @((Get-ApplicationReleaseAuthenticodeContract -ProductId 'AceOutpost' -ReleaseVersion '0.1.37').SignOnceCopies)
+      $copies.Count | Should -Be 1
+      $copies[0].Target | Should -BeExactly 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $copies[0].Source | Should -BeExactly 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+    }
+
+    It 'names no sign-once copy for <ProductId> <Version>' -ForEach @(
+      @{ ProductId = 'AceOutpost'; Version = '0.1.36' }
+      @{ ProductId = 'AceCommander'; Version = '0.1.37' }
+    ) {
+      @((Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId -ReleaseVersion $Version).SignOnceCopies).Count | Should -Be 0
+    }
+
+    It 'keeps 15 signed paths at 0.1.37, of which 14 are signing operations and 1 is a copy' {
+      $files = @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:copyRoot -ReleaseVersion '0.1.37')
+      $files.Count | Should -Be 15
+      @($files | Where-Object { -not $_.CopyOf }).Count | Should -Be 14
+      $copy = @($files | Where-Object { $_.CopyOf })
+      $copy.Count | Should -Be 1
+      $copy[0].Name | Should -BeExactly 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $copy[0].CopyOf | Should -BeExactly 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+    }
+
+    It 'accepts identical unsigned copies before signing' {
+      $files = @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:copyRoot -ReleaseVersion '0.1.37')
+      $checked = @(Assert-ApplicationReleaseSignOnceInput -File $files)
+      $checked.Count | Should -Be 1
+      $checked[0].UnsignedSha256 | Should -BeExactly (Get-FileHash -LiteralPath (Join-Path $script:copyRoot 'AceOutpost.Windows.LocalConsole.Contracts.dll')).Hash
+    }
+
+    It 'refuses unsigned copies that differ in <Variant> before any signing' -ForEach @(
+      @{ Variant = 'content'; Value = 'x-other' }
+      @{ Variant = 'length'; Value = 'x-AceOutpost.Windows.LocalConsole.Contracts.dll-longer' }
+    ) {
+      Set-Content -LiteralPath (Join-Path $script:copyRoot 'tray\AceOutpost.Windows.LocalConsole.Contracts.dll') -Value $Value
+      $files = @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:copyRoot -ReleaseVersion '0.1.37')
+      { Assert-ApplicationReleaseSignOnceInput -File $files } | Should -Throw -ExpectedMessage '*differs from*before signing*'
+    }
+
+    It 'returns nothing for a release with no sign-once copy' {
+      Remove-Item -LiteralPath (Join-Path $script:copyRoot 'tray') -Recurse -Force
+      $files = @(Get-ApplicationReleaseSignedFileContract -ProductId 'AceOutpost' -PublishRoot $script:copyRoot -ReleaseVersion '0.1.36')
+      @(Assert-ApplicationReleaseSignOnceInput -File $files).Count | Should -Be 0
+    }
+
+    It 'refuses a copy whose source is not a signing operation in the set' {
+      $files = @([pscustomobject]@{ Name = 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll'; Path = (Join-Path $script:copyRoot 'tray\AceOutpost.Windows.LocalConsole.Contracts.dll'); CopyOf = 'AceOutpost.Windows.LocalConsole.Contracts.dll' })
+      { Assert-ApplicationReleaseSignOnceInput -File $files } | Should -Throw -ExpectedMessage '*has no signed source*'
+    }
+
+    It 'copies a signed file over its target and verifies both as Valid and byte-identical' {
+      $target = Join-Path $script:copyRoot 'tray\AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $result = Copy-ApplicationReleaseSignedFile -SourcePath $script:SignedPe -TargetPath $target -ExpectedSignerThumbprint $script:SignedPeLeaf
+      (Get-FileHash -LiteralPath $target).Hash | Should -BeExactly (Get-FileHash -LiteralPath $script:SignedPe).Hash
+      (Get-Item -LiteralPath $target).Length | Should -Be (Get-Item -LiteralPath $script:SignedPe).Length
+      (Get-AuthenticodeSignature -LiteralPath $target).Status | Should -Be 'Valid'
+      $result.Path | Should -Be ([IO.Path]::GetFullPath($target))
+      $result.CopiedFrom | Should -Be ([IO.Path]::GetFullPath($script:SignedPe))
+      $result.SignerThumbprint | Should -BeExactly $script:SignedPeLeaf
+    }
+
+    It 'refuses to copy when the source is not signed by the admitted leaf, leaving the target unchanged' {
+      $target = Join-Path $script:copyRoot 'tray\AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $before = (Get-FileHash -LiteralPath $target).Hash
+      { Copy-ApplicationReleaseSignedFile -SourcePath $script:SignedPe -TargetPath $target -ExpectedSignerThumbprint ('A' * 40) } | Should -Throw -ExpectedMessage '*Post-sign check failed*'
+      (Get-FileHash -LiteralPath $target).Hash | Should -BeExactly $before
+    }
+
+    It 'refuses to copy when the source is unsigned' {
+      $source = Join-Path $script:copyRoot 'AceOutpost.Windows.LocalConsole.Contracts.dll'
+      $target = Join-Path $script:copyRoot 'tray\AceOutpost.Windows.LocalConsole.Contracts.dll'
+      { Copy-ApplicationReleaseSignedFile -SourcePath $source -TargetPath $target -ExpectedSignerThumbprint $script:SignedPeLeaf } | Should -Throw -ExpectedMessage '*Post-sign check failed*'
+    }
+
+    It 'refuses a missing target and a target that is the source itself' {
+      { Copy-ApplicationReleaseSignedFile -SourcePath $script:SignedPe -TargetPath (Join-Path $script:copyRoot 'tray\absent.dll') -ExpectedSignerThumbprint $script:SignedPeLeaf } | Should -Throw -ExpectedMessage '*target does not exist*'
+      { Copy-ApplicationReleaseSignedFile -SourcePath $script:SignedPe -TargetPath $script:SignedPe -ExpectedSignerThumbprint $script:SignedPeLeaf } | Should -Throw -ExpectedMessage '*same file*'
+    }
+
+    It 'the runner checks the inputs before signing, signs only the non-copies, then copies and counts all paths' {
+      $text = Get-Content -LiteralPath $script:RunnerPath -Raw
+      $check = $text.IndexOf('Assert-ApplicationReleaseSignOnceInput -File $toSign')
+      $sign = $text.IndexOf('Invoke-ApplicationReleaseSignTool -SignTool $signTool -Thumbprint $signer -FilePath @($signOperations.Path)')
+      $copy = $text.IndexOf('Copy-ApplicationReleaseSignedFile -SourcePath')
+      $check | Should -BeGreaterThan 0
+      $sign | Should -BeGreaterThan $check
+      $copy | Should -BeGreaterThan $sign
+      $text | Should -Match ([regex]::Escape('$signOperations = @($toSign | Where-Object { -not $_.CopyOf })'))
+      $text | Should -Match ([regex]::Escape('$signedFiles = @($signing.Files) + @($copied)'))
+      $text | Should -Not -Match ([regex]::Escape('-FilePath @($toSign.Path)'))
+    }
+  }
+
   Context 'cross-repository consistency (skipped when the Ace sprint worktree is absent)' {
     It 'every entry point, record and installer path exists in the Ace worktree' -Skip:(-not $script:AceAvailable) {
       foreach ($product in (Get-ApplicationReleaseAuthenticodeReleaseContract).Products) {

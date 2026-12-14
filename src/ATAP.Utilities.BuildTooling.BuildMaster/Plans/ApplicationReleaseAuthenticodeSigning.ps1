@@ -20,6 +20,10 @@ Set-StrictMode -Version Latest
 # AceOutpost.Core.Registration.dll, AceOutpost.Core.Licensing.dll), which ship from c4548dc onward. Releases from
 # 0.1.37 also carry the tray under tray/ (framework-dependent publish: its app host, its assembly and its own copy of
 # the local console contracts), so 15 owned files; earlier releases keep no tray/ files.
+# TC-2 (reviewer 05r addendum 3): the Installer admits the repeated contracts name only when both copies are
+# byte-identical (TB-3b), and two separate signatures never are (each carries its own RFC 3161 token). So the
+# tray copy is never signed: the root copy is signed once and its signed bytes are copied over the tray copy,
+# after both unsigned copies are shown identical. 15 signed paths, 14 signing operations, 1 verified copy.
 # Third-party assemblies in the publish root are never signed by us and are deliberately absent.
 # AceCommander's product record declares only AceCommander.dll and AceCommander.Client.dll; the
 # four additional owned assemblies were signed in COMMANDER02 and are kept here so that the
@@ -171,6 +175,18 @@ function Get-ApplicationReleaseAuthenticodeContract {
       @($signedFileNames | ForEach-Object { $_.ToUpperInvariant() } | Sort-Object -Unique).Count -ne $signedFileNames.Count) {
     throw "Application-release contract row for '$ProductId' names a signed file twice (names are compared without case)."
   }
+  # TC-2: signed paths that receive another signed path's bytes instead of their own signature.
+  $signOnceCopies = @()
+  if ($ProductId -ceq 'AceOutpost' -and (Test-ApplicationReleaseAceOutpostTrayCutover -ReleaseVersion $ReleaseVersion)) {
+    $signOnceCopies = @([pscustomobject]@{ Target = 'tray/AceOutpost.Windows.LocalConsole.Contracts.dll'; Source = 'AceOutpost.Windows.LocalConsole.Contracts.dll' })
+  }
+  foreach ($copy in $signOnceCopies) {
+    if ($signedFileNames -cnotcontains $copy.Target -or $signedFileNames -cnotcontains $copy.Source -or $copy.Target -ceq $copy.Source -or
+        [IO.Path]::GetFileName($copy.Target) -cne [IO.Path]::GetFileName($copy.Source) -or
+        @($signOnceCopies | Where-Object { $_.Source -ceq $copy.Target -or $_.Target -ceq $copy.Source }).Count) {
+      throw "Application-release contract for '$ProductId' has an invalid sign-once copy '$($copy.Source)' to '$($copy.Target)'."
+    }
+  }
   $bundleEntryPoint = $parts[3]
   $bundleKind = if ($bundleEntryPoint -like 'BuildTooling::*') { 'BuildToolingFunction' } else { 'RepositoryScript' }
   return [pscustomobject]@{
@@ -183,6 +199,7 @@ function Get-ApplicationReleaseAuthenticodeContract {
     InstallerRelativePath = $parts[4]
     ArtifactKind          = $parts[5]
     SignedFileNames       = $signedFileNames
+    SignOnceCopies        = $signOnceCopies
   }
 }
 
@@ -594,8 +611,10 @@ function Assert-ApplicationReleaseSignedFile {
   )
   $name = [IO.Path]::GetFileName($Path)
   $verified = Get-AuthenticodeSignature -LiteralPath $Path
-  if ($verified.Status -ne 'Valid' -or $verified.SignerCertificate.Thumbprint -cne $ExpectedSignerThumbprint) {
-    throw "Post-sign check failed for '$name': status $($verified.Status), signer $($verified.SignerCertificate.Thumbprint)."
+  # An unsigned file has no signer certificate; read the thumbprint without tripping strict mode.
+  $signerThumbprint = if ($null -ne $verified.SignerCertificate) { $verified.SignerCertificate.Thumbprint } else { $null }
+  if ($verified.Status -ne 'Valid' -or $signerThumbprint -cne $ExpectedSignerThumbprint) {
+    throw "Post-sign check failed for '$name': status $($verified.Status), signer $signerThumbprint."
   }
   $form = Test-ApplicationReleaseTimestampForm -SignedCms (Get-ApplicationReleasePeSignedCms -Path $Path) -Name $name
   return [pscustomobject]@{
@@ -657,6 +676,76 @@ function Invoke-ApplicationReleaseSignTool {
   return [pscustomobject]@{ SignedCount = $files.Count; Files = $files }
 }
 
+function Assert-ApplicationReleaseSignOnceInput {
+  <#
+  .SYNOPSIS
+    TC-2, before signing: each sign-once copy target is byte-identical to its unsigned source.
+  .DESCRIPTION
+    Takes the objects Get-ApplicationReleaseSignedFileContract returned. For every file with CopyOf,
+    the source must be in the same set, and both files must have the same length and SHA-256. This
+    proves the copy replaces the tray file with the same program, now signed, and nothing else.
+  .PARAMETER File
+    The resolved signed-file contract (Name, Path, CopyOf).
+  .OUTPUTS
+    PSCustomObject per copy with Target, Source, Bytes and UnsignedSha256.
+  .EXAMPLE
+    Assert-ApplicationReleaseSignOnceInput -File $toSign
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject[]])]
+  param([Parameter(Mandatory)][AllowEmptyCollection()][pscustomobject[]]$File)
+  $checked = foreach ($target in @($File | Where-Object { $_.CopyOf })) {
+    $source = @($File | Where-Object { $_.Name -ceq $target.CopyOf -and -not $_.CopyOf })
+    if ($source.Count -ne 1) { throw "Sign-once copy '$($target.Name)' has no signed source '$($target.CopyOf)' in the contract." }
+    $s = Get-Item -LiteralPath $source[0].Path; $t = Get-Item -LiteralPath $target.Path
+    $sHash = (Get-FileHash -LiteralPath $s.FullName -Algorithm SHA256).Hash; $tHash = (Get-FileHash -LiteralPath $t.FullName -Algorithm SHA256).Hash
+    if ($s.Length -ne $t.Length -or $sHash -cne $tHash) {
+      throw "Sign-once copy '$($target.Name)' differs from '$($target.CopyOf)' before signing ($($t.Length) bytes $tHash, $($s.Length) bytes $sHash). The publish must produce identical copies."
+    }
+    [pscustomobject]@{ Target = $target.Name; Source = $target.CopyOf; Bytes = $s.Length; UnsignedSha256 = $sHash }
+  }
+  return @($checked)
+}
+
+function Copy-ApplicationReleaseSignedFile {
+  <#
+  .SYNOPSIS
+    TC-2, after signing: copies a signed file over its sign-once target and verifies both.
+  .DESCRIPTION
+    The target must already exist: it is the tray's unsigned copy, which Assert-ApplicationReleaseSignOnceInput
+    has already compared with the source. After the copy, both files must pass the same post-sign check
+    (Valid, admitted leaf, one RFC 3161 token) and have equal length and SHA-256, or the copy throws.
+  .PARAMETER SourcePath
+    The signed source file.
+  .PARAMETER TargetPath
+    The sign-once target.
+  .PARAMETER ExpectedSignerThumbprint
+    The admitted leaf.
+  .OUTPUTS
+    PSCustomObject as Assert-ApplicationReleaseSignedFile returns for the target, plus Path and CopiedFrom.
+  .EXAMPLE
+    Copy-ApplicationReleaseSignedFile -SourcePath $root -TargetPath $tray -ExpectedSignerThumbprint $signer
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$SourcePath,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$TargetPath,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{40}\z')][string]$ExpectedSignerThumbprint
+  )
+  $sourceFull = [IO.Path]::GetFullPath($SourcePath); $targetFull = [IO.Path]::GetFullPath($TargetPath)
+  if ($sourceFull -ieq $targetFull) { throw "Sign-once copy source and target are the same file: '$sourceFull'." }
+  if (-not (Test-Path -LiteralPath $targetFull -PathType Leaf)) { throw "Sign-once copy target does not exist: '$targetFull'." }
+  $source = Assert-ApplicationReleaseSignedFile -Path $sourceFull -ExpectedSignerThumbprint $ExpectedSignerThumbprint
+  Copy-Item -LiteralPath $sourceFull -Destination $targetFull -Force
+  $target = Assert-ApplicationReleaseSignedFile -Path $targetFull -ExpectedSignerThumbprint $ExpectedSignerThumbprint
+  if ((Get-Item -LiteralPath $sourceFull).Length -ne (Get-Item -LiteralPath $targetFull).Length -or $target.Sha256 -cne $source.Sha256) {
+    throw "Sign-once copy '$targetFull' is not byte-identical to its signed source after the copy."
+  }
+  $target | Add-Member -NotePropertyName Path -NotePropertyValue $targetFull
+  $target | Add-Member -NotePropertyName CopiedFrom -NotePropertyValue $sourceFull -PassThru
+}
+
 function Get-ApplicationReleaseSignedFileContract {
   <#
   .SYNOPSIS
@@ -699,7 +788,8 @@ function Get-ApplicationReleaseSignedFileContract {
   $files = foreach ($name in $contract.SignedFileNames) {
     $path = Join-Path -Path $PublishRoot -ChildPath $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $missing.Add($name); continue }
-    [pscustomobject]@{ Name = $name; Path = (Get-Item -LiteralPath $path).FullName }
+    $copyOf = @($contract.SignOnceCopies | Where-Object { $_.Target -ceq $name } | ForEach-Object { $_.Source })
+    [pscustomobject]@{ Name = $name; Path = (Get-Item -LiteralPath $path).FullName; CopyOf = $(if ($copyOf.Count) { $copyOf[0] } else { $null }) }
   }
   if ($missing.Count -gt 0) {
     throw "Publish root '$PublishRoot' for '$ProductId' is missing allowlisted signable files: $($missing -join ', ')."

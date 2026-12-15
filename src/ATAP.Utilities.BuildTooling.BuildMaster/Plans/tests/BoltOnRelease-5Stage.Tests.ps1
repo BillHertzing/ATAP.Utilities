@@ -923,6 +923,12 @@ Describe 'AIProxy package consent contract' {
     { Assert-BoltOnReleaseCaptureTerms $null $probe $payload } | Should -Throw
     { Assert-BoltOnReleaseCaptureTerms $null @{ Consents = @() } @{} } | Should -Not -Throw
   }
+  It 'pins the same capture terms for the metric catalog release only at the exact version' {
+    $successor = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.14'
+    { Assert-BoltOnReleaseCaptureTerms $successor $probe $payload } | Should -Not -Throw
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.14-pre' | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.15' | Should -BeNullOrEmpty
+  }
   It 'rejects descriptor drift in <_>' -ForEach @('Version','ConsentId','TermsSha256','TermsPackagePath') {
     $declared.$_ = 'wrong'
     { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Throw

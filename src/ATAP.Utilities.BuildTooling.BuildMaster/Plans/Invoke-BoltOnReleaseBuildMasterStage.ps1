@@ -42,7 +42,7 @@ param(
 
 function Get-BoltOnReleaseCaptureTerms {
   param([string]$ProductId, [string]$ReleaseVersion)
-  if ($ProductId -ceq 'ATAP.Utilities.BoltOns.AIProxy' -and $ReleaseVersion -ceq '0.1.13') {
+  if ($ProductId -ceq 'ATAP.Utilities.BoltOns.AIProxy' -and $ReleaseVersion -cin '0.1.13', '0.1.14') {
     [ordered]@{
       consentId = 'capture'
       version = 'AIProxyCapture.v2'

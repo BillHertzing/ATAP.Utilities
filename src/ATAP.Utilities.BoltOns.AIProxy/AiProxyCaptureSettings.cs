@@ -11,7 +11,7 @@ internal sealed record AiProxyCaptureSettings(bool Enabled, string? ConsentVersi
     internal const string CurrentConsentVersion = "AIProxyCapture.v2";
     internal const string ConsentId = "capture";
     internal const string EnabledKey = "CaptureEnabled";
-    internal const string TermsPackagePath = "consents/capture.v2.md";
+    internal const string TermsPackagePath = "consents/capture.AIProxyCapture.v2.md";
     private const string TermsResourceName = "ATAP.Utilities.BoltOns.AIProxy.capture.v2.md";
     internal static AiProxyCaptureSettings Disabled { get; } = new(false, null, Guid.Empty, false);
 

@@ -903,3 +903,39 @@ Describe 'BoltOn release source inputs (N10 item 3: wider dirty check)' {
     $inputs | Should -Contain 'Deployment/BoltOnRelease/Sections/Orchestrator-boltOn-Final.json'
   }
 }
+
+Describe 'AIProxy package consent contract' {
+  BeforeAll {
+    . $script:RunnerPath
+  }
+  BeforeEach {
+    $terms = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.13'
+    $source = Join-Path $script:Plans '../../ATAP.Utilities.BoltOns.AIProxy/consents/capture.AIProxyCapture.v2.md'
+    $payload = @{ 'consents/capture.AIProxyCapture.v2.md' = [IO.File]::ReadAllBytes($source) }
+    $declared = [pscustomobject]@{ ConsentId = 'capture'; Version = 'AIProxyCapture.v2'
+      TermsPackagePath = 'consents/capture.AIProxyCapture.v2.md'; TermsSha256 = (Get-FileHash -LiteralPath $source).Hash }
+    $probe = [pscustomobject]@{ ConsentsMemberPresent = $true; Consents = @($declared) }
+  }
+  It 'requires the committed text, descriptor and exact release to agree' {
+    { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Not -Throw
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.12' | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' '0.1.13' | Should -BeNullOrEmpty
+    { Assert-BoltOnReleaseCaptureTerms $null $probe $payload } | Should -Throw
+    { Assert-BoltOnReleaseCaptureTerms $null @{ Consents = @() } @{} } | Should -Not -Throw
+  }
+  It 'rejects descriptor drift in <_>' -ForEach @('Version','ConsentId','TermsSha256','TermsPackagePath') {
+    $declared.$_ = 'wrong'
+    { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Throw
+  }
+  It 'rejects changed bytes, missing terms, extra files and duplicate declarations' {
+    { Assert-BoltOnReleaseCaptureTerms $terms $probe @{} } | Should -Throw
+    $payload['consents/extra.md'] = [byte[]]@(77)
+    { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Throw
+    $payload.Remove('consents/extra.md')
+    $payload['consents/capture.AIProxyCapture.v2.md'][0] = 0
+    { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Throw
+    $payload['consents/capture.AIProxyCapture.v2.md'] = [IO.File]::ReadAllBytes($source)
+    $probe.Consents = @($declared, $declared)
+    { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Throw
+  }
+}

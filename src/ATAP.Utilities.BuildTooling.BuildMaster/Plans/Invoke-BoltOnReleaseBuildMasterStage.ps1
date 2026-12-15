@@ -40,6 +40,35 @@ param(
   [string]$DryRun
 )
 
+function Get-BoltOnReleaseCaptureTerms {
+  param([string]$ProductId, [string]$ReleaseVersion)
+  if ($ProductId -ceq 'ATAP.Utilities.BoltOns.AIProxy' -and $ReleaseVersion -ceq '0.1.13') {
+    [ordered]@{
+      consentId = 'capture'
+      version = 'AIProxyCapture.v2'
+      termsPackagePath = 'consents/capture.AIProxyCapture.v2.md'
+      termsSha256 = 'D1EE17C69C086CCC76174E3206AAC73FC318B9897B90EB2ACF7C4B8DC2717E9E'
+    }
+  }
+}
+
+function Assert-BoltOnReleaseCaptureTerms {
+  param($Expected, $Descriptor, $Payload)
+  $declared = @($Descriptor.Consents)
+  $paths = @($Payload.Keys | Where-Object { $_ -like 'consents/*' })
+  if ($null -eq $Expected) {
+    if ($declared.Count -or $paths.Count) { throw 'Unexpected consent declaration or terms.' }
+    return
+  }
+  if ($Descriptor.ConsentsMemberPresent -ne $true -or $declared.Count -ne 1 -or
+      $paths.Count -ne 1 -or $paths[0] -cne $Expected.termsPackagePath -or
+      $declared[0].ConsentId -cne $Expected.consentId -or $declared[0].Version -cne $Expected.version -or
+      $declared[0].TermsPackagePath -cne $Expected.termsPackagePath -or $declared[0].TermsSha256 -cne $Expected.termsSha256 -or
+      [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$Payload[$paths[0]])) -cne $Expected.termsSha256) {
+    throw 'AIProxy capture terms differ from the admitted release, descriptor or payload.'
+  }
+}
+
 function Get-BoltOnReleaseClockOffset {
   <#
   .SYNOPSIS
@@ -475,9 +504,12 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       if ($probe.ExitCode -ne 0) { throw "Descriptor probe exited $($probe.ExitCode): $($probe.StdErr)" }
       $descriptor = $probe.StdOut.Substring($probe.StdOut.IndexOf('{')) | ConvertFrom-Json -Depth 6
       if ($descriptor.AssemblyName -cne ($entryName -replace '\.dll\z', '') -or $descriptor.ProductCode -cne $product.ProductCode -or
-          $descriptor.Version -cne $ReleaseVersion -or -not $descriptor.IsPublic -or @($descriptor.Consents).Count -ne 0) {
+          $descriptor.Version -cne $ReleaseVersion -or -not $descriptor.IsPublic) {
         throw "Entry descriptor differs from the release: $($probe.StdOut.Trim())"
       }
+      $terms = Get-BoltOnReleaseCaptureTerms -ProductId $ProductId -ReleaseVersion $ReleaseVersion
+      Assert-BoltOnReleaseCaptureTerms -Expected $terms -Descriptor $descriptor -Payload $payload
+      if ($null -ne $terms) { $section['consents'] = @($terms) }
 
       $archive = New-CoordinatorCandidateZip $ProductId $ReleaseVersion $rows $payload
       $repeat = New-CoordinatorCandidateZip $ProductId $ReleaseVersion $rows $payload
@@ -586,6 +618,14 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       $templates = Join-Path $bin 'templates'
       if (Test-Path -LiteralPath $templates -PathType Container) {
         foreach ($sql in (Get-ChildItem -LiteralPath $templates -Filter '*.sql' -File)) { $members.Add("templates/$($sql.Name)", $sql.FullName) }
+      }
+      $terms = Get-BoltOnReleaseCaptureTerms -ProductId $ProductId -ReleaseVersion $ReleaseVersion
+      if ($null -ne $terms) {
+        $termsSource = Join-Path $bin $terms.termsPackagePath
+        if ((Get-FileHash -LiteralPath $termsSource -Algorithm SHA256).Hash -cne $terms.termsSha256) {
+          throw 'AIProxy capture terms failed the pinned hash check at Prepare.'
+        }
+        $members.Add($terms.termsPackagePath, $termsSource)
       }
       $inventory = @(foreach ($path in $members.Keys) {
           if (-not (Test-Path -LiteralPath $members[$path] -PathType Leaf)) { throw "Payload file '$path' is missing from the build output." }

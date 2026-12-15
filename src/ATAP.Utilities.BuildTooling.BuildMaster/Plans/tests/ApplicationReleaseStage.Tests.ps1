@@ -77,7 +77,7 @@ BeforeAll {
   }
   function New-Commander044ContextFixture {
     param([string] $Version = '0.1.32')
-    # AceCommander 0.1.29, 0.1.30, 0.1.31, 0.1.32 or 0.1.33 with database 0.1.44 from its Experimental origin feed and a Production ceiling.
+    # AceCommander 0.1.29, 0.1.30, 0.1.31, 0.1.32, 0.1.33 or 0.1.34 with database 0.1.44 from its Experimental origin feed and a Production ceiling.
     $fixture = New-ReleaseContextFixture -Version $Version
     $fixture.Context.experimentalFeed = 'releasebundle-experimental'
     $fixture.Context.feedVersion = $Version
@@ -606,7 +606,7 @@ Describe 'Exact 029, 030, 031 and 032 Commander Production context preparation w
     Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     Should -Invoke Start-Transcript -Times 0 -Exactly
   }
-  It 'admits <_> with 0.1.44 at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33') {
+  It 'admits <_> with 0.1.44 at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34') {
     $fixture = New-Commander044ContextFixture -Version $_
     $tiers = @('Experimental','Development','Integration','QA','Production')
     $runRoot = Join-Path $fixture.Context.evidenceRoot '42'

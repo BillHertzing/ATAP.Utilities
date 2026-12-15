@@ -12,9 +12,9 @@ Entity Framework Core abstractions, Flyway migration helpers
 
 | Source File    | Last Modified            |
 | -------------- | ------------------------ |
-| main-instructions.md | 2026-12-12 15:06:39 |
+| main-instructions.md | 2026-12-15 07:56:30 |
 | ai-local.md | 2026-10-24 23:03:09 |
-| CLAUDE.md (combined) | 2026-12-12 15:08:40 |
+| CLAUDE.md (combined) | 2026-12-15 08:00:57 |
 
 ---
 
@@ -266,7 +266,9 @@ merge.
   Make changes in the most recent sprint branch worktree for the repo unless the user explicitly
   asks for stable-branch maintenance. Create an issue, a feature branch, and a worktree using the
   issue-to-worktree skill when a sprint worktree does not already exist. Stage changes, and
-  summarize the diff for review before any `git commit`.
+  summarize the diff for review before any `git commit`. A release-prep commit that a
+  build/deploy skill makes inside its own module or database root is part of the
+  autonomous release operation: commit it and report the diff summary afterward.
 - **Secrets:** Never write connection strings, API keys, or credentials into source
   files. Reference every secret by its `SecretName`, and call `Get-SecretATAP` to resolve it.
   `Get-SecretATAP` reads `$global:settings` to decide which secret vault to use (Bitwarden
@@ -643,6 +645,13 @@ Antigravity) so behavior stays homogeneous regardless of which agent runs a task
    one well-scoped function); provision the minimum tools and a tight Definition
    of Done; reserve broad tool access and agent-swarm plans for genuinely
    multi-file work (R-36, ~20+ files).
+
+6. **Ship without waiting for a human go.** Building, signing, releasing or
+   promoting, and installing, upgrading or uninstalling are agent operations
+   under the canonical user-global **Autonomous build, signing, release and
+   install** rule. Carry them through to deploy-state (principle 1) inside the
+   assignment, keep its protections, and obtain an independent review receipt
+   only for the operations that rule names.
 
 ---
 

@@ -69,6 +69,18 @@ function Invoke-AceOutpostMeteredPrompt {
     the child's NO_PROXY entry.
   .PARAMETER CredentialSecretName
     SecretName passed through to the core when bound, untouched. This function never resolves it.
+  .PARAMETER AuthMode
+    Codex only. Subscription (the default) runs Codex on its existing ChatGPT sign-in, exactly as
+    before this parameter existed. ApiKey runs Codex on OpenAI API credits: the adapter places
+    '--profile', 'apikey' right after 'exec' and passes ProviderApiKeySecretName to the core, which
+    resolves the key and gives it only to the child as OPENAI_API_KEY. The 'apikey' profile
+    ($CODEX_HOME\apikey.config.toml, rendered from SharedVSCode) selects the 'openai-api'
+    provider that reads that variable. ApiKey mode spends API credits; callers opt in explicitly.
+    The traffic is still metered by AIProxy on the api.openai.com route.
+  .PARAMETER ProviderApiKeySecretName
+    SecretName of the OpenAI API key used in ApiKey mode. Defaults to 'OpenAI.Codex.API.Key'.
+    Passed to the core untouched; this function never resolves it. Binding it in Subscription
+    mode is refused.
   .PARAMETER StateDirectory
     Legacy explicit directory of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
     ProxyPort is bound, the selected AceOutpost environment supplies the port and PEM instead, and
@@ -98,6 +110,11 @@ function Invoke-AceOutpostMeteredPrompt {
     Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt $prompt --model o4-mini
 
     Passes a harness flag through the remaining-arguments vector without interpreting it.
+  .EXAMPLE
+    Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -Prompt 'Reply OK'
+
+    Runs one metered Codex prompt billed to OpenAI API credits instead of the ChatGPT
+    subscription. The key is resolved from 'OpenAI.Codex.API.Key' by the core.
   .NOTES
     Ratified design: Task15.190.a-SharedLaunchCoreDecisionPacket.md sections 4.1, 4.4, 5.2, 6, and
     7 Q1/Q3. Coverage narrowing: Task15.190.f-ChildProcessDirectionCharacterization.md sections
@@ -140,6 +157,12 @@ function Invoke-AceOutpostMeteredPrompt {
 
     [ValidateNotNullOrEmpty()]
     [string]$CredentialSecretName,
+
+    [ValidateSet('Subscription', 'ApiKey')]
+    [string]$AuthMode = 'Subscription',
+
+    [ValidateNotNullOrEmpty()]
+    [string]$ProviderApiKeySecretName = 'OpenAI.Codex.API.Key',
 
     [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
@@ -189,6 +212,44 @@ function Invoke-AceOutpostMeteredPrompt {
       }
     }
     $clientSetting = $clientSettings[$Client]
+
+    # Codex API-key mode. Opt-in only: the default stays the subscription so existing callers are
+    # unchanged, and every way of asking for an ambiguous mix is refused rather than guessed.
+    $apiKeyProfileName = 'apikey'
+    if ($AuthMode -eq 'ApiKey') {
+      if ($Client -ne 'Codex') {
+        throw "AuthMode ApiKey is supported only for the Codex client, not '$Client'."
+      }
+      # Refuse every form that could pick another profile or provider and so move billing off the
+      # API key: -p X, -pX, --profile X, --profile=X, and config overrides (-c/--config, separate,
+      # attached or with '=') whose value sets profile, model_provider or model_providers.*.
+      $overrideKeyPattern = '^\s*(profile|model_provider|model_providers)\b'
+      $conflictingProfileArgument = $null
+      $callerArguments = @($ArgumentList)
+      for ($index = 0; $index -lt $callerArguments.Count -and $null -eq $conflictingProfileArgument; $index++) {
+        $argument = [string]$callerArguments[$index]
+        if ($argument -ceq '-p' -or $argument -cmatch '^-p.' -or $argument -ieq '--profile' -or $argument -like '--profile=*') {
+          $conflictingProfileArgument = $argument
+          continue
+        }
+        $overrideValue = $null
+        if ($argument -ceq '-c' -or $argument -ieq '--config') {
+          if ($index + 1 -lt $callerArguments.Count) { $overrideValue = [string]$callerArguments[$index + 1] }
+        } elseif ($argument -cmatch '^-c(.+)$') {
+          $overrideValue = $Matches[1]
+        } elseif ($argument -imatch '^--config=(.*)$') {
+          $overrideValue = $Matches[1]
+        }
+        if ($null -ne $overrideValue -and $overrideValue -imatch $overrideKeyPattern) {
+          $conflictingProfileArgument = "$argument $overrideValue".Trim()
+        }
+      }
+      if ($null -ne $conflictingProfileArgument) {
+        throw "AuthMode ApiKey selects the '$apiKeyProfileName' Codex profile itself; remove '$conflictingProfileArgument' from ArgumentList."
+      }
+    } elseif ($PSBoundParameters.ContainsKey('ProviderApiKeySecretName')) {
+      throw 'ProviderApiKeySecretName applies only with -AuthMode ApiKey.'
+    }
 
     $invocationMarkerName = 'ACEOUTPOST_METERED_INVOCATION'
     $parentMarkerName = 'ACEOUTPOST_METERED_PARENT_INVOCATION'
@@ -275,6 +336,10 @@ function Invoke-AceOutpostMeteredPrompt {
     # prompt. Nothing is joined or re-quoted; only the reserved Claude settings option is inspected.
     $childArguments = [System.Collections.Generic.List[string]]::new()
     foreach ($flag in $clientSetting.HarnessFlag) { $childArguments.Add($flag) }
+    if ($AuthMode -eq 'ApiKey') {
+      $childArguments.Add('--profile')
+      $childArguments.Add($apiKeyProfileName)
+    }
     foreach ($argument in $ArgumentList) { $childArguments.Add($argument) }
     foreach ($argument in $automaticClientArguments) { $childArguments.Add($argument) }
     if (-not $OmitEndOfOptionsMarker) { $childArguments.Add('--') }
@@ -316,6 +381,15 @@ function Invoke-AceOutpostMeteredPrompt {
     if ($coreCommand.Parameters.ContainsKey('CredentialBridge')) {
       $coreParameters['CredentialBridge'] = $true
       $credentialBridgeUsed = $true
+    }
+
+    # API-key mode needs a core that can place the key in the child's block. An older core would
+    # start Codex with the apikey profile and no key, so refuse instead of failing inside Codex.
+    if ($AuthMode -eq 'ApiKey') {
+      if (-not $coreCommand.Parameters.ContainsKey('ProviderApiKeySecretName')) {
+        throw 'AuthMode ApiKey requires Start-AceOutpostMeteredHarness with ProviderApiKeySecretName (ATAP.Utilities.PowerShell 0.2.22 or later).'
+      }
+      $coreParameters['ProviderApiKeySecretName'] = $ProviderApiKeySecretName
     }
 
     if ($Client -eq 'ClaudeCode') {
@@ -361,6 +435,8 @@ function Invoke-AceOutpostMeteredPrompt {
       ProxyEndpoint            = if ($null -ne $launch) { $launch.ProxyEndpoint } else { $null }
       TrustVariable            = if ($null -ne $launch) { $launch.TrustVariable } else { $null }
       CredentialSecretName     = if ($null -ne $launch) { $launch.CredentialSecretName } else { $null }
+      AuthMode                 = $AuthMode
+      ProviderApiKeySecretName = if ($AuthMode -eq 'ApiKey') { $ProviderApiKeySecretName } else { $null }
       StartedAt                = $startedAt
       EndedAt                  = $endedAt
       ExitCode                 = if ($null -ne $launch) { $launch.ExitCode } else { $null }

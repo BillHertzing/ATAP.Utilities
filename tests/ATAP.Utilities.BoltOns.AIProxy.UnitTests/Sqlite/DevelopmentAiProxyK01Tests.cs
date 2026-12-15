@@ -227,7 +227,6 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         var productConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [AiProxyCaptureSettings.EnabledKey] = "true",
-            [AiProxyCaptureSettings.ConsentVersionKey] = AiProxyCaptureSettings.CurrentConsentVersion,
         }).Build();
         var hostSettings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -241,6 +240,7 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         context.SetupGet(value => value.DeviceInstallationId).Returns(Guid.NewGuid());
         context.SetupGet(value => value.Configuration).Returns(productConfig);
         context.SetupGet(value => value.BoltOnSettings).Returns(hostSettings);
+        context.SetupGet(value => value.Consents).Returns(Mock.Of<IBoltOnConsents>());
         return context.Object;
     }
 

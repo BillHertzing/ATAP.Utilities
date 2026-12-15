@@ -15,7 +15,10 @@ internal sealed class AiProxyAdmissionLifecycle(
     AceOutpostProxyRoutePolicy policy,
     ILogger<AiProxyAdmissionLifecycle> logger,
     string releaseVersion,
-    AiProxyHostedTier hostedTier) : IBoltOnLifecycle, IAsyncDisposable
+    AiProxyHostedTier hostedTier,
+    AiProxyCaptureSettings capture,
+    IBoltOnUploadOutbox? outbox,
+    TimeProvider clock) : IBoltOnLifecycle, IAsyncDisposable
 {
     // Capture bounds: per-session body bytes, concurrent observed sessions and queued completed exchanges.
     internal const int CaptureMaximumBytes = 1024 * 1024;
@@ -23,10 +26,11 @@ internal sealed class AiProxyAdmissionLifecycle(
     internal const int CaptureQueueCapacity = 256;
     private static readonly TimeSpan CaptureDrainBudget = TimeSpan.FromSeconds(2);
 
-    private readonly AiProxyCaptureSettings capture = AiProxyCaptureSettings.Disabled;
 
-    internal bool IsCaptureActive => capture.IsActive;
+
+    internal bool IsCaptureActive => capture.IsActive && outbox is not null;
     private Task? captureLoop;
+    private Task? uploadLoop;
     private CancellationTokenSource? captureStop;
 
     internal static readonly EventId GateEvent = new(42110, "AceOutpostProxyAdmission");
@@ -95,7 +99,8 @@ internal sealed class AiProxyAdmissionLifecycle(
                 : null;
             if (!IsCaptureActive && capture.Enabled)
             {
-                logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is configured but inactive: {Reason}", capture.InactiveReason);
+                logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is configured but inactive: {Reason}",
+                    capture.InactiveReason ?? "OutboxUnavailable");
             }
 
             var runtime = new TitaniumAceOutpostProxyRuntime(options, policy, admission.Trust.Adapters, observer);
@@ -114,9 +119,12 @@ internal sealed class AiProxyAdmissionLifecycle(
                 if (observer is not null)
                 {
                     captureStop = new CancellationTokenSource();
-                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger);
+                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger, clock);
                     var token = captureStop.Token;
                     captureLoop = Task.Run(() => consumer.RunAsync(token), CancellationToken.None);
+                    var upload = new AiProxyOutboxRelay(connectionFactory, outbox!, capture, logger, clock);
+                    var uploadToken = shutdown.Token;
+                    uploadLoop = Task.Run(() => upload.RunAsync(uploadToken), CancellationToken.None);
                 }
             }
         }
@@ -186,7 +194,13 @@ internal sealed class AiProxyAdmissionLifecycle(
         }
         finally
         {
+
+            if (uploadLoop is { } upload)
+            {
+                await upload.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
             stopSource.Dispose();
+            uploadLoop = null;
             captureLoop = null;
             captureStop = null;
         }

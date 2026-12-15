@@ -1,13 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
+using System.IO;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 using ATAP.Utilities.BoltOnFoundation;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Seam;
 
-/// <summary>The descriptor reads the capture gate from IBoltOnContext (Interfaces 0.1.2).</summary>
 public sealed class DescriptorCaptureSettingsTests
 {
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000250");
@@ -17,55 +24,107 @@ public sealed class DescriptorCaptureSettingsTests
         AiProxyBoltOnDescriptor.CaptureSettings(null).IsActive.Should().BeFalse();
 
     [Theory]
-    [InlineData(null, null, "CaptureDisabled")]
-    [InlineData("true", null, "ConsentVersionMismatch")]
-    [InlineData("True", "AIProxyCapture.v1", null)]
-    [InlineData("yes", "AIProxyCapture.v1", "CaptureDisabled")]
-    [InlineData("false", "AIProxyCapture.v1", "CaptureDisabled")]
-    [InlineData("true", "AIProxyCapture.v2", "ConsentVersionMismatch")]
-    public void Context_ConfigurationDecidesTheGate(string? enabled, string? consent, string? reason)
+    [InlineData(null, true, true, false)]
+    [InlineData("yes", true, true, false)]
+    [InlineData("false", true, true, false)]
+    [InlineData("true", false, true, false)]
+    [InlineData("true", true, false, false)]
+    [InlineData("True", true, true, true)]
+    public async Task ConfigureServices_UsesHostConsentDeviceAndOutbox(string? enabled, bool acceptsCurrentTerms,
+        bool hasDevice, bool active)
     {
-        var settings = AiProxyBoltOnDescriptor.CaptureSettings(new Context(Device, enabled, consent));
+        var descriptor = new AiProxyBoltOnDescriptor();
+        var context = new Context(descriptor, hasDevice ? Device : Guid.Empty, enabled, acceptsCurrentTerms);
+        var services = new ServiceCollection();
+        services.AddSingleton<IBoltOnContext>(context);
+        services.AddSingleton<IBoltOnUploadOutbox, UnusedOutbox>();
+        services.AddSingleton<IBoltOnHostFileConnectionFactory, UnusedFactory>();
+        services.AddSingleton<ILogger<AiProxyAdmissionLifecycle>>(NullLogger<AiProxyAdmissionLifecycle>.Instance);
+        descriptor.ConfigureServices(services);
+        await using var provider = services.BuildServiceProvider();
 
-        settings.InactiveReason.Should().Be(reason);
-        settings.DeviceInstallationId.Should().Be(Device);
+        var lifecycle = (AiProxyAdmissionLifecycle)provider.GetRequiredService<IBoltOnLifecycle>();
+
+        lifecycle.IsCaptureActive.Should().Be(active);
+        context.ConsentChecks.Should().Be(enabled is "true" or "True" && hasDevice ? 1 : 0);
     }
 
-    private sealed class Context(Guid device, string? enabled, string? consent) : IBoltOnContext
+    [Fact]
+    public void ConsentDeclaration_HashesThePackagedTerms()
     {
-        public string ProductCode => "atap-foundation.ai-proxy";
-        public string Version => "0.1.5";
-        public Guid CatalogProductId => Guid.Empty;
+        var descriptor = new AiProxyBoltOnDescriptor();
+        var declaration = Assert.Single(descriptor.Consents);
+        var terms = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, declaration.TermsPackagePath));
+
+        declaration.ConsentId.Should().Be("capture");
+        declaration.Version.Should().Be(AiProxyCaptureSettings.CurrentConsentVersion);
+        declaration.TermsSha256.Should().Be(Convert.ToHexString(SHA256.HashData(terms)));
+    }
+
+    [Fact]
+    public async Task ConfigureServices_LeavesCaptureOffWhenCoreHasNoOutbox()
+    {
+        var descriptor = new AiProxyBoltOnDescriptor();
+        var services = new ServiceCollection();
+        services.AddSingleton<IBoltOnContext>(new Context(descriptor, Device, "true", true));
+        services.AddSingleton<IBoltOnHostFileConnectionFactory, UnusedFactory>();
+        services.AddSingleton<ILogger<AiProxyAdmissionLifecycle>>(NullLogger<AiProxyAdmissionLifecycle>.Instance);
+        descriptor.ConfigureServices(services);
+        await using var provider = services.BuildServiceProvider();
+
+        var lifecycle = (AiProxyAdmissionLifecycle)provider.GetRequiredService<IBoltOnLifecycle>();
+
+        lifecycle.IsCaptureActive.Should().BeFalse();
+    }
+
+    private sealed class Context(AiProxyBoltOnDescriptor descriptor, Guid device, string? enabled,
+        bool acceptsCurrentTerms) : IBoltOnContext
+    {
+        public string ProductCode => descriptor.ProductCode;
+        public string Version => descriptor.Version;
+        public Guid CatalogProductId => Guid.Parse("78c470a2-663a-45a9-848a-2fc8ffaa9038");
         public string Tier => "Experimental";
         public Guid DeviceInstallationId => device;
-
         public IConfiguration Configuration { get; } = new Section(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             [AiProxyCaptureSettings.EnabledKey] = enabled,
-            [AiProxyCaptureSettings.ConsentVersionKey] = consent,
+            ["CaptureConsentVersion"] = "AIProxyCapture.v1",
         });
-
-        // Interfaces 0.1.2 members. The capture gate does not read them yet (G9, consent note 3.5), so each is a
-        // well-formed stand-in, and the secrets and consents fail loudly if anything starts calling them.
-        public string TierServiceName => "AceOutpostServiceExperimental";
-        public string TierAccountName => "SvcAceOutpostExperimental";
-        public IConfiguration BoltOnSettings { get; } = new Section(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase));
-        public IBoltOnSecrets Secrets { get; } = new UnusedSecrets();
-        public IBoltOnConsents Consents { get; } = new UnusedConsents();
+        public string TierServiceName => "AceOutpostServiceExpWhertzing";
+        public string TierAccountName => TierServiceName;
+        public IConfiguration BoltOnSettings { get; } = new Section(new Dictionary<string, string?> { ["Port"] = "50056" });
+        public IBoltOnSecrets Secrets => throw new NotSupportedException("Capture does not read secrets.");
+        public IBoltOnConsents Consents { get; } = new Consent(acceptsCurrentTerms);
+        public int ConsentChecks => ((Consent)Consents).Checks;
     }
 
-    private sealed class UnusedSecrets : IBoltOnSecrets
+    private sealed class Consent(bool accepted) : IBoltOnConsents
     {
-        public System.Threading.Tasks.Task<string> GetSecretAsync(string secretName, System.Threading.CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("The capture gate does not read secrets.");
+        internal int Checks { get; private set; }
+
+        public bool IsAccepted(string consentId)
+        {
+            consentId.Should().Be("capture");
+            Checks++;
+            return accepted;
+        }
     }
 
-    private sealed class UnusedConsents : IBoltOnConsents
+    private sealed class UnusedFactory : IBoltOnHostFileConnectionFactory
     {
-        public bool IsAccepted(string consentId) => throw new NotSupportedException("The capture gate does not read consents yet.");
+        public ValueTask<DbConnection> OpenAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    // A hand-written section: the test project references only Configuration.Abstractions.
+    private sealed class UnusedOutbox : IBoltOnUploadOutbox
+    {
+        public ValueTask<BoltOnUploadEnqueueResult> EnqueueAsync(BoltOnUploadBatch batch, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<BoltOnUploadStatus>> GetStatusAsync(IReadOnlyList<Guid> keys, CancellationToken token) =>
+            throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<BoltOnUploadStatus>> ReleaseAsync(IReadOnlyList<Guid> keys, CancellationToken token) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class Section(Dictionary<string, string?> values) : IConfiguration
     {
         public string? this[string key]
@@ -73,11 +132,8 @@ public sealed class DescriptorCaptureSettingsTests
             get => values.TryGetValue(key, out var value) ? value : null;
             set => values[key] = value;
         }
-
         public IEnumerable<IConfigurationSection> GetChildren() => [];
-
         public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() => throw new NotSupportedException();
-
         public IConfigurationSection GetSection(string key) => throw new NotSupportedException();
     }
 }

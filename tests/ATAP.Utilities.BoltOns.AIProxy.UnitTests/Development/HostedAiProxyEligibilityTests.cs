@@ -475,10 +475,10 @@ internal sealed class DevActivationFixture(Func<int> countCompletedOpens, TimePr
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 [AiProxyCaptureSettings.EnabledKey] = "true",
-                [AiProxyCaptureSettings.ConsentVersionKey] = AiProxyCaptureSettings.CurrentConsentVersion,
             }).Build());
         context.SetupGet(value => value.BoltOnSettings).Returns(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Port"] = selection.Port }).Build());
+        context.SetupGet(value => value.Consents).Returns(Mock.Of<IBoltOnConsents>());
         return context.Object;
     }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -18,6 +19,10 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
 
     /// <inheritdoc />
     public string ProductCode => "atap-foundation.ai-proxy";
+
+    /// <inheritdoc />
+    public IReadOnlyList<BoltOnConsentDeclaration> Consents { get; } =
+        Array.AsReadOnly(new[] { AiProxyCaptureSettings.Declaration });
 
     /// <inheritdoc />
     public string Version { get; } = typeof(AiProxyBoltOnDescriptor).Assembly
@@ -66,7 +71,9 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
                 provider.GetRequiredService<AceOutpostProxyOptions>(),
                 provider.GetRequiredService<AceOutpostProxyRoutePolicy>(),
                 provider.GetRequiredService<ILogger<AiProxyAdmissionLifecycle>>(),
-                Version, provider.GetRequiredService<AiProxyHostedTier>());
+                Version, provider.GetRequiredService<AiProxyHostedTier>(),
+                CaptureSettings(provider.GetRequiredService<IBoltOnContext>()),
+                provider.GetService<IBoltOnUploadOutbox>(), clock);
         });
     }
 
@@ -105,11 +112,7 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
         return new AiProxyHostedTier(tier.Item1, port, "S-1-5-80-" + string.Join('-', components));
     }
 
-    /// <summary>
-    /// The capture gate from the BoltOn's own configuration section and the host's device identity. The host
-    /// supplies <see cref="IBoltOnContext"/>; without it capture stays off. Malformed values also leave it off.
-    /// Moving the gate to BoltOnSettings (TierSetting rows) and IBoltOnConsents is later work (G9, consent note 3.5).
-    /// </summary>
+    /// <summary>Enables capture only with BoltOn opt-in and Core acceptance of the declared terms.</summary>
     internal static AiProxyCaptureSettings CaptureSettings(IBoltOnContext? context)
     {
         if (context is null)
@@ -118,8 +121,10 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
         }
 
         var enabled = bool.TryParse(context.Configuration[AiProxyCaptureSettings.EnabledKey], out var value) && value;
-        return new AiProxyCaptureSettings(enabled, context.Configuration[AiProxyCaptureSettings.ConsentVersionKey],
-            context.DeviceInstallationId);
+        var accepted = enabled && context.DeviceInstallationId != Guid.Empty &&
+            context.Consents.IsAccepted(AiProxyCaptureSettings.ConsentId);
+        return new AiProxyCaptureSettings(enabled, AiProxyCaptureSettings.CurrentConsentVersion,
+            context.DeviceInstallationId, accepted);
     }
 }
 

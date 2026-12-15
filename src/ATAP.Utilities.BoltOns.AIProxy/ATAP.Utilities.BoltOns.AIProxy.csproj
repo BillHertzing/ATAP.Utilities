@@ -7,7 +7,7 @@
     <PackageId>ATAP.Utilities.BoltOns.AIProxy</PackageId>
     <MajorVersion>0</MajorVersion>
     <MinorVersion>1</MinorVersion>
-    <PatchVersion>12</PatchVersion>
+    <PatchVersion>13</PatchVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ATAP.Utilities.BoltOnFoundation.Interfaces" />
@@ -40,6 +40,9 @@
                       LogicalName="ATAP.Utilities.BoltOns.AIProxy.V0004__AiProxy_TierPorts_A21.sql" />
     <EmbeddedResource Include="SanitizerV1.patterns.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.SanitizerV1.patterns.json" />
     <EmbeddedResource Include="HistoricalProxyPolicy.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.HistoricalProxyPolicy.json" />
+    <None Update="consents/capture.v2.md" Pack="true" PackagePath="consents/"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="consents/capture.v2.md" LogicalName="ATAP.Utilities.BoltOns.AIProxy.capture.v2.md" />
     <AssemblyMetadata Include="AceOutpost.BoltOnReleaseVersion" Value="$(Version)" />
     <AssemblyMetadata Include="AceOutpost.BoltOnCatalogProductId" Value="78c470a2-663a-45a9-848a-2fc8ffaa9038" />
   </ItemGroup>

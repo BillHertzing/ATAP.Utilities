@@ -4,18 +4,14 @@ using Xunit;
 namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.HumanInTheLoop;
 
 /// <summary>
-/// ProxyCaptureTransportVerification groups. The transport halves are verified with a human in the loop, sharing
-/// cases with the forwarding tests. The capture halves cannot be: AiProxyAdmissionLifecycle constructs
-/// TitaniumAceOutpostProxyRuntime without a capture observer, so no deployed build produces observations.
-/// Those stay skipped until capture is wired; their case would then add a read-only query of the capture store.
+/// Transport cases share the forwarding attestations. Capture cases need separate evidence from a consented,
+/// isolated activation and a read-only check of its private store.
 /// </summary>
 [Trait("Category", "HumanInTheLoop")]
 public sealed class CaptureTransportAttestedTests
 {
-    private const string CaptureNotWired =
-        "Not testable with a human in the loop yet: capture is not wired. AiProxyAdmissionLifecycle creates " +
-        "TitaniumAceOutpostProxyRuntime without an AiProxyCaptureObserver, so no deployed build records observations. " +
-        "When capture is wired, add a HITL case that reads the capture store after the matching client exchange.";
+    private const string CaptureAttestationNeeded =
+        "Requires a separate capture attestation from an isolated, consented activation and its private store.";
 
     [AttestedFact("HITL-01")] public void TaskOwnedLoopbackListener_Starts() => AttestationAssert.Passed("HITL-01");
 
@@ -23,7 +19,7 @@ public sealed class CaptureTransportAttestedTests
 
     [AttestedFact("HITL-05")] public void UnlistedProviderPath_Receives403WithZeroOriginDials() => AttestationAssert.Passed("HITL-05");
 
-    [Fact(Skip = CaptureNotWired)] public void Denials_AdmitNoObservation() { }
+    [Fact(Skip = CaptureAttestationNeeded)] public void Denials_AdmitNoObservation() { }
 
     // Transport half only: Claude Code completes an exchange through the proxy. Bytes, digests and usage need capture.
     [AttestedFact("HITL-09")] public void ClaudeCodeJson_ExactBytesDigestsHarnessProtocolAndUsageObserved() => AttestationAssert.Passed("HITL-09");
@@ -31,7 +27,7 @@ public sealed class CaptureTransportAttestedTests
     // Transport half only: Claude Desktop streams through the proxy. Bytes, digests and usage need capture.
     [AttestedFact("HITL-10")] public void ClaudeDesktopSse_ExactBytesDigestsHarnessProtocolAndUsageObserved() => AttestationAssert.Passed("HITL-10");
 
-    [Fact(Skip = CaptureNotWired)] public void PolicyExcludedCapture_LeavesAllowedForwardingIntact() { }
+    [Fact(Skip = CaptureAttestationNeeded)] public void PolicyExcludedCapture_LeavesAllowedForwardingIntact() { }
 
     // Forwarding half only (HITL-07); "without an observation" needs capture.
     [AttestedFact("HITL-07")] public void StartupException_ForwardedWithoutAnObservation() => AttestationAssert.Passed("HITL-07");
@@ -48,9 +44,9 @@ public sealed class CaptureTransportAttestedTests
 
     [AttestedFact("HITL-12")] public void UnlistedWebSocketPath_Http11And20_Local403AndNoObservation() => AttestationAssert.Passed("HITL-12");
 
-    [Fact(Skip = CaptureNotWired)] public void OversizedRequest_ForwardedInFullWithLengthAndZeroPartialPayload() { }
+    [Fact(Skip = CaptureAttestationNeeded)] public void OversizedRequest_ForwardedInFullWithLengthAndZeroPartialPayload() { }
 
-    [Fact(Skip = CaptureNotWired)] public void FullObservationQueue_LeavesForwardingIntactAndDropsExcess() { }
+    [Fact(Skip = CaptureAttestationNeeded)] public void FullObservationQueue_LeavesForwardingIntactAndDropsExcess() { }
 
     // Listener half only (HITL-14); clearing sessions and closing the capture sink need capture.
     [AttestedFact("HITL-14")] public void StopAsync_ClearsSessionsClosesSinkAndListener() => AttestationAssert.Passed("HITL-14");

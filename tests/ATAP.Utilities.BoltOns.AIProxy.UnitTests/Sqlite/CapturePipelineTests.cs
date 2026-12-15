@@ -19,7 +19,7 @@ namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite;
 public sealed class CapturePipelineTests : IDisposable
 {
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000250");
-    private static readonly AiProxyCaptureSettings Active = new(true, AiProxyCaptureSettings.CurrentConsentVersion, Device);
+    private static readonly AiProxyCaptureSettings Active = new(true, AiProxyCaptureSettings.CurrentConsentVersion, Device, true);
     private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-11-29T01:00:00Z");
 
     private readonly SqliteScratch scratch = new();
@@ -27,16 +27,16 @@ public sealed class CapturePipelineTests : IDisposable
     public void Dispose() => scratch.Dispose();
 
     [Theory]
-    [InlineData(false, "AIProxyCapture.v1", true, "CaptureDisabled")]
+    [InlineData(false, "AIProxyCapture.v2", true, "CaptureDisabled")]
     [InlineData(true, null, true, "ConsentVersionMismatch")]
     [InlineData(true, "AIProxyCapture.v0", true, "ConsentVersionMismatch")]
-    [InlineData(true, "aiproxycapture.v1", true, "ConsentVersionMismatch")]
-    [InlineData(true, "AIProxyCapture.v1", false, "DeviceInstallationUnavailable")]
-    [InlineData(true, "AIProxyCapture.v1", true, null)]
+    [InlineData(true, "aiproxycapture.v2", true, "ConsentVersionMismatch")]
+    [InlineData(true, "AIProxyCapture.v2", false, "DeviceInstallationUnavailable")]
+    [InlineData(true, "AIProxyCapture.v2", true, null)]
     public void Settings_CaptureRunsOnlyWhenEnabledWithTheCurrentConsentVersionAndADevice(
         bool enabled, string? consent, bool device, string? reason)
     {
-        var settings = new AiProxyCaptureSettings(enabled, consent, device ? Device : Guid.Empty);
+        var settings = new AiProxyCaptureSettings(enabled, consent, device ? Device : Guid.Empty, true);
 
         settings.InactiveReason.Should().Be(reason);
         settings.IsActive.Should().Be(reason is null);
@@ -44,20 +44,22 @@ public sealed class CapturePipelineTests : IDisposable
     }
 
     [Fact]
-    public void Map_HttpConversation_SanitizesTheLastTurnAndKeepsBodiesDeviceOnly()
+    public void Map_HttpConversation_SanitizesTheLastTurnAndOmitsBodies()
     {
         var unit = AiProxyCaptureMapper.Map(Http(), Active, Start.AddSeconds(5));
 
         unit.Exchange.Harness.Should().Be("claude-code");
         unit.Exchange.Provider.Should().Be("anthropic");
-        unit.Exchange.Model.Should().Be("claude-fixture");
+        unit.Exchange.Model.Should().BeNull("provider body text is not stored as metadata");
         unit.Exchange.EndpointClassification.Should().Be("Conversation:/v1/messages");
-        unit.Exchange.ConsentVersion.Should().Be("AIProxyCapture.v1", "every row records the terms it was captured under");
+        unit.Exchange.ConsentVersion.Should().Be("AIProxyCapture.v2", "every row records the terms it was captured under");
         unit.Exchange.DeviceInstallationId.Should().Be(Device);
         unit.Exchange.SourceDeviceDatabaseFileId.Should().BeNull();
         unit.Prompt!.SanitizedPrompt.Should().Be("deploy with [REDACTED:secretassignment]");
         unit.Prompt.ClassificationCode.Should().Be(AiProxyPromptSanitizer.Redacted);
-        unit.Request!.Payload.CaptureStatusCode.Should().Be("Stored");
+        unit.Request!.Payload.CaptureStatusCode.Should().Be("PolicyOmitted");
+        unit.Request.Payload.BodyBytes.Should().BeNull();
+        unit.Response!.Payload.BodyBytes.Should().BeNull();
         unit.Request.Payload.HeaderMetadataJson.Should().BeNull("no headers are stored");
         unit.Attempt.ProviderStatusCode.Should().Be(200);
         unit.Usage.AvailabilityCode.Should().Be("Complete");
@@ -109,7 +111,8 @@ public sealed class CapturePipelineTests : IDisposable
         using var db = scratch.Open("Pipeline.sqlite");
         Scalar(db, "SELECT count(*) FROM AISupervisorExchange").Should().Be(2L);
         Scalar(db, "SELECT count(*) FROM AISupervisorUpload WHERE StateCode='NotEnqueued'").Should().Be(2L);
-        Scalar(db, "SELECT BodyFormatCode FROM AISupervisorRequest WHERE ProtocolCode='WebSocketHttp2'").Should().Be("WebSocketMessages");
+        Scalar(db, "SELECT count(*) FROM AISupervisorRequest WHERE ProtocolCode='WebSocketHttp2' AND CaptureStatusCode='PolicyOmitted' AND BodyBytes IS NULL").Should().Be(1L);
+        Scalar(db, "SELECT count(*) FROM AISupervisorResponse WHERE ProviderRequestId IS NOT NULL OR BodyBytes IS NOT NULL").Should().Be(0L);
         Scalar(db, "SELECT count(*) FROM AISupervisorPrompt WHERE SanitizedPrompt LIKE '%Password%'").Should().Be(0L);
     }
 
@@ -127,6 +130,19 @@ public sealed class CapturePipelineTests : IDisposable
 
         consumer.Failed.Should().Be(2, "each failed write is counted and the loop carries on");
         consumer.Captured.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("Authentication")]
+    [InlineData("Telemetry")]
+    [InlineData("Opaque")]
+    public void Map_NonConversation_IsRefused(string trafficClass)
+    {
+        var observed = Http() with { Route = Http().Route with { TrafficClass = trafficClass } };
+
+        var map = () => AiProxyCaptureMapper.Map(observed, Active, Start);
+
+        map.Should().Throw<InvalidOperationException>();
     }
 
     private static ProxyObservedConversation Http()

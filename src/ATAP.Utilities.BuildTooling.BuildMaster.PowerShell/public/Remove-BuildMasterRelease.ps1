@@ -53,6 +53,10 @@ function Remove-BuildMasterRelease {
   Purge (permanently delete) the release instead of canceling it. Requires
   explicit confirmation via `-Confirm:$false` or user approval.
 
+.PARAMETER CancelReason
+  The cancellation reason recorded with a canceled release (`CancelledReason_Text`). Ignored with `-Purge`.
+  Defaults to `Canceled by Remove-BuildMasterRelease.`
+
 .PARAMETER BuildMasterBaseUrl
   The BuildMaster base URL (e.g., `https://buildmaster.example/`). Falls back
   to `$global:settings` then to the `BUILDMASTER_BASE_URL` User env var.
@@ -118,6 +122,10 @@ function Remove-BuildMasterRelease {
     [int]$ExpectedReleaseId,
 
     [switch]$Purge,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateNotNullOrEmpty()]
+    [string]$CancelReason = 'Canceled by Remove-BuildMasterRelease.',
 
     [Parameter(Mandatory = $false)]
     [string]$BuildMasterBaseUrl,
@@ -321,8 +329,14 @@ function Remove-BuildMasterRelease {
       }
     } else {
       $cancelUri = '{0}/api/json/Releases_CancelRelease' -f $BuildMasterBaseUrl
-      $cancelBody = @{ Release_Id = $releaseId } | ConvertTo-Json -Depth 5
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Calling $cancelUri for Release_Id=$releaseId (ApiKey='***')" -Tag 'RestCall'
+      # Releases_CancelRelease(Application_Id, Release_Number, CancelledReason_Text): the native method has no Release_Id
+      # parameter; sending only Release_Id left the required keys null and BuildMaster answered HTTP 500 (D-N10-1).
+      $cancelBody = @{
+        Application_Id       = $applicationId
+        Release_Number       = $ReleaseNumber
+        CancelledReason_Text = $CancelReason
+      } | ConvertTo-Json -Depth 5
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Calling $cancelUri for Application_Id=$applicationId Release_Number='$ReleaseNumber' (verified Release_Id=$releaseId; ApiKey='***')" -Tag 'RestCall'
 
       try {
         Invoke-RestMethod -Method Post -Uri $cancelUri -Headers $headers -ContentType 'application/json' -Body $cancelBody -ErrorAction Stop | Out-Null

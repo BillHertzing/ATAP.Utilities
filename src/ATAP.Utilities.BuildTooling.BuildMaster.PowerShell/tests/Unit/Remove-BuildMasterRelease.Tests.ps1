@@ -461,7 +461,9 @@ Describe 'Remove-BuildMasterRelease' -Tag 'Unit', 'PromotedModuleHostSensitive' 
       $parsed.PSObject.Properties.Name | Should -Not -Contain 'Release_Id'
     }
 
-    It 'Cancel request body contains Release_Id' {
+    # Native Releases_CancelRelease(Application_Id, Release_Number, CancelledReason_Text) has no Release_Id parameter.
+    # The earlier body {Release_Id} made BuildMaster answer HTTP 500 (D-N10-1, release 10542, module 0.1.6).
+    It 'Cancel request body contains exactly Application_Id, Release_Number and CancelledReason_Text' {
       $script:capturedBody = $null
       Mock Invoke-RestMethod -MockWith {
         if ($Uri -match 'Applications_GetApplications') {
@@ -477,9 +479,43 @@ Describe 'Remove-BuildMasterRelease' -Tag 'Unit', 'PromotedModuleHostSensitive' 
         throw "Unexpected URI: $Uri"
       }
 
-      Remove-BuildMasterRelease -Application 'MyApp' -ReleaseNumber 'R' -Confirm:$false | Out-Null
+      $result = Remove-BuildMasterRelease -Application 'MyApp' -ReleaseNumber 'R' -Confirm:$false
       $parsed = $script:capturedBody | ConvertFrom-Json
-      $parsed.Release_Id | Should -Be 5678
+      @($parsed.PSObject.Properties.Name | Sort-Object) | Should -Be @('Application_Id', 'CancelledReason_Text', 'Release_Number')
+      $parsed.Application_Id | Should -Be 42
+      $parsed.Release_Number | Should -BeExactly 'R'
+      $parsed.CancelledReason_Text | Should -BeExactly 'Canceled by Remove-BuildMasterRelease.'
+      $result.Action | Should -Be 'Canceled'
+      $result.ReleaseId | Should -Be 5678
+    }
+
+    It 'Cancel request body carries the caller''s -CancelReason' {
+      $script:capturedBody = $null
+      Mock Invoke-RestMethod -MockWith {
+        if ($Uri -match 'Applications_GetApplications') {
+          return , @([PSCustomObject]@{ Application_Id = 7; Application_Name = 'MyApp' })
+        }
+        if ($Uri -match 'Releases_GetReleases') {
+          return , @([PSCustomObject]@{ Release_Id = 91; Release_Number = 'dryrun-0.1.3'; Release_Name = 'MyApp dryrun' })
+        }
+        if ($Uri -match 'Releases_CancelRelease') {
+          $script:capturedBody = $Body
+          return [PSCustomObject]@{ success = $true }
+        }
+        throw "Unexpected URI: $Uri"
+      }
+
+      Remove-BuildMasterRelease -Application 'MyApp' -ReleaseNumber 'dryrun-0.1.3' -CancelReason 'Leftover dry run' -Confirm:$false | Out-Null
+      $parsed = $script:capturedBody | ConvertFrom-Json
+      $parsed.CancelledReason_Text | Should -BeExactly 'Leftover dry run'
+      $parsed.Release_Number | Should -BeExactly 'dryrun-0.1.3'
+      $parsed.Application_Id | Should -Be 7
+    }
+
+    It 'Refuses an empty -CancelReason before any call' {
+      Mock Invoke-RestMethod -MockWith { throw 'No call expected.' }
+      { Remove-BuildMasterRelease -Application 'MyApp' -ReleaseNumber 'R' -CancelReason '' -Confirm:$false } | Should -Throw
+      Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
   }
 }

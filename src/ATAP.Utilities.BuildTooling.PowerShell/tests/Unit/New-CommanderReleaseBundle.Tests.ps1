@@ -171,7 +171,12 @@ Describe 'New-CommanderReleaseBundle' {
   }
 
   Context 'traceable deterministic output' {
-    It 'stamps the exact conversation ID before reproducibility hashing' {
+    It 'stamps the exact conversation ID before reproducibility hashing (<Version> declares runtime <Runtime>)' -ForEach @(
+      @{ Version = '0.1.2'; RootVersion = '0.1.2.2'; Runtime = '10.0.0' }
+      @{ Version = '0.1.32'; RootVersion = '0.1.32.1'; Runtime = '10.0.0' }
+      @{ Version = '0.1.33'; RootVersion = '0.1.33.1'; Runtime = '10.0.16' }
+      @{ Version = '0.1.120'; RootVersion = '0.1.120.1'; Runtime = '10.0.16' }
+    ) {
       $conversationId = '01a07e2b-6577-7f90-96bc-c191ae41fdf5'
       $repoRoot = Join-Path $TestDrive 'repo'
       $publishRoot = Join-Path $TestDrive 'publish'
@@ -185,7 +190,7 @@ Describe 'New-CommanderReleaseBundle' {
         productId = 'AceCommander'
         root = [ordered]@{
           id = 'AceCommander.Server'
-          version = '0.1.2.2+trace.1'
+          version = "$RootVersion+trace.1"
           qualityTier = 'Production'
           projectPath = 'AceCommander/AceCommander.Server/AceCommander.Server.csproj'
         }
@@ -199,8 +204,8 @@ Describe 'New-CommanderReleaseBundle' {
       }
       $buildToolingRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $script:functionPath)))
       $result = New-CommanderReleaseBundle -RepoRoot $repoRoot -BuildToolingRoot $buildToolingRoot `
-        -PublishRoot $publishRoot -OutputRoot $outputRoot -Version '0.1.2+trace.1' `
-        -SourceCommit ('a' * 40) -SourceTag 'AceCommander/v0.1.2+trace.1' -ConversationId $conversationId `
+        -PublishRoot $publishRoot -OutputRoot $outputRoot -Version "$Version+trace.1" `
+        -SourceCommit ('a' * 40) -SourceTag "AceCommander/v$Version+trace.1" -ConversationId $conversationId `
         -Branch 'test' -BuildAgent 'test' `
         -ApplicationProvenancePath $provenancePath `
         -DatabasePackageReference @{ id = 'ATAPUtilities.Database'; pinnedVersion = '0.1.13'; compatibleVersionRange = '[0.1.13,0.1.14)'; lifecycleCeiling = 'database-stable' } `
@@ -221,6 +226,8 @@ Describe 'New-CommanderReleaseBundle' {
       $testEvidence = @($manifest.testEvidence | Where-Object path -EQ 'tests/verification.json')
       $testEvidence.Count | Should -Be 1
       $testEvidence[0].checksumSha256 | Should -BeExactly (Get-FileHash -LiteralPath $verificationPath).Hash.ToLowerInvariant()
+      # 0.1.33: the manifest carries the runtime floor the installer enforces (GHSA-rqwp-67g9-2w53).
+      $manifest.compatibility.dotnetRuntimeVersion | Should -BeExactly $Runtime
     }
   }
 }

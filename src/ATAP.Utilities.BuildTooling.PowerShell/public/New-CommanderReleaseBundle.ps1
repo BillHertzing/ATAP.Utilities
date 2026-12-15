@@ -216,6 +216,11 @@ function New-CommanderReleaseBundle {
       $provenanceComponents = @($prov.components)
     }
 
+    # The manifest states the lowest ASP.NET Core / .NET runtime the release may run on, and the installer refuses a host
+    # below it. AceCommander 0.1.33 onward needs 10.0.16 (GHSA-rqwp-67g9-2w53); earlier releases keep 10.0.0.
+    $releaseBase = [version](($Version -split '[+-]', 2)[0])
+    $dotnetRuntimeVersion = if ($ProductId -ceq 'AceCommander' -and $releaseBase -ge [version]'0.1.33') { '10.0.16' } else { '10.0.0' }
+
     $context = [pscustomobject]@{
       RepoRoot                  = $RepoRoot
       ResolvedPackageVersion    = $Version
@@ -228,7 +233,7 @@ function New-CommanderReleaseBundle {
       IncludedLibraryPackages   = $libraries
       IncludedPowerShellModules = @()
       DatabasePackageReference  = $DatabasePackageReference
-      Compatibility             = @{ osFamilies = @('windows'); runtimeIdentifiers = @(); dotnetRuntimeVersion = '10.0.0' }
+      Compatibility             = @{ osFamilies = @('windows'); runtimeIdentifiers = @(); dotnetRuntimeVersion = $dotnetRuntimeVersion }
       Rollback                  = @{ supported = $true; notes = 'Previous immutable payload retained; restore junction and service without database changes.' }
       PayloadFiles              = $payload
       InstallerScripts          = @('installer/' + (Split-Path $InstallerRelativePath -Leaf))

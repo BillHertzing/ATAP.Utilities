@@ -1,4 +1,5 @@
 using System;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -17,7 +18,8 @@ internal sealed class AiProxyCaptureConsumer(
     IBoltOnHostFileConnectionFactory connectionFactory,
     AiProxyCaptureSettings settings,
     ILogger logger,
-    TimeProvider? time = null)
+    TimeProvider? time = null,
+    Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null)
 {
     internal static readonly EventId CaptureFailedEvent = new(42112, "AceOutpostProxyCaptureFailed");
 
@@ -49,7 +51,7 @@ internal sealed class AiProxyCaptureConsumer(
         {
             var unit = AiProxyCaptureMapper.Map(observed, settings, clock.GetUtcNow());
             await using var connection = await connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-            var result = await AiProxyCaptureStore.WriteAsync(connection, unit, cancellationToken).ConfigureAwait(false);
+            var result = await AiProxyCaptureStore.WriteAsync(connection, unit, cancellationToken, validateStore).ConfigureAwait(false);
             if (result == ProxyCaptureWriteResult.Captured)
             {
                 Interlocked.Increment(ref captured);

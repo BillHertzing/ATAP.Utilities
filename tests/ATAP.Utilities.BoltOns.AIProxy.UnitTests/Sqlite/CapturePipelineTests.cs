@@ -2,7 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -116,6 +119,74 @@ public sealed class CapturePipelineTests : IDisposable
         Scalar(db, "SELECT count(*) FROM AISupervisorPrompt WHERE SanitizedPrompt LIKE '%Password%'").Should().Be(0L);
     }
 
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(5, 1)]
+    public async Task Consumer_ReleaseMigrations_EnableCaptureAndCanonicalUpload(int scriptCount, int expectedCaptures)
+    {
+        string[] metricCodes =
+        [
+            "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "response_bytes", "response_chunks",
+            "tool_tokens", "input_tokens", "total_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens",
+            "cache_write_30m_tokens", "cache_write_12h_tokens",
+        ];
+        var release = AiProxyK01StoreValidator.ReadPinnedScripts();
+        var scripts = release[..scriptCount];
+        var path = await DevelopmentAiProxyK01Tests.CreateStoreAsync(scripts);
+        var factory = new ReleaseStoreFactory(path);
+        var tier = Development.DevActivationFixture.Development;
+        var validatedStore = await AiProxyK01StoreValidator.ValidateAsync(factory, tier, scripts, CancellationToken.None);
+        var observation = Http();
+        var metrics = metricCodes.Select((code, index) => new ProxyUsageMetric(code, index + 1, code)).ToArray();
+        observation = observation with { Usage = observation.Usage! with { Metrics = metrics } };
+        var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance,
+            validateStore: validatedStore.ValidateCaptureConnectionAsync);
+
+        await consumer.CaptureOneAsync(observation, CancellationToken.None);
+
+        Assert.Equal(expectedCaptures, consumer.Captured);
+        Assert.Equal(1 - expectedCaptures, consumer.Failed);
+        await using var db = (SqliteConnection)await factory.OpenAsync(CancellationToken.None);
+        Assert.Equal((long)expectedCaptures, Scalar(db, "SELECT count(*) FROM AISupervisorExchange"));
+        Assert.Equal((long)expectedCaptures, Scalar(db, "SELECT count(*) FROM AISupervisorUpload WHERE StateCode='NotEnqueued'"));
+        Assert.Equal((long)(expectedCaptures * metricCodes.Length), Scalar(db, "SELECT count(*) FROM AISupervisorMetric"));
+        if (expectedCaptures == 0)
+            return;
+
+        Assert.Equal((long)metricCodes.Length, Scalar(db, "SELECT count(*) FROM AISupervisorMetricCatalog"));
+        Assert.Equal("f037455a-ce98-4d9f-8f30-3d8bcc04f6cc",
+            Scalar(db, "SELECT TagNamespaceId FROM AceTagNamespace WHERE NamespaceCode='aisupervisor-classified'"));
+        var exchangeId = Guid.Parse(Assert.IsType<string>(Scalar(db, "SELECT ExchangeId FROM AISupervisorExchange")));
+        var upload = await AiProxyUploadPayload.BuildAsync(db, exchangeId, CancellationToken.None);
+
+        using var json = JsonDocument.Parse(upload.Payload);
+        var exchange = json.RootElement;
+        Assert.Equal("AIProxyCapture.v2", exchange.GetProperty("consentVersion").GetString());
+        Assert.Equal("deploy with [REDACTED:secretassignment]", exchange.GetProperty("prompt").GetProperty("sanitizedPrompt").GetString());
+        Assert.Equal(metricCodes, exchange.GetProperty("attempts")[0].GetProperty("metrics").EnumerateArray()
+            .Select(metric => metric.GetProperty("metricCode").GetString()));
+    }
+
+    [Theory]
+    [InlineData("PRAGMA main.user_version = 3")]
+    [InlineData("UPDATE MigrationHistory SET ScriptSha256 = hex(zeroblob(32)) WHERE InstalledRank = 5")]
+    public async Task CaptureStore_ChangedK01HeaderOrLineageRefusesBeforeWriting(string mutation)
+    {
+        var path = await DevelopmentAiProxyK01Tests.CreateStoreAsync();
+        var factory = new ReleaseStoreFactory(path);
+        var tier = Development.DevActivationFixture.Development;
+        var validatedStore = await AiProxyK01StoreValidator.ValidateAsync(factory, tier, CancellationToken.None);
+        await using var db = (SqliteConnection)await factory.OpenAsync(CancellationToken.None);
+        Exec(db, mutation);
+        var capture = AiProxyCaptureMapper.Map(Http(), Active, Start.AddSeconds(5));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            AiProxyCaptureStore.WriteAsync(db, capture, CancellationToken.None, validatedStore.ValidateCaptureConnectionAsync));
+
+        Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM AISupervisorExchange"));
+    }
+
     [Fact]
     public async Task Consumer_StoreFailure_IsCountedAndDoesNotStopTheLoop()
     {
@@ -166,6 +237,30 @@ public sealed class CapturePipelineTests : IDisposable
         return new ProxyObservedConversation("codex", new ProxyRouteMatch("openai-chatgpt-websocket", "/backend-api/codex/responses", "Conversation"),
             "WebSocketHttp2", 200, "resp_fixture", new ProxyObservedBody("Stored", request.Length, [request]),
             new ProxyObservedBody("Stored", messages[0].Length + messages[1].Length, messages), null, Start, Start.AddSeconds(3));
+    }
+
+    private sealed class ReleaseStoreFactory(string path) : IBoltOnHostFileConnectionFactory
+    {
+        public async ValueTask<DbConnection> OpenAsync(CancellationToken cancellationToken)
+        {
+            var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+                ForeignKeys = true,
+            }.ConnectionString);
+            try
+            {
+                await connection.OpenAsync(cancellationToken);
+                return connection;
+            }
+            catch
+            {
+                await connection.DisposeAsync();
+                throw;
+            }
+        }
     }
 
     private sealed class ScratchFactory(SqliteScratch scratch, string name, bool provision = true) : IBoltOnHostFileConnectionFactory

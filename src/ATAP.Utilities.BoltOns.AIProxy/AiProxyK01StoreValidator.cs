@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Common;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -20,11 +22,17 @@ internal sealed class AiProxyK01StoreValidator
     // 0.1.8 (decision A21): moves every tier row into 50056-50059. V0001-V0003 stay exactly as shipped in 0.1.7.
     internal const string TierPortsA21Script = "V0004__AiProxy_TierPorts_A21.sql";
     internal const string ApprovedTierPortsA21Sha256 = "18A5782308EDC967B090F6691394D1DD62E7AEE7D028673FB1BE1E7133516E8D";
+    internal const string MetricsSeedScript = "V0005__AiProxy_Metrics_Seed.sql";
+    private const string ApprovedMetricsSeedSha256 = "F77DABDB0726C81905FF78E05E000092DCAC67ABBC678C6498C2DAE3BFC2227A";
+    private static readonly MigrationTargetIdentity Target =
+        new(MigrationFileRole.BoltOnStore, AceOutpostProxyProductionBinding.ProductCode, StoreFileName);
     private readonly IBoltOnHostFileConnectionFactory connectionFactory;
+    private readonly MigrationScript[] scripts;
 
-    private AiProxyK01StoreValidator(IBoltOnHostFileConnectionFactory connectionFactory)
+    private AiProxyK01StoreValidator(IBoltOnHostFileConnectionFactory connectionFactory, MigrationScript[] scripts)
     {
         this.connectionFactory = connectionFactory;
+        this.scripts = (MigrationScript[])scripts.Clone();
     }
 
     internal static Task<AiProxyK01StoreValidator> ValidateAsync(
@@ -50,18 +58,11 @@ internal sealed class AiProxyK01StoreValidator
             throw new InvalidDataException("The selected AI Proxy store failed its header or integrity checks.");
         }
 
-        var target = new MigrationTargetIdentity(MigrationFileRole.BoltOnStore, AceOutpostProxyProductionBinding.ProductCode, StoreFileName);
-        await MigrationContractValidator.ValidateCompleteAsync(connection, target, scripts, prepare: null,
+        await MigrationContractValidator.ValidateCompleteAsync(connection, Target, scripts, prepare: null,
             cancellationToken, transaction).ConfigureAwait(false);
 
         var history = await MigrationContractValidator.ReadHistoryAsync(connection, cancellationToken, transaction).ConfigureAwait(false);
-        for (var index = 0; index < scripts.Length; index++)
-        {
-            if (history[index].Kind != scripts[index].Kind || history[index].ComponentCode != target.ComponentCode)
-            {
-                throw new InvalidDataException("The selected AI Proxy migration kind or component differs from its declaration.");
-            }
-        }
+        RequireHistoryKinds(history, scripts);
 
         const string port = """
             SELECT Value FROM main.TierSetting WHERE TierKey = $tier AND Name = 'Port'
@@ -72,7 +73,41 @@ internal sealed class AiProxyK01StoreValidator
             throw new InvalidDataException("The selected AI Proxy store does not have the Core-approved port for its tier.");
         }
 
-        return new AiProxyK01StoreValidator(connectionFactory);
+        return new AiProxyK01StoreValidator(connectionFactory, scripts);
+    }
+
+    // Activation checks the complete schema. Check the identity and lineage of the exact
+    // connection again inside the capture transaction before writing to it.
+    internal async Task ValidateCaptureConnectionAsync(DbConnection store, DbTransaction writeTransaction,
+        CancellationToken cancellationToken)
+    {
+        if (store is not SqliteConnection connection || writeTransaction is not SqliteTransaction transaction ||
+            await ReadAsync(connection, transaction, "PRAGMA main.application_id", cancellationToken).ConfigureAwait(false) is not 0L ||
+            await ReadAsync(connection, transaction, "PRAGMA main.user_version", cancellationToken).ConfigureAwait(false) is not 0L)
+        {
+            throw new InvalidDataException("The capture connection requires the selected K-01 AI Proxy store.");
+        }
+
+        MigrationContractValidator.RequireTarget(
+            await MigrationContractValidator.ReadTargetAsync(connection, cancellationToken, transaction).ConfigureAwait(false), Target);
+        var history = await MigrationContractValidator.ReadHistoryAsync(connection, cancellationToken, transaction).ConfigureAwait(false);
+        if (MigrationContractValidator.CompareHistory(history, scripts).Outcome != HistoryComparisonOutcome.Same)
+        {
+            throw new InvalidDataException("The capture connection migration history differs from the selected AI Proxy store.");
+        }
+
+        RequireHistoryKinds(history, scripts);
+    }
+
+    private static void RequireHistoryKinds(IReadOnlyList<MigrationHistoryRow> history, MigrationScript[] scripts)
+    {
+        for (var index = 0; index < scripts.Length; index++)
+        {
+            if (history[index].Kind != scripts[index].Kind || history[index].ComponentCode != Target.ComponentCode)
+            {
+                throw new InvalidDataException("The selected AI Proxy migration kind or component differs from its declaration.");
+            }
+        }
     }
 
     internal void RequireSameStore(IBoltOnHostFileConnectionFactory expectedFactory)
@@ -84,10 +119,10 @@ internal sealed class AiProxyK01StoreValidator
     }
 
     internal static MigrationScript[] ReadPinnedScripts() =>
-        ReadPinnedScripts(ApprovedTierPortsSha256, OpenEmbeddedScript, ApprovedTierPortsA21Sha256);
+        ReadPinnedScripts(ApprovedTierPortsSha256, OpenEmbeddedScript, ApprovedTierPortsA21Sha256, ApprovedMetricsSeedSha256);
 
     internal static MigrationScript[] ReadPinnedScripts(string? tierPortsSha256, Func<string, Stream> openScript,
-        string? tierPortsA21Sha256 = null)
+        string? tierPortsA21Sha256 = null, string? metricsSeedSha256 = null)
     {
         var schema = ReadScript("V0001__AiProxy_Tables.sql", MigrationKind.Schema,
             "8D1F2EBF55103BD95FD4FAA465A3F188CD552F276049205F8C5D82180F384B17");
@@ -101,7 +136,12 @@ internal sealed class AiProxyK01StoreValidator
         if (tierPortsA21Sha256 is null)
             return [schema, seed, tierPorts];
 
-        return [schema, seed, tierPorts, ReadScript(TierPortsA21Script, MigrationKind.Seed, tierPortsA21Sha256)];
+        var tierPortsA21 = ReadScript(TierPortsA21Script, MigrationKind.Seed, tierPortsA21Sha256);
+        if (metricsSeedSha256 is null)
+            return [schema, seed, tierPorts, tierPortsA21];
+
+        return [schema, seed, tierPorts, tierPortsA21,
+            ReadScript(MetricsSeedScript, MigrationKind.Seed, metricsSeedSha256)];
 
         MigrationScript ReadScript(string name, MigrationKind kind, string? checksum)
         {

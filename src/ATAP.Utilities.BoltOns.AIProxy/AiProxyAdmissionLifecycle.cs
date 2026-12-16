@@ -119,7 +119,8 @@ internal sealed class AiProxyAdmissionLifecycle(
                 if (observer is not null)
                 {
                     captureStop = new CancellationTokenSource();
-                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger, clock);
+                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger, clock,
+                        validatedStore.ValidateCaptureConnectionAsync);
                     var token = captureStop.Token;
                     captureLoop = Task.Run(() => consumer.RunAsync(token), CancellationToken.None);
                     var upload = new AiProxyOutboxRelay(connectionFactory, outbox!, capture, logger, clock);

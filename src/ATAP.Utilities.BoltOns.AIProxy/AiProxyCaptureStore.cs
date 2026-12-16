@@ -66,7 +66,8 @@ internal static class AiProxyCaptureStore
     internal const string ClassifiedTagNamespaceCode = "aisupervisor-classified";
 
     internal static async Task<ProxyCaptureWriteResult> WriteAsync(
-        DbConnection connection, ProxyCaptureUnit unit, CancellationToken cancellationToken)
+        DbConnection connection, ProxyCaptureUnit unit, CancellationToken cancellationToken,
+        Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(unit);
@@ -80,7 +81,7 @@ internal static class AiProxyCaptureStore
         var rows = CaptureRows.Create(unit);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
         var db = new CaptureTransaction(connection, transaction, cancellationToken);
-        await db.ValidateAsync().ConfigureAwait(false);
+        await db.ValidateAsync(validateStore).ConfigureAwait(false);
         var exchangeState = await db.CheckIdentityAsync(
             """
             SELECT ExchangeId, IdempotencyKey, CanonicalEnvelopeHash
@@ -140,13 +141,23 @@ internal static class AiProxyCaptureStore
 
     private sealed class CaptureTransaction(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
     {
-        internal async Task ValidateAsync()
+        internal async Task ValidateAsync(Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore)
         {
-            if (!Equals(await ReadScalarAsync("PRAGMA main.application_id").ConfigureAwait(false), ApplicationId) ||
-                !Equals(await ReadScalarAsync("PRAGMA main.user_version").ConfigureAwait(false), SchemaVersion) ||
-                !Equals(await ReadScalarAsync("PRAGMA foreign_keys").ConfigureAwait(false), 1L))
+            if (await ReadScalarAsync("PRAGMA foreign_keys").ConfigureAwait(false) is not 1L)
             {
-                throw new InvalidOperationException("Capture requires the private SQLite schema version 3 and foreign keys.");
+                throw new InvalidOperationException("Capture requires SQLite foreign keys.");
+            }
+
+            if (validateStore is not null)
+            {
+                await validateStore(connection, transaction, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (!Equals(await ReadScalarAsync("PRAGMA main.application_id").ConfigureAwait(false), ApplicationId) ||
+                !Equals(await ReadScalarAsync("PRAGMA main.user_version").ConfigureAwait(false), SchemaVersion))
+            {
+                throw new InvalidOperationException("Capture requires the private SQLite schema version 3 or a validated K-01 store.");
             }
         }
 

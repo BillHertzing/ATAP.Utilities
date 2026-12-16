@@ -62,14 +62,15 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
     {
         var scripts = AiProxyK01StoreValidator.ReadPinnedScripts();
         Assert.Equal(
-            ["V0001__AiProxy_Tables.sql", "V0002__AiProxy_Seed.sql", "V0003__AiProxy_TierPorts.sql", "V0004__AiProxy_TierPorts_A21.sql"],
+            ["V0001__AiProxy_Tables.sql", "V0002__AiProxy_Seed.sql", "V0003__AiProxy_TierPorts.sql",
+                "V0004__AiProxy_TierPorts_A21.sql", "V0005__AiProxy_Metrics_Seed.sql"],
             Array.ConvertAll(scripts, script => script.ScriptName));
         // The pinned plan must equal the packed migration set (csproj None Pack templates/V*__*.sql), in rank order.
         var packed = Array.ConvertAll(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "templates"), "V*__*.sql"),
             path => Path.GetFileName(path)!);
         Array.Sort(packed, StringComparer.Ordinal);
         Assert.Equal(packed, Array.ConvertAll(scripts, script => script.ScriptName));
-        Assert.Equal([MigrationKind.Schema, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed],
+        Assert.Equal([MigrationKind.Schema, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed],
             Array.ConvertAll(scripts, script => script.Kind));
         foreach (var script in scripts)
         {

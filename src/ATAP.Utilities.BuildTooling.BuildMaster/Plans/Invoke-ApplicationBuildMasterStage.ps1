@@ -220,20 +220,23 @@ function Invoke-ApplicationBuildMasterStage {
         throw "AceCommander $ReleaseVersion requires the exact Production database 0.1.43 reference."
       }
     }
-    # AceCommander 0.1.29, 0.1.30, 0.1.31, 0.1.32, 0.1.33, 0.1.34, 0.1.35 and 0.1.36 pair with database 0.1.44 (V00052), retrieved from its Experimental origin feed with a Production ceiling.
-    $isCommander044ReleaseBase = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '[+-]', 2)[0] -cin @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36')
-    $isDatabase044 = [string]::Equals($DatabasePackagePinnedVersion, '0.1.44', [StringComparison]::Ordinal)
-    if ($isCommander044ReleaseBase -or $isDatabase044) {
-      if (-not ($ProductId -ceq 'AceCommander' -and $ReleaseVersion -cin @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36') -and $isDatabase044)) {
-        throw 'AceCommander 0.1.29, 0.1.30, 0.1.31, 0.1.32, 0.1.33, 0.1.34, 0.1.35 or 0.1.36 and database 0.1.44 must be selected together at exact versions.'
+    # V00052 remains pinned for 0.1.29 through 0.1.35. V00053 requires 0.1.36.
+    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36')
+    $releaseBase = ($ReleaseVersion -split '[+-]', 2)[0]
+    $isCommanderProductionDatabase = $ProductId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
+    if ($isCommanderProductionDatabase -or $DatabasePackagePinnedVersion -cin @('0.1.44', '0.1.45')) {
+      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+      if (-not $isCommanderProductionDatabase -or $ReleaseVersion -cne $releaseBase -or
+          $DatabasePackagePinnedVersion -cne $expectedDatabaseVersion) {
+        throw 'AceCommander 0.1.29 through 0.1.35 require database 0.1.44. AceCommander 0.1.36 requires database 0.1.45. Select exact versions.'
       }
       if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
-        throw 'AceCommander database 0.1.44 permits only the Experimental Build route.'
+        throw "AceCommander database $expectedDatabaseVersion permits only the Experimental Build route."
       }
       if ($DatabasePackageId -cne 'ATAPUtilities.Database' -or
-          $DatabasePackageCompatibleVersionRange -cne '[0.1.44]' -or
+          $DatabasePackageCompatibleVersionRange -cne "[$expectedDatabaseVersion]" -or
           $DatabasePackageLifecycleCeiling -cne 'database-production') {
-        throw "AceCommander $ReleaseVersion requires the exact Production database 0.1.44 reference."
+        throw "AceCommander $ReleaseVersion requires the exact Production database $expectedDatabaseVersion reference."
       }
     }
     if ($ProductId -ceq 'AceCommander') {
@@ -385,7 +388,7 @@ function Invoke-ApplicationBuildMasterStage {
     $publishRoot = [string]$publishResult.publishPath
     $provenancePath = [string]$publishResult.provenancePath
 
-    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44')
+    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44', '0.1.45')
     $signRelease = {
       # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
       $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
@@ -436,10 +439,11 @@ function Invoke-ApplicationBuildMasterStage {
     $databaseAdmission = Get-ApplicationReleaseDatabaseAdmission -ProductId $ProductId -DatabasePackagePinnedVersion $DatabasePackagePinnedVersion -ReleaseVersion $ReleaseVersion
     $isCommanderDatabase043 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.43'
     $isCommanderDatabase044 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.44'
+    $isCommanderDatabase045 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.45'
     if ($DatabasePackageId -cne $databaseAdmission.Id -or $DatabasePackagePinnedVersion -cne $databaseAdmission.PinnedVersion -or
         ($databaseAdmission.CompatibleVersionRange -and $DatabasePackageCompatibleVersionRange -cne $databaseAdmission.CompatibleVersionRange) -or
         ($databaseAdmission.LifecycleCeiling -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.LifecycleCeiling) -or
-        (-not ($isCommander020 -or $isCommanderDatabase043 -or $isCommanderDatabase044) -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed)) {
+        (-not ($isCommander020 -or $isCommanderDatabase043 -or $isCommanderDatabase044 -or $isCommanderDatabase045) -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed)) {
       throw 'Database reference is outside the admitted application release pin.'
     }
     $applicationCeiling = 'Production'
@@ -499,6 +503,15 @@ function Invoke-ApplicationBuildMasterStage {
           $databaseAdmission.Feed -cne 'database-experimental' -or
           $databaseAdmission.NupkgSha256 -ine 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24') {
         throw "AceCommander $ReleaseVersion requires the exact source-adopted Production database 0.1.44 admission."
+      }
+    } elseif ($isCommanderDatabase045) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.45' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.45]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.36 requires the exact source-adopted Production database 0.1.45 admission.'
       }
     } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {
       if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or $databaseAdmission.PinnedVersion -cne '0.1.19-Sprint.1' -or

@@ -77,15 +77,15 @@ BeforeAll {
   }
   function New-Commander044ContextFixture {
     param([string] $Version = '0.1.32')
-    # AceCommander 0.1.29, 0.1.30, 0.1.31, 0.1.32, 0.1.33, 0.1.34, 0.1.35 or 0.1.36 with database 0.1.44 from its Experimental origin feed and a Production ceiling.
+    $database = if ($Version -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
     $fixture = New-ReleaseContextFixture -Version $Version
     $fixture.Context.experimentalFeed = 'releasebundle-experimental'
     $fixture.Context.feedVersion = $Version
     $fixture.Context.ceilingTier = 'Production'
     $fixture.Context.databasePackageReference = [ordered]@{
-      id = 'ATAPUtilities.Database'; pinnedVersion = '0.1.44'; compatibleVersionRange = '[0.1.44]'
+      id = 'ATAPUtilities.Database'; pinnedVersion = $database; compatibleVersionRange = "[$database]"
       lifecycleCeiling = 'database-production'; feed = 'database-experimental'
-      nupkgSha256 = 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24'
+      nupkgSha256 = if ($database -ceq '0.1.45') { '79FEB3E2E45C9838E4789D9D08DAD8BB259266E5307EF3362A9D37852826AF04' } else { 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24' }
     }
     Save-FixtureContext $fixture
     $fixture
@@ -591,7 +591,7 @@ Describe 'Exact 023 Commander Production context preparation with database 0.1.4
   }
 }
 
-Describe 'Exact 029, 030, 031 and 032 Commander Production context preparation with database 0.1.44' -Tag 'Admission044' {
+Describe 'Commander Production context preparation with database 0.1.44 or 0.1.45' -Tag 'Admission044' {
   BeforeEach {
     Mock Import-Module { throw 'Unexpected module import' }
     Mock Resolve-ApplicationReleaseSecret { throw 'Unexpected secret lookup' }
@@ -606,7 +606,7 @@ Describe 'Exact 029, 030, 031 and 032 Commander Production context preparation w
     Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     Should -Invoke Start-Transcript -Times 0 -Exactly
   }
-  It 'admits <_> with 0.1.44 at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36') {
+  It 'admits <_> with its exact database at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36') {
     $fixture = New-Commander044ContextFixture -Version $_
     $tiers = @('Experimental','Development','Integration','QA','Production')
     $runRoot = Join-Path $fixture.Context.evidenceRoot '42'
@@ -649,6 +649,28 @@ Describe 'Exact 029, 030, 031 and 032 Commander Production context preparation w
   ) {
     $fixture = New-Commander044ContextFixture -Version '0.1.32'
     $fixture.Context.databasePackageReference[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+  It 'refuses modified 0.1.36 database field <Field> = <Value> before effects' -ForEach @(
+    @{ Field = 'id'; Value = 'Other.Database' },
+    @{ Field = 'pinnedVersion'; Value = '0.1.44' },
+    @{ Field = 'compatibleVersionRange'; Value = '[0.1.45,0.1.46)' },
+    @{ Field = 'feed'; Value = 'database-stable' },
+    @{ Field = 'lifecycleCeiling'; Value = 'database-experimental' },
+    @{ Field = 'nupkgSha256'; Value = 'A' * 64 }
+  ) {
+    $fixture = New-Commander044ContextFixture -Version '0.1.36'
+    $fixture.Context.databasePackageReference[$Field] = $Value
+    Save-FixtureContext $fixture
+    { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
+    Test-Path $fixture.Context.evidenceRoot | Should -BeFalse
+  }
+  It 'refuses database 0.1.45 for modified release version <_>' -ForEach @('0.1.35', '0.1.36-pre', '0.1.36+metadata', '0.1.37') {
+    $fixture = New-Commander044ContextFixture -Version '0.1.36'
+    $fixture.Context.version = $_
+    $fixture.Context.feedVersion = $_
     Save-FixtureContext $fixture
     { Invoke-ApplicationReleaseStage $fixture.Path $fixture.Hash Experimental 42 -Confirm:$false } | Should -Throw
     Test-Path $fixture.Context.evidenceRoot | Should -BeFalse

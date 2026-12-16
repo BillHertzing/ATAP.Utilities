@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.44",
+  "sourceVersion": "0.1.45",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
@@ -127,6 +127,11 @@
       "path": "SQL/V00052__V6_Ace_Commander_Own_Profile.sql",
       "kind": "migration",
       "sha256": "FA84E7C0A8E98DDCF4D45BD6EFCD4AF8DD8636E2F5A4089437323E41C2B7DF4B"
+    },
+    {
+      "path": "SQL/V00053__V6_Ace_Claim_Code_Generation.sql",
+      "kind": "migration",
+      "sha256": "6103388CB96CA7938C1F3A8A1727B7F6366A75E4882041D4304B58C211583812"
     }
   ]
 }

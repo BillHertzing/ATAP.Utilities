@@ -1,5 +1,12 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.45 (2026-12-16)
+
+V00053 identifies the generation of a device claim code. Register, status and pickup return the same opaque
+RegistrationId for a given code. A replacement gets a new ID. Exact replay preserves the existing ID.
+Legacy registrations remain valid with a null ID until a new code is issued. Outpost can withhold unverified
+history while enrollment continues. No role grants or existing enrollment data change.
+
 ## 0.1.44 (2026-12-13)
 
 V00052 (V6 phase B) gives AceCommander its own profile, preferences and user-directory procedures, so the service no

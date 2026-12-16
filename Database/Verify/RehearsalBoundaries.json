@@ -158,6 +158,12 @@
       "script": "V00052__V6_Ace_Commander_Own_Profile.sql",
       "description": "V6 Ace Commander Own Profile",
       "checksum": 1552634609
+    },
+    {
+      "version": "00053",
+      "script": "V00053__V6_Ace_Claim_Code_Generation.sql",
+      "description": "V6 Ace Claim Code Generation",
+      "checksum": -428628516
     }
   ],
   "boundaries": [
@@ -310,6 +316,19 @@
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_CommanderOwnProfile_V00052.sql",
           "sha256": "290FB0A6462D308A3FF52485CCCD369D30EC22EEC9D27506CE82DDB3E6EEE3D4"
+        }
+      ]
+    },
+    {
+      "version": "00053",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6CG53",
+      "sessionContextKey": "ATAP.V6ClaimCodeGeneration53.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ClaimCodeGeneration_V00053.sql",
+          "sha256": "D6F4B721A516A2E8442D8C6BB5C4D44ADE54EECF3D1A32128DFFA6EA2F033CCC"
         }
       ]
     }

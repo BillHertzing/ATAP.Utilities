@@ -843,6 +843,7 @@ function Get-ApplicationReleaseDatabaseAdmission {
     # V00053 uses the immutable database package built for the Experimental origin feed.
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.45'; CompatibleVersionRange = '[0.1.45]'; LifecycleCeiling = 'database-production'; Feed = 'database-experimental'; NupkgSha256 = '79FEB3E2E45C9838E4789D9D08DAD8BB259266E5307EF3362A9D37852826AF04' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.46'; CompatibleVersionRange = '[0.1.46]'; LifecycleCeiling = 'database-production'; Feed = 'database-experimental'; NupkgSha256 = '47CA26E2956F45D346B56D2A674ACF91A96FA9D9E282A66BCA790CE6676ACE6B' }
+    [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.47'; CompatibleVersionRange = '[0.1.47]'; LifecycleCeiling = 'database-production'; Feed = 'database-experimental'; NupkgSha256 = 'B0D7A2E86854074AFBF4D0E9651159CA7FF8DB3E41A816A8255092695CDAECB9' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.20'; CompatibleVersionRange = '[0.1.20]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = '33850F533FA266705EC017778BD45A35E9067CC57860E798139992C3C674CFF7' }
     [pscustomobject]@{ ProductId = 'AceCommander'; Id = 'ATAPUtilities.Database'; PinnedVersion = '0.1.21'; CompatibleVersionRange = '[0.1.21]'; LifecycleCeiling = 'database-stable'; Feed = 'database-stable'; NupkgSha256 = 'PENDING_VERIFIED_0_1_21_DATABASE_STABLE_SHA256' }
   )
@@ -881,6 +882,14 @@ function Get-ApplicationReleaseDatabaseAdmission {
     }
     if ([string]$match[0].NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
       throw 'Database 0.1.46 admission awaits the verified immutable database-experimental package hash.'
+    }
+  }
+  if ($selectedVersion -ceq '0.1.47') {
+    if ($ReleaseVersion -cne '0.1.38') {
+      throw 'Database 0.1.47 requires exact AceCommander 0.1.38.'
+    }
+    if ([string]$match[0].NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+      throw 'Database 0.1.47 admission awaits the verified immutable database-experimental package hash.'
     }
   }
   if ($ProductId -ceq 'AceCommander' -and $selectedVersion -ceq '0.1.37' -and [string]::Equals($ReleaseVersion, '0.1.20', [StringComparison]::Ordinal)) {

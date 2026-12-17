@@ -220,15 +220,15 @@ function Invoke-ApplicationBuildMasterStage {
         throw "AceCommander $ReleaseVersion requires the exact Production database 0.1.43 reference."
       }
     }
-    # V00052 remains pinned for 0.1.29 through 0.1.35. V00053 requires 0.1.36 and V00054 requires 0.1.37.
-    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37')
+    # V00052 remains pinned for 0.1.29 through 0.1.35. V00053 requires 0.1.36 and V00054 requires 0.1.37. V00055 requires 0.1.38.
+    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37', '0.1.38')
     $releaseBase = ($ReleaseVersion -split '[+-]', 2)[0]
     $isCommanderProductionDatabase = $ProductId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
-    if ($isCommanderProductionDatabase -or $DatabasePackagePinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46')) {
-      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+    if ($isCommanderProductionDatabase -or $DatabasePackagePinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46', '0.1.47')) {
+      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.38') { '0.1.47' } elseif ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
       if (-not $isCommanderProductionDatabase -or $ReleaseVersion -cne $releaseBase -or
           $DatabasePackagePinnedVersion -cne $expectedDatabaseVersion) {
-        throw 'AceCommander 0.1.29 through 0.1.35 require database 0.1.44. AceCommander 0.1.36 requires database 0.1.45. AceCommander 0.1.37 requires database 0.1.46. Select exact versions.'
+        throw 'AceCommander 0.1.29 through 0.1.35 require database 0.1.44. AceCommander 0.1.36 requires database 0.1.45. AceCommander 0.1.37 requires database 0.1.46. AceCommander 0.1.38 requires database 0.1.47. Select exact versions.'
       }
       if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
         throw "AceCommander database $expectedDatabaseVersion permits only the Experimental Build route."
@@ -388,7 +388,7 @@ function Invoke-ApplicationBuildMasterStage {
     $publishRoot = [string]$publishResult.publishPath
     $provenancePath = [string]$publishResult.provenancePath
 
-    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44', '0.1.45', '0.1.46')
+    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44', '0.1.45', '0.1.46', '0.1.47')
     $signRelease = {
       # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
       $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
@@ -441,10 +441,11 @@ function Invoke-ApplicationBuildMasterStage {
     $isCommanderDatabase044 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.44'
     $isCommanderDatabase045 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.45'
     $isCommanderDatabase046 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.46'
+    $isCommanderDatabase047 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.47'
     if ($DatabasePackageId -cne $databaseAdmission.Id -or $DatabasePackagePinnedVersion -cne $databaseAdmission.PinnedVersion -or
         ($databaseAdmission.CompatibleVersionRange -and $DatabasePackageCompatibleVersionRange -cne $databaseAdmission.CompatibleVersionRange) -or
         ($databaseAdmission.LifecycleCeiling -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.LifecycleCeiling) -or
-        (-not ($isCommander020 -or $isCommanderDatabase043 -or $isCommanderDatabase044 -or $isCommanderDatabase045 -or $isCommanderDatabase046) -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed)) {
+        (-not ($isCommander020 -or $isCommanderDatabase043 -or $isCommanderDatabase044 -or $isCommanderDatabase045 -or $isCommanderDatabase046 -or $isCommanderDatabase047) -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed)) {
       throw 'Database reference is outside the admitted application release pin.'
     }
     $applicationCeiling = 'Production'
@@ -522,6 +523,15 @@ function Invoke-ApplicationBuildMasterStage {
           $databaseAdmission.Feed -cne 'database-experimental' -or
           [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
         throw 'AceCommander 0.1.37 requires the exact source-adopted Production database 0.1.46 admission.'
+      }
+    } elseif ($isCommanderDatabase047) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.47' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.47]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.38 requires the exact source-adopted Production database 0.1.47 admission.'
       }
     } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {
       if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or $databaseAdmission.PinnedVersion -cne '0.1.19-Sprint.1' -or

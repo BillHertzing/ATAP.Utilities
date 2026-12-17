@@ -203,6 +203,24 @@ function Get-ApplicationReleaseAuthenticodeContract {
   }
 }
 
+function Get-DeveloperInstallerSigningContract {
+  # This WinUI tool has a dedicated build stage and is never part of the Commander/Core bundle.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][ValidatePattern('^0[.]1[.]8$')][string]$ReleaseVersion)
+  $entry = 'Deployment/InstallerRelease/New-DeveloperInstallerPackage.ps1'
+  [pscustomobject]@{
+    ProductId = 'AceOutpost.Installer'
+    ReleaseVersion = $ReleaseVersion
+    PublishEntryPoint = $entry
+    BundleEntryPoint = $entry
+    SignedFileNames = @(
+      'AceETW.dll', 'AceOutpost.Database.dll', 'AceOutpost.Database.Sqlite.dll',
+      'AceOutpost.DeveloperInstaller.dll', 'AceOutpost.DeveloperInstaller.exe',
+      'AceOutpost.Enrolment.Client.dll', 'AceOutpost.Instrumentation.dll'
+    )
+  }
+}
+
 function Get-ApplicationReleaseProductOwner {
   <#
   .SYNOPSIS
@@ -211,14 +229,14 @@ function Get-ApplicationReleaseProductOwner {
     Bill, 2026-12-03 (PKI addendum ProductOwnership-20261203): ATAP Consulting owns AceCommander.
     Bill, 2026-12-13: "sign AceOutpost Core with the Foundation key" (reviewer 03r, option A), so
     AceOutpost is signed by the Foundation leaf from Core 0.1.33, matching the Installer's
-    Foundation-only publisher trust for Core. Every product other than AceCommander is ATAP
+    Foundation-only publisher trust for Core. The standalone Developer Installer also belongs to Consulting. Other products are ATAP
     Foundation's. Case-sensitive: a product id in another case falls to Foundation, but the
     release contract refuses it first.
   #>
   [CmdletBinding()]
   [OutputType([string])]
   param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId)
-  if ($ProductId -ceq 'AceCommander') { return 'Consulting' }
+  if ($ProductId -cin @('AceCommander','AceOutpost.Installer')) { return 'Consulting' }
   return 'Foundation'
 }
 
@@ -299,7 +317,7 @@ function Get-ApplicationReleaseSignerOwners {
   [OutputType([string[]])]
   param([string]$ProductId)
   if (-not [string]::IsNullOrEmpty($ProductId)) {
-    $null = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId
+    if ($ProductId -cne 'AceOutpost.Installer') { $null = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId }
     return @(Get-ApplicationReleaseProductOwner -ProductId $ProductId)
   }
   return @(Get-ApplicationReleaseAuthenticodeProductIds | ForEach-Object { Get-ApplicationReleaseProductOwner -ProductId $_ } | Sort-Object -Unique)

@@ -1,0 +1,13 @@
+# Dedicated Developer Installer package on UTAT022. No feed publication or installation.
+# Sync the plan and pipeline together. The runner and broker come from the same Utilities checkout.
+set $DeveloperInstallerPlans = $PathCombine($BuildToolingSourcePath, src\ATAP.Utilities.BuildTooling.BuildMaster\Plans);
+set $DeveloperInstallerRunner = $PathCombine($DeveloperInstallerPlans, Invoke-DeveloperInstallerBuildMasterStage.ps1);
+set $InstallerBuildId = $BuildMasterId(build);
+
+InedoCore::Exec
+(
+    FileName: C:\Program Files\PowerShell\7\pwsh.exe,
+    Arguments: >>-File "$DeveloperInstallerRunner" -SourcePath "$SourcePath" -SourceCommit "$SourceCommit" -ReleaseVersion "$ReleaseVersion" -BuildMasterBuildId "$InstallerBuildId" -SignToolPath "$SignToolPath" -OutputRoot "$OutputRoot" -CoordinatorFoundationFixture "$CoordinatorFoundationFixture" -Core0131BundleFixture "$Core0131BundleFixture">>,
+    WorkingDirectory: $BuildToolingSourcePath,
+    SuccessExitCode: 0
+);

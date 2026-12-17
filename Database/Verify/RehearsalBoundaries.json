@@ -164,6 +164,12 @@
       "script": "V00053__V6_Ace_Claim_Code_Generation.sql",
       "description": "V6 Ace Claim Code Generation",
       "checksum": -428628516
+    },
+    {
+      "version": "00054",
+      "script": "V00054__V6_Ace_Confirm_License_Metadata.sql",
+      "description": "V6 Ace Confirm License Metadata",
+      "checksum": 1198266095
     }
   ],
   "boundaries": [
@@ -331,6 +337,19 @@
           "sha256": "D6F4B721A516A2E8442D8C6BB5C4D44ADE54EECF3D1A32128DFFA6EA2F033CCC"
         }
       ]
+    },
+    {
+      "version": "00054",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6CL54",
+      "sessionContextKey": "ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ConfirmLicenseMetadata_V00054.sql",
+          "sha256": "FC02C0418FC56572A7891DA7306B001097BAD5292CFEEB518E4143C394B25B42"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
@@ -347,7 +366,8 @@
     "00048",
     "00049",
     "00051",
-    "00052"
+    "00052",
+    "00053"
   ],
   "refusedLineages": [
     {

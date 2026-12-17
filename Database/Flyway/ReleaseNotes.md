@@ -1,5 +1,11 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.46 (2026-12-16)
+
+V00054 restores the device public key digest in registration status while preserving the registration ID.
+Authenticated license confirmation returns the expiry, tier name and tier code for the confirmed license.
+Rehearsals accept the deployed V00053 baseline. No previous migration changes.
+
 ## 0.1.45 (2026-12-16)
 
 V00053 identifies the generation of a device claim code. Register, status and pickup return the same opaque

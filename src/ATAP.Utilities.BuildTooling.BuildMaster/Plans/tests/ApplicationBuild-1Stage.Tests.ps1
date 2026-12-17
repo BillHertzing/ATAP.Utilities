@@ -636,8 +636,8 @@ Describe 'Database bytes are admitted before the immutable application boundary'
     Should -Invoke Set-AuthenticodeFileSignature -Times 1 -Exactly
   }
 
-  It 'verifies Experimental-origin admitted database bytes and nuspec before the <_> signing, bundle, and upload boundaries' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36') {
-    $expectedDatabaseVersion = if ($_ -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+  It 'verifies Experimental-origin admitted database bytes and nuspec before the <_> signing, bundle, and upload boundaries' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37') {
+    $expectedDatabaseVersion = if ($_ -ceq '0.1.37') { '0.1.46' } elseif ($_ -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
     Set-Database044Fixture -Database $expectedDatabaseVersion
     $script:dbCommander044Release = $_
     $actual = Invoke-DatabaseBoundaryFixture
@@ -955,8 +955,8 @@ Describe 'AceCommander release and Experimental database pairing gate (B1)' -Tag
         -DatabasePackageCompatibleVersionRange "[$Database]" -DatabasePackageLifecycleCeiling 'database-production' } | Should -Throw
   }
 
-  It 'admits AceCommander <_> with its exact Production database reference on the Experimental Build route' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36') {
-    $database = if ($_ -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+  It 'admits AceCommander <_> with its exact Production database reference on the Experimental Build route' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37') {
+    $database = if ($_ -ceq '0.1.37') { '0.1.46' } elseif ($_ -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
     Invoke-PairingGate 'AceCommander' $_ $database -DatabasePackageCompatibleVersionRange "[$database]" -DatabasePackageLifecycleCeiling 'database-production' |
       Should -BeExactly 'admitted'
   }
@@ -1047,6 +1047,6 @@ Describe 'AceCommander release and Experimental database pairing gate (B1)' -Tag
   }
 
   It 'verifies the selected database bytes before signing 0.1.28, 0.1.36, 0.1.37, 0.1.43, or 0.1.44' {
-    $script:RunnerText | Should -Match ([regex]::Escape("`$verifyDatabaseBeforeSigning = `$ProductId -ceq 'AceCommander' -and `$DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44', '0.1.45')"))
+    $script:RunnerText | Should -Match ([regex]::Escape("`$verifyDatabaseBeforeSigning = `$ProductId -ceq 'AceCommander' -and `$DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44', '0.1.45', '0.1.46')"))
   }
 }

@@ -127,12 +127,12 @@ function Invoke-ApplicationReleaseStage {
         $databaseAdmission.NupkgSha256 -ine 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2')) {
       throw 'AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 and 0.1.28 require the exact Production database 0.1.43 admission and Experimental origin feed.'
     }
-    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36')
+    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37')
     $releaseBase = $versionMatch.Groups['base'].Value
-    $successorCommander044Or045 = $productId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
-    if ($successorCommander044Or045 -or $databaseAdmission.PinnedVersion -cin @('0.1.44', '0.1.45')) {
-      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
-      if (-not $successorCommander044Or045 -or [string]$context.version -cne $releaseBase -or
+    $productionCommander = $productId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
+    if ($productionCommander -or $databaseAdmission.PinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46')) {
+      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+      if (-not $productionCommander -or [string]$context.version -cne $releaseBase -or
           [string]$context.feedVersion -cne $releaseBase -or $context.ceilingTier -cne 'Production' -or
           [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or
           $databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
@@ -145,7 +145,7 @@ function Invoke-ApplicationReleaseStage {
         throw "AceCommander $releaseBase requires the exact Production database $expectedDatabaseVersion admission and Experimental origin feed."
       }
     }
-    $commander037 = -not ($successorCommander -or $successorCommander043 -or $successorCommander044Or045) -and $productId -ceq 'AceCommander' -and (
+    $commander037 = -not ($successorCommander -or $successorCommander043 -or $productionCommander) -and $productId -ceq 'AceCommander' -and (
       $versionMatch.Groups['base'].Value -ceq '0.1.19' -or $databaseAdmission.PinnedVersion -ceq '0.1.37')
     $experimentalCommander = $commander037 -or ($productId -ceq 'AceCommander' -and (
       $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1' -or
@@ -177,7 +177,7 @@ function Invoke-ApplicationReleaseStage {
     }
     if ($productId -ceq 'AceCommander' -and -not $experimentalCommander) {
       if ($null -eq $contextDatabase -or
-          (-not ($successorCommander -or $successorCommander043 -or $successorCommander044Or045) -and $databaseAdmission.PinnedVersion -cnotin @('0.1.20', '0.1.21')) -or
+          (-not ($successorCommander -or $successorCommander043 -or $productionCommander) -and $databaseAdmission.PinnedVersion -cnotin @('0.1.20', '0.1.21')) -or
           [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z' -or
           [string]$contextDatabase.id -cne $databaseAdmission.Id -or
           [string]$contextDatabase.pinnedVersion -cne $databaseAdmission.PinnedVersion -or

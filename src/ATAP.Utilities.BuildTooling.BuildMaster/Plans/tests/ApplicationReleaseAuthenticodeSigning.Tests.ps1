@@ -116,6 +116,19 @@ Describe 'ApplicationReleaseAuthenticodeSigning boundary (Task 15.196.q, q.1)' {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.45' -ReleaseVersion $_ } |
         Should -Throw '*requires exact AceCommander 0.1.36*'
     }
+    It 'selects the immutable V00054 database 0.1.46 package for exact AceCommander 0.1.37' {
+      $admission = Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.46' -ReleaseVersion '0.1.37'
+      $admission.Id | Should -BeExactly 'ATAPUtilities.Database'
+      $admission.PinnedVersion | Should -BeExactly '0.1.46'
+      $admission.CompatibleVersionRange | Should -BeExactly '[0.1.46]'
+      $admission.LifecycleCeiling | Should -BeExactly 'database-production'
+      $admission.Feed | Should -BeExactly 'database-experimental'
+      $admission.NupkgSha256 | Should -BeExactly '47CA26E2956F45D346B56D2A674ACF91A96FA9D9E282A66BCA790CE6676ACE6B'
+    }
+    It 'refuses database 0.1.46 for Commander version <_>' -ForEach @('', '0.1.36', '0.1.37-pre', '0.1.37+metadata', '0.1.38') {
+      { Get-ApplicationReleaseDatabaseAdmission -ProductId AceCommander -DatabasePackagePinnedVersion '0.1.46' -ReleaseVersion $_ } |
+        Should -Throw '*requires exact AceCommander 0.1.37*'
+    }
     It 'refuses the 0.1.45 database for AceOutpost' {
       { Get-ApplicationReleaseDatabaseAdmission -ProductId AceOutpost -DatabasePackagePinnedVersion '0.1.45' -ReleaseVersion '0.1.36' } |
         Should -Throw '*no admitted release database pin*'

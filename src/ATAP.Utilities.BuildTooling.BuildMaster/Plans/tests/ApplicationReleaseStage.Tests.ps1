@@ -77,7 +77,7 @@ BeforeAll {
   }
   function New-Commander044ContextFixture {
     param([string] $Version = '0.1.32')
-    $database = if ($Version -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+    $database = if ($Version -ceq '0.1.37') { '0.1.46' } elseif ($Version -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
     $fixture = New-ReleaseContextFixture -Version $Version
     $fixture.Context.experimentalFeed = 'releasebundle-experimental'
     $fixture.Context.feedVersion = $Version
@@ -85,7 +85,7 @@ BeforeAll {
     $fixture.Context.databasePackageReference = [ordered]@{
       id = 'ATAPUtilities.Database'; pinnedVersion = $database; compatibleVersionRange = "[$database]"
       lifecycleCeiling = 'database-production'; feed = 'database-experimental'
-      nupkgSha256 = if ($database -ceq '0.1.45') { '79FEB3E2E45C9838E4789D9D08DAD8BB259266E5307EF3362A9D37852826AF04' } else { 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24' }
+      nupkgSha256 = if ($database -ceq '0.1.46') { '47CA26E2956F45D346B56D2A674ACF91A96FA9D9E282A66BCA790CE6676ACE6B' } elseif ($database -ceq '0.1.45') { '79FEB3E2E45C9838E4789D9D08DAD8BB259266E5307EF3362A9D37852826AF04' } else { 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24' }
     }
     Save-FixtureContext $fixture
     $fixture
@@ -606,7 +606,7 @@ Describe 'Commander Production context preparation with database 0.1.44 or 0.1.4
     Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     Should -Invoke Start-Transcript -Times 0 -Exactly
   }
-  It 'admits <_> with its exact database at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36') {
+  It 'admits <_> with its exact database at each tier only after the immediately preceding matching receipt' -ForEach @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37') {
     $fixture = New-Commander044ContextFixture -Version $_
     $tiers = @('Experimental','Development','Integration','QA','Production')
     $runRoot = Join-Path $fixture.Context.evidenceRoot '42'

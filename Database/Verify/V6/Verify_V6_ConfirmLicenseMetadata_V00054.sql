@@ -37,10 +37,10 @@ INSERT @expected VALUES
     (@confirmation, 9, N'LicenseTierCode', N'varchar(16)'),
     (@status, 11, N'DevicePublicKeySha256', N'binary(32)');
 
-IF @VerificationPhase = N'Before'
+/* The same package can be rehearsed on an already migrated clone. Verify its full post-state in both phases. */
+IF @VerificationPhase = N'Before' AND NOT EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [version] = N'00054')
 BEGIN
-    IF EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [version] = N'00054')
-       OR EXISTS (SELECT 1 FROM @expected AS x JOIN @projection AS p ON p.ObjectId = x.ObjectId AND p.Name = x.Name)
+    IF EXISTS (SELECT 1 FROM @expected AS x JOIN @projection AS p ON p.ObjectId = x.ObjectId AND p.Name = x.Name)
        OR (SELECT COUNT(*) FROM @projection WHERE ObjectId = @confirmation) <> 6
        OR (SELECT COUNT(*) FROM @projection WHERE ObjectId = @status) <> 10
         THROW 61857, N'The predecessor already exposes the new projection or has the wrong shape.', 1;
@@ -48,7 +48,7 @@ BEGIN
     RETURN;
 END;
 
-IF NOT EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [version] = N'00054' AND [success] = 1
+IF NOT EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [version] = N'00054' AND [success] = 1 AND [checksum] = 1198266095
                AND [script] = N'V00054__V6_Ace_Confirm_License_Metadata.sql')
    OR EXISTS (SELECT ObjectId, ColumnOrdinal, Name, TypeName FROM @expected
               EXCEPT SELECT ObjectId, ColumnOrdinal, Name, TypeName FROM @projection)
@@ -56,4 +56,4 @@ IF NOT EXISTS (SELECT 1 FROM dbo.flyway_schema_history WHERE [version] = N'00054
    OR (SELECT COUNT(*) FROM @projection WHERE ObjectId = @status) <> 11
     THROW 61858, N'V00054 or its authoritative metadata projection is missing.', 1;
 
-SELECT N'AfterV6CL54' AS [FixturePhase];
+SELECT @VerificationPhase + N'V6CL54' AS [FixturePhase];

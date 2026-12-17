@@ -19,7 +19,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   BeforeEach { Mock Write-PSFMessage {} }
 
   Context 'the committed contract' {
-    It 'is the V6 schemaVersion 2 contract and admits the already-applied V00053 package, ends on the V00054 head and pins each V6 boundary' {
+    It 'is the V6 schemaVersion 2 contract and admits the already-applied V00054 package, ends on the V00054 head and pins each V6 boundary' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql
       $result.PackageId | Should -BeExactly 'ATAPUtilities.Database'
       $result.SourceDatabaseName | Should -BeExactly 'ATAPUtilities'
@@ -31,7 +31,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
       $result.Boundaries[0].NewMigrations.Count | Should -Be 7
       $result.Boundaries[1].Kind | Should -BeExactly 'BeforeAfter'
       $result.Boundaries[1].NewMigrations.Count | Should -Be 3
-      ($result.AdmittedBaselines -join ',') | Should -BeExactly '00034,00037,00040,00041,00042,00043,00044,00045,00047,00048,00049,00051,00052,00053,empty'
+      ($result.AdmittedBaselines -join ',') | Should -BeExactly '00034,00037,00040,00041,00042,00043,00044,00045,00047,00048,00049,00051,00052,00053,00054,empty'
       foreach ($verifier in @($result.Boundaries.Verifiers)) {
         (Get-FileHash -LiteralPath $verifier.Path -Algorithm SHA256).Hash | Should -BeExactly $verifier.Sha256
         $verifier.Path | Should -BeLike ([IO.Path]::GetFullPath((Join-Path $script:repoRoot 'Database/Verify')) + '*')

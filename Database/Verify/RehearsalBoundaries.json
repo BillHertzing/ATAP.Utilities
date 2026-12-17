@@ -347,7 +347,7 @@
         {
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_ConfirmLicenseMetadata_V00054.sql",
-          "sha256": "FC02C0418FC56572A7891DA7306B001097BAD5292CFEEB518E4143C394B25B42"
+          "sha256": "795FDC66A95D967657988EF350F424CF6D23880E2351D23E2887A602743212E8"
         }
       ]
     }
@@ -367,7 +367,8 @@
     "00049",
     "00051",
     "00052",
-    "00053"
+    "00053",
+    "00054"
   ],
   "refusedLineages": [
     {

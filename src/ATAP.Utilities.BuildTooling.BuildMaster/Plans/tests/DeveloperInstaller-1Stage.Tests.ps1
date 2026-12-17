@@ -9,12 +9,16 @@ BeforeAll {
 
 Describe 'Developer Installer release contract' {
   It 'targets the dedicated Experimental build, with no publication, activation or profile suppression' {
-    $pipeline = Get-Content -LiteralPath "$plans/DeveloperInstaller-1Stage.pipeline.json" -Raw | ConvertFrom-Json
-    $pipeline.Stages.Count | Should -Be 1
-    $pipeline.Stages[0].Targets[0].ScriptId | Should -BeExactly 'global::DeveloperInstaller-1Stage.otter'
-    $pipeline.Stages[0].Targets[0].EnvironmentName | Should -BeExactly 'Experimental'
-    $pipeline.Stages[0].AllowMultipleActiveBuilds | Should -BeFalse
-    $plan = Get-Content -LiteralPath "$plans/DeveloperInstaller-1Stage.otter" -Raw
+    $pipeline = Get-Content -LiteralPath "$plans/DeveloperInstaller-2Stage.pipeline.json" -Raw | ConvertFrom-Json
+    ($pipeline.Stages.Name -join ',') | Should -BeExactly 'Prepare,Sign'
+    foreach ($stage in $pipeline.Stages) {
+      $stage.Targets[0].ScriptId | Should -BeExactly 'global::DeveloperInstaller-2Stage.otter'
+      $stage.Targets[0].EnvironmentName | Should -BeExactly 'Experimental'
+      $stage.AllowMultipleActiveBuilds | Should -BeFalse
+      $stage.AutoPromote | Should -BeFalse
+    }
+    $plan = Get-Content -LiteralPath "$plans/DeveloperInstaller-2Stage.otter" -Raw
+    $plan.Contains('-Stage "$PipelineStageName"') | Should -BeTrue
     $plan | Should -Match 'Invoke-DeveloperInstallerBuildMasterStage\.ps1'
     $plan | Should -Match '\$BuildMasterId\(build\)'
     $plan | Should -Not -Match 'NoProfile|ProGet|Decrypt|BoltOn|Install-Service'
@@ -70,6 +74,14 @@ Describe 'Developer Installer release contract' {
 }
 
 Describe 'Developer Installer stage with an isolated publisher and simulated signing' {
+  BeforeAll {
+    function New-SyntheticFullTests {
+      param([string]$Root)
+      $null = New-Item -ItemType Directory -Path "$Root/FullTests"
+      Set-Content -LiteralPath "$Root/FullTests/Receipt.json" -Value 'synthetic receipt'
+      Set-Content -LiteralPath "$Root/FullTests/Installer.trx" -Value 'synthetic trx'
+    }
+  }
   BeforeEach {
     # Only the synthetic publisher writes files. No certificate, build, network or service calls.
     $caseRoot = (New-Item -ItemType Directory -Path "$TestDrive/Case-$((Get-ChildItem -LiteralPath $TestDrive -Directory | Measure-Object).Count)").FullName
@@ -82,6 +94,26 @@ if ($env:ATAP_COORDINATOR_FOUNDATION_FIXTURE -ne 'foundation' -or $env:ATAP_CORE
 }
 $names = (Get-DeveloperInstallerSigningContract -ReleaseVersion $ReleaseVersion).SignedFileNames
 $mutation = Get-Content -LiteralPath "$SourcePath/Mode.txt"
+Add-Content -LiteralPath "$OutputRoot/Modes.txt" -Value $Mode
+if ($Mode -eq 'VerifyTests') {
+  if ($mutation -eq 'Refused') { throw 'Unexpected test coverage or skip list.' }
+  $proof = [pscustomobject]@{
+    Result='Passed'; Passed=1513; Skipped=18; SourceCommit=$SourceCommit; ReleaseVersion=$ReleaseVersion
+    ReceiptPath="$OutputRoot/FullTests/Receipt.json"; TrxPath="$OutputRoot/FullTests/Installer.trx"
+    InventorySha256=(Get-FileHash -LiteralPath "$OutputRoot/Publish.json").Hash
+    TestInventorySha256=(Get-FileHash -LiteralPath "$OutputRoot/Tests.json").Hash
+    TrxSha256=(Get-FileHash -LiteralPath "$OutputRoot/FullTests/Installer.trx").Hash
+  }
+  switch ($mutation) {
+    'Failed' { $proof.Result='Failed' }
+    'Skipped' { $proof.Skipped=19 }
+    'Incomplete' { $proof.Passed=1512 }
+    'WrongTrx' { $proof.TrxSha256='wrong' }
+    'WrongPath' { $proof.TrxPath="$OutputRoot/Installer.trx" }
+    'WrongTests' { $proof.TestInventorySha256='wrong' }
+  }
+  return $proof
+}
 if ($Mode -eq 'Publish') {
   $null = New-Item -ItemType Directory -Path $PublishRoot
   foreach ($name in $names + 'ATAP.Example.dll' + 'file.txt') {
@@ -98,7 +130,13 @@ Get-ChildItem -LiteralPath $PublishRoot -File | ForEach-Object {
 if ($Mode -eq 'Publish') {
   if ($mutation -eq 'Alias') { $names[0]='alias.dll' }
   if ($mutation -eq 'Manifest') { Set-Content -LiteralPath $inventory -Value '[]' }
-  return [pscustomobject]@{SignedFiles=$names;InventoryPath=$inventory}
+  $tests = "$OutputRoot/Tests"
+  $null = New-Item -ItemType Directory -Path $tests
+  $dll = 'AceOutpost.DeveloperInstaller.Verification.Tests.dll'
+  Set-Content -LiteralPath "$tests/$dll" -Value 'synthetic tests'
+  @(@{Path=$dll;Sha256=(Get-FileHash -LiteralPath "$tests/$dll").Hash}) |
+    ConvertTo-Json -AsArray | Set-Content -LiteralPath "$OutputRoot/Tests.json"
+  return [pscustomobject]@{SignedFiles=$names;InventoryPath=$inventory;TestRoot=$tests;TestInventoryPath="$OutputRoot/Tests.json"}
 }
 $archivePath = "$OutputRoot/AceOutpost.Installer-$ReleaseVersion.upack"
 $zip = [IO.Compression.ZipFile]::Open($archivePath,'Create')
@@ -129,6 +167,8 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
     }
     Mock Get-DeveloperInstallerBuildRoot { Join-Path $OutputRoot "Build-$BuildMasterBuildId" }
     Mock Assert-DeveloperInstallerSource {}
+    Mock Assert-DeveloperInstallerExecutable {}
+    $build = "$caseRoot/Build-42"
     Mock Assert-DeveloperInstallerBuildIdentity {}
     Mock Test-ApplicationReleaseSignerAdmitted { $Thumbprint }
     Mock Resolve-ApplicationReleaseSignTool { [pscustomobject]@{ Path='mock' } }
@@ -147,7 +187,18 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
 
   It 'verifies the exact archive and leaves a receipt, with no repeat signing' {
     $before = $env:ATAP_COORDINATOR_FOUNDATION_FIXTURE
-    $result = Invoke-DeveloperInstallerBuildMasterStage @options
+    $prepared = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    $prepared.Result | Should -BeExactly 'Prepared'
+    $prepared.Published.SignedFiles.Count | Should -Be 7
+    "$build/Installer-Prepared.json" | Should -Exist
+    Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
+    Should -Invoke Resolve-ApplicationReleaseSignTool -Exactly -Times 0
+    New-SyntheticFullTests $build
+    $result = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign
+    (Get-Content -LiteralPath "$build/Modes.txt") -join ',' | Should -BeExactly 'Publish,VerifyTests,Package'
+    $result.Proof.FullTests.Passed | Should -Be 1513
+    Should -Invoke Assert-DeveloperInstallerSource -Exactly -Times 2
+    Should -Invoke Assert-DeveloperInstallerExecutable -Exactly -Times 2
     $result.Result | Should -BeExactly 'Verified'
     $result.Signed.Count | Should -Be 7
     $result.Retained.Count | Should -Be 1
@@ -155,12 +206,13 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
     $result.Published | Should -BeFalse
     "$caseRoot/Build-42/Installer-Verification.json" | Should -Exist
     $env:ATAP_COORDINATOR_FOUNDATION_FIXTURE | Should -BeExactly $before
-    { Invoke-DeveloperInstallerBuildMasterStage @options } | Should -Throw '*already exists*'
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare } | Should -Throw '*already exists*'
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw '*already attempted*'
     Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 1
   }
 
   It 'does not touch signing, fixtures or output during preview' {
-    Invoke-DeveloperInstallerBuildMasterStage @options -WhatIf
+    Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare -WhatIf
     "$caseRoot/Build-42" | Should -Not -Exist
     Should -Invoke Test-ApplicationReleaseSignerAdmitted -Exactly -Times 0
     Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
@@ -168,7 +220,7 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
 
   It 'rejects an identity mismatch before signing or creating output' {
     Mock Assert-DeveloperInstallerBuildIdentity { throw 'Wrong service identity' }
-    { Invoke-DeveloperInstallerBuildMasterStage @options } | Should -Throw '*identity*'
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare } | Should -Throw '*identity*'
     "$caseRoot/Build-42" | Should -Not -Exist
     Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
   }
@@ -179,13 +231,69 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
     @{Mutation='Manifest';ErrorText='*Incomplete*inventory*'}
   ) {
     Set-Content -LiteralPath "$source/Mode.txt" -Value $Mutation
-    { Invoke-DeveloperInstallerBuildMasterStage @options } | Should -Throw $ErrorText
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare } | Should -Throw $ErrorText
     Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
+  }
+
+  It 'cannot sign without a prepared build and the full elevated test evidence' {
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw '*prepared build*'
+    $null = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw '*Receipt.json*'
+    (Get-Content -LiteralPath "$build/Modes.txt") | Should -BeExactly 'Publish'
+    Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
+  }
+
+  It 'refuses <Mutation> in the prepared build before any signing' -ForEach @(
+    @{Mutation='Payload';ErrorText='*inventory mismatch*'}
+    @{Mutation='Tests';ErrorText='*inventory mismatch*'}
+    @{Mutation='TestInventory';ErrorText='*TestInventorySha256 mismatch*'}
+    @{Mutation='Inventory';ErrorText='*InventorySha256 mismatch*'}
+    @{Mutation='Source';ErrorText='*build identity mismatch*'}
+    @{Mutation='Build';ErrorText='*build identity mismatch*'}
+    @{Mutation='VersionInfo';ErrorText='*executable mismatch*'}
+  ) {
+    $prepared = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    New-SyntheticFullTests $build
+    switch ($Mutation) {
+      'Payload' { Add-Content -LiteralPath "$build/Publish/file.txt" -Value 'tamper' }
+      'Tests' { Add-Content -LiteralPath "$build/Tests/AceOutpost.DeveloperInstaller.Verification.Tests.dll" -Value 'tamper' }
+      'TestInventory' { Add-Content -LiteralPath $prepared.Published.TestInventoryPath -Value ' ' }
+      'Inventory' { Add-Content -LiteralPath $prepared.Published.InventoryPath -Value ' ' }
+      'Source' { $options.SourceCommit='b'*40 }
+      'Build' {
+        $prepared.BuildMasterBuildId=43
+        $prepared | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$build/Installer-Prepared.json"
+      }
+      'VersionInfo' { Mock Assert-DeveloperInstallerExecutable { throw 'executable mismatch' } }
+    }
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw $ErrorText
+    Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
+    "$build/Installer-Signing.json" | Should -Not -Exist
+  }
+
+  It 'requires matching elevated evidence for <Mutation> before signer admission' -ForEach @(
+    @{Mutation='Refused';ErrorText='*coverage or skip list*'}
+    @{Mutation='Failed';ErrorText='*proof mismatch*'}
+    @{Mutation='Skipped';ErrorText='*proof mismatch*'}
+    @{Mutation='Incomplete';ErrorText='*proof mismatch*'}
+    @{Mutation='WrongTrx';ErrorText='*TRX changed*'}
+    @{Mutation='WrongPath';ErrorText='*proof mismatch*'}
+    @{Mutation='WrongTests';ErrorText='*proof mismatch*'}
+  ) {
+    Set-Content -LiteralPath "$source/Mode.txt" -Value $Mutation
+    $null = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    New-SyntheticFullTests $build
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw $ErrorText
+    Should -Invoke Test-ApplicationReleaseSignerAdmitted -Exactly -Times 0
+    Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
+    "$build/Installer-Signing.json" | Should -Not -Exist
   }
 
   It 'rejects an invalid retained signature before signing and preserves the published tree' {
     Mock Assert-ApplicationReleaseSignedFile { throw 'Invalid retained signature' }
-    { Invoke-DeveloperInstallerBuildMasterStage @options } | Should -Throw '*Invalid retained signature*'
+    $null = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    New-SyntheticFullTests $build
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw '*Invalid retained signature*'
     "$caseRoot/Build-42/Publish" | Should -Exist
     "$caseRoot/Build-42/Installer-Verification.json" | Should -Not -Exist
     Should -Invoke Invoke-ApplicationReleaseSignTool -Exactly -Times 0
@@ -193,7 +301,10 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
 
   It 'rejects partial signing and preserves the failed tree' {
     Mock Invoke-ApplicationReleaseSignTool { [pscustomobject]@{SignedCount=6} }
-    { Invoke-DeveloperInstallerBuildMasterStage @options } | Should -Throw '*Incomplete*signing*'
+    $null = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    New-SyntheticFullTests $build
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw '*Incomplete*signing*'
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw '*already attempted*'
     "$caseRoot/Build-42/Publish" | Should -Exist
     "$caseRoot/Build-42/Installer-Verification.json" | Should -Not -Exist
   }
@@ -209,7 +320,9 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
   ) {
     $before = $env:ATAP_CORE_0131_BUNDLE_FIXTURE
     Set-Content -LiteralPath "$source/Mode.txt" -Value $Mutation
-    { Invoke-DeveloperInstallerBuildMasterStage @options } | Should -Throw $ErrorText
+    $null = Invoke-DeveloperInstallerBuildMasterStage @options -Stage Prepare
+    New-SyntheticFullTests $build
+    { Invoke-DeveloperInstallerBuildMasterStage @options -Stage Sign } | Should -Throw $ErrorText
     "$caseRoot/Build-42/Installer-Verification.json" | Should -Not -Exist
     $env:ATAP_CORE_0131_BUNDLE_FIXTURE | Should -BeExactly $before
   }

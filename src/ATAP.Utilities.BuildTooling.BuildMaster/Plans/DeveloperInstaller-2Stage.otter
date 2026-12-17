@@ -1,0 +1,13 @@
+# Sync this plan and the two-stage pipeline together. Sign always uses the Prepare build ID.
+# Run the full elevated test suite separately before advancing this build to Sign.
+set $DeveloperInstallerPlans = $PathCombine($BuildToolingSourcePath, src\ATAP.Utilities.BuildTooling.BuildMaster\Plans);
+set $DeveloperInstallerRunner = $PathCombine($DeveloperInstallerPlans, Invoke-DeveloperInstallerBuildMasterStage.ps1);
+set $InstallerBuildId = $BuildMasterId(build);
+
+InedoCore::Exec
+(
+    FileName: C:\Program Files\PowerShell\7\pwsh.exe,
+    Arguments: >>-NonInteractive -File "$DeveloperInstallerRunner" -Stage "$PipelineStageName" -SourcePath "$SourcePath" -SourceCommit "$SourceCommit" -ReleaseVersion "$ReleaseVersion" -BuildMasterBuildId "$InstallerBuildId" -SignToolPath "$SignToolPath" -OutputRoot "$OutputRoot" -CoordinatorFoundationFixture "$CoordinatorFoundationFixture" -Core0131BundleFixture "$Core0131BundleFixture">>,
+    WorkingDirectory: $BuildToolingSourcePath,
+    SuccessExitCode: 0
+);

@@ -15,7 +15,8 @@ function Get-DeveloperInstallerInventory {
   [CmdletBinding()]
   param(
     [Parameter(Mandatory)][string]$PublishRoot,
-    [string]$InventoryPath
+    [string]$InventoryPath,
+    [switch]$TestTree
   )
 
   $files = @{}
@@ -29,7 +30,13 @@ function Get-DeveloperInstallerInventory {
     $relative = [IO.Path]::GetRelativePath($PublishRoot, $item.FullName).Replace('\', '/')
     $files.Add($relative, (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash)
   }
-  Assert-DeveloperInstallerSignedSet -Names @($files.Keys | Where-Object { $_ -match '(^|/)Ace[^/]*\.(dll|exe)$' })
+  if ($TestTree) {
+    if ($files.Keys -cnotcontains 'AceOutpost.DeveloperInstaller.Verification.Tests.dll') {
+      throw 'Compiled Developer Installer verification tests are missing.'
+    }
+  } else {
+    Assert-DeveloperInstallerSignedSet -Names @($files.Keys | Where-Object { $_ -match '(^|/)Ace[^/]*\.(dll|exe)$' })
+  }
   if ($InventoryPath) {
     $entries = @(Get-Content -LiteralPath $InventoryPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
     $seen = @{}
@@ -43,6 +50,52 @@ function Get-DeveloperInstallerInventory {
     if ($seen.Count -ne $files.Count) { throw 'Incomplete Developer Installer inventory.' }
   }
   return $files
+}
+
+function Assert-DeveloperInstallerExecutable {
+  [CmdletBinding()]
+  param([string]$PublishRoot, [string]$SourceCommit, [string]$ReleaseVersion)
+
+  $version = (Get-Item -LiteralPath "$PublishRoot/AceOutpost.DeveloperInstaller.exe" -ErrorAction Stop).VersionInfo.ProductVersion
+  if (!$version -or !$version.StartsWith("$ReleaseVersion.") -or !$version.Contains($SourceCommit.Substring(0,10))) {
+    throw 'Prepared executable does not identify the frozen installer release.'
+  }
+}
+
+function Assert-DeveloperInstallerBuildPath {
+  [CmdletBinding()]
+  param([string]$BuildRoot, [Parameter(Mandatory)][string]$Path)
+
+  $full = [IO.Path]::GetFullPath($Path)
+  if (![IO.Path]::IsPathFullyQualified($Path) -or !$full.StartsWith("$BuildRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Expected a path beneath the current installer build root.'
+  }
+  while ($full -ine $BuildRoot) {
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked installer evidence is not allowed.' }
+    $full = [IO.Path]::GetDirectoryName($full)
+  }
+}
+
+function Get-DeveloperInstallerPreparedInputs {
+  [CmdletBinding()]
+  param([string]$BuildRoot, [string]$SourceCommit, [string]$ReleaseVersion, [pscustomobject]$Published)
+
+  $publishRoot = Join-Path $BuildRoot 'Publish'
+  Assert-DeveloperInstallerSignedSet -Names $Published.SignedFiles
+  foreach ($file in $Published.InventoryPath, $Published.TestRoot, $Published.TestInventoryPath) {
+    Assert-DeveloperInstallerBuildPath -BuildRoot $BuildRoot -Path $file
+  }
+  $payload = Get-DeveloperInstallerInventory -PublishRoot $publishRoot -InventoryPath $Published.InventoryPath
+  $tests = Get-DeveloperInstallerInventory -PublishRoot $Published.TestRoot -InventoryPath $Published.TestInventoryPath -TestTree
+  Assert-DeveloperInstallerExecutable -PublishRoot $publishRoot -SourceCommit $SourceCommit -ReleaseVersion $ReleaseVersion
+  [pscustomobject]@{
+    InventorySha256 = (Get-FileHash -LiteralPath $Published.InventoryPath).Hash
+    TestInventorySha256 = (Get-FileHash -LiteralPath $Published.TestInventoryPath).Hash
+    ExecutableSha256 = $payload['AceOutpost.DeveloperInstaller.exe']
+    TestAssemblySha256 = $tests['AceOutpost.DeveloperInstaller.Verification.Tests.dll']
+    Files = $payload
+  }
 }
 
 function Test-DeveloperInstallerRetainedSignatures {

@@ -170,6 +170,12 @@
       "script": "V00054__V6_Ace_Confirm_License_Metadata.sql",
       "description": "V6 Ace Confirm License Metadata",
       "checksum": 1198266095
+    },
+    {
+      "version": "00055",
+      "script": "V00055__V6_Ace_License_Authority.sql",
+      "description": "V6 Ace License Authority",
+      "checksum": -1094406424
     }
   ],
   "boundaries": [
@@ -348,6 +354,19 @@
           "role": "BeforeAfter",
           "path": "V6/Verify_V6_ConfirmLicenseMetadata_V00054.sql",
           "sha256": "795FDC66A95D967657988EF350F424CF6D23880E2351D23E2887A602743212E8"
+        }
+      ]
+    },
+    {
+      "version": "00055",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6LA55",
+      "sessionContextKey": "ATAP.V6LicenseAuthority55.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_LicenseAuthority_V00055.sql",
+          "sha256": "E3A531D69649FAE360AF354C78ED9C90BC5257BE9895D465599385B1130A0F20"
         }
       ]
     }

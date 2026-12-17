@@ -1,5 +1,11 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.47 (2026-12-16)
+
+V00055 removes host designation as a license requirement across all tiers.
+Only organization Owners and Administrators may issue licenses or renew them.
+Rehearsals accept the deployed V00054 baseline. No previous migration changes.
+
 ## 0.1.46 (2026-12-16)
 
 V00054 restores the device public key digest in registration status while preserving the registration ID.

@@ -65,6 +65,9 @@ public sealed class CapturePipelineTests : IDisposable
         unit.Response!.Payload.BodyBytes.Should().BeNull();
         unit.Request.Payload.HeaderMetadataJson.Should().BeNull("no headers are stored");
         unit.Attempt.ProviderStatusCode.Should().Be(200);
+        unit.Attempt.AttemptId.Should().NotBeEmpty();
+        unit.Attempt.Ordinal.Should().Be(0);
+        unit.Tags.Should().BeEmpty();
         unit.Usage.AvailabilityCode.Should().Be("Complete");
         unit.Metrics.Should().ContainSingle(metric => metric.MetricCode == "total_tokens");
     }

@@ -191,9 +191,16 @@ internal sealed class AiProxyOutboxRelay(
         };
         var terminal = status.State is BoltOnUploadState.Acknowledged or BoltOnUploadState.RefusedFinal;
         var nextCheck = status.NextAttemptAtUtc is { } next && next > now + PollInterval ? next : now + PollInterval;
+        // AISupervisorUpload.AttemptCount mirrors Core's last observed upload reservation count.
+        // Delayed polls can skip reservations. Polling never creates another provider attempt.
+        var uploadAttemptCount = status.AttemptCount;
         var recorded = await WriteStatusAsync(db, row, state, refusal,
             status.State == BoltOnUploadState.Acknowledged ? status.ReceiptAtUtc : null,
-            status.AttemptCount, status.LastAttemptAtUtc, terminal ? now : nextCheck, token).ConfigureAwait(false);
+            uploadAttemptCount, status.LastAttemptAtUtc, terminal ? now : nextCheck, token).ConfigureAwait(false);
+        if (recorded == 1 && state != row.State)
+        {
+            logger.LogDebug("AI Proxy delivery state {UploadState}. Upload attempts {UploadAttemptCount}.", state, uploadAttemptCount);
+        }
         if (terminal && recorded == 1)
         {
             await ReleaseAsync(db, row, now, token).ConfigureAwait(false);
@@ -217,14 +224,14 @@ internal sealed class AiProxyOutboxRelay(
     }
 
     private static Task<int> WriteStatusAsync(DbConnection db, ReleaseRow row, string state, string? reason,
-        DateTimeOffset? receipt, int attempts, DateTimeOffset? last, DateTimeOffset? due, CancellationToken token) =>
+        DateTimeOffset? receipt, int uploadAttemptCount, DateTimeOffset? last, DateTimeOffset? due, CancellationToken token) =>
         ExecuteAsync(db, """
             UPDATE main.AISupervisorUpload SET StateCode = $state, RefusalCode = $reason,
-                ReceiptAtUtc = $receipt, AttemptCount = $attempts, LastAttemptAtUtc = $last, NextAttemptAtUtc = $due
+                ReceiptAtUtc = $receipt, AttemptCount = $uploadAttemptCount, LastAttemptAtUtc = $last, NextAttemptAtUtc = $due
             WHERE ExchangeId = $id AND IdempotencyKey = $key AND PayloadSha256 = $digest
               AND StateCode NOT IN ('Acknowledged', 'RefusedFinal', 'EnqueueRefused')
             """, token, ("$state", state), ("$reason", reason), ("$receipt", Timestamp(receipt)),
-            ("$attempts", attempts), ("$last", Timestamp(last)), ("$due", Timestamp(due)),
+            ("$uploadAttemptCount", uploadAttemptCount), ("$last", Timestamp(last)), ("$due", Timestamp(due)),
             ("$id", row.Id.ToString("D")), ("$key", row.Key.ToString("D")), ("$digest", row.Digest));
 
     private static Task<int> DeferAsync(DbConnection db, ReleaseRow row, DateTimeOffset due, CancellationToken token) =>

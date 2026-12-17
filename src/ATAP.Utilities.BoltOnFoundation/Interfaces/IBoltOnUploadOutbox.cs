@@ -132,8 +132,11 @@ public enum BoltOnUploadState
 /// <summary>The status of one batch.</summary>
 /// <param name="IdempotencyKey">The batch's key.</param>
 /// <param name="State">The batch's state.</param>
-/// <param name="AttemptCount">How many times the host has sent it.</param>
-/// <param name="LastAttemptAtUtc">When the host last sent it.</param>
+/// <param name="AttemptCount">
+/// Core's upload reservations for this key. The first reservation counts as one before delivery
+/// is known. A retry increases this count while preserving provider attempts in the payload.
+/// </param>
+/// <param name="LastAttemptAtUtc">When the host most recently reserved this upload for sending.</param>
 /// <param name="ReceiptAtUtc">When Ace Commander received it, for <see cref="BoltOnUploadState.Acknowledged"/>.</param>
 /// <param name="ReasonCode">The refusal code for the refused states; never payload text.</param>
 /// <param name="NextAttemptAtUtc">When the host will next send it, if it is waiting to retry.</param>

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -65,6 +66,49 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
     }
 
     [Fact]
+    public void UploadStatus_LegacyAttemptCountStillDeserializes()
+    {
+        const string json = """
+            {"idempotencyKey":"10000000-0000-0000-0000-000000000250","state":2,"attemptCount":3,
+             "lastAttemptAtUtc":null,"receiptAtUtc":null,"reasonCode":null,"nextAttemptAtUtc":null}
+            """;
+        var status = JsonSerializer.Deserialize<BoltOnUploadStatus>(json, JsonSerializerOptions.Web)!;
+        status.AttemptCount.Should().Be(3);
+        status.State.Should().Be(BoltOnUploadState.Sent);
+        JsonSerializer.SerializeToElement(status, JsonSerializerOptions.Web).GetProperty("attemptCount").GetInt32().Should().Be(3);
+    }
+
+    [Fact]
+    public async Task DelayedPoll_CopiesCoreUploadReservationsWithoutMultiplyingProviderAttempts()
+    {
+        var host = new FixtureOutbox();
+        var factory = new ScratchFactory(scratch);
+        await CaptureAsync(factory);
+        await NewRelay(factory, host).ReconcileAsync(default);
+        Read("SELECT AttemptCount FROM AISupervisorUpload").Should().Be(0L);
+
+        host.State = BoltOnUploadState.RefusedRetryable;
+        time.Advance(TimeSpan.FromSeconds(6));
+        await NewRelay(factory, host).ReconcileAsync(default);
+        Read("SELECT AttemptCount FROM AISupervisorUpload").Should().Be(1L);
+        Read("SELECT COUNT(*) FROM AISupervisorUpload WHERE ReceiptAtUtc IS NOT NULL").Should().Be(0L);
+
+        // Core makes two more reservations before the next poll. The relay must copy three directly.
+        host.UploadAttemptCount = 3;
+        host.State = BoltOnUploadState.Acknowledged;
+        await NewRelay(factory, host).ReconcileAsync(default);
+        Read("SELECT AttemptCount FROM AISupervisorUpload").Should().Be(1L);
+        time.Advance(TimeSpan.FromSeconds(6));
+        await NewRelay(factory, host).ReconcileAsync(default);
+
+        Read("SELECT AttemptCount FROM AISupervisorUpload WHERE ReleasedAtUtc IS NOT NULL").Should().Be(3L);
+        Read("SELECT COUNT(*) FROM AISupervisorExchange").Should().Be(1L);
+        Read("SELECT COUNT(DISTINCT AttemptId) FROM AISupervisorAttempt").Should().Be(1L);
+        host.Batches.Should().ContainSingle();
+        host.ReleaseCalls.Should().Be(1);
+    }
+
+    [Fact]
     public async Task CanceledAfterCoreCommit_RestartUsesTheSameKeyAndBytes()
     {
         using var stop = new CancellationTokenSource();
@@ -82,6 +126,17 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
         host.Batches.Should().HaveCount(2);
         host.Batches[1].IdempotencyKey.Should().Be(host.Batches[0].IdempotencyKey);
         host.Batches[1].Payload.ToArray().Should().Equal(host.Batches[0].Payload.ToArray());
+        var providerAttemptId = Guid.Parse(Assert.IsType<string>(Read("SELECT AttemptId FROM AISupervisorAttempt")));
+        foreach (var batch in host.Batches)
+        {
+            using var document = JsonDocument.Parse(batch.Payload);
+            var exchange = document.RootElement;
+            exchange.GetProperty("exchangeId").GetGuid().Should().Be(host.Batches[0].RowId);
+            exchange.GetProperty("tags").GetArrayLength().Should().Be(0);
+            var attempt = Assert.Single(exchange.GetProperty("attempts").EnumerateArray());
+            attempt.GetProperty("attemptId").GetGuid().Should().Be(providerAttemptId);
+            attempt.GetProperty("attemptOrdinal").GetInt32().Should().Be(0);
+        }
         Read("SELECT StateCode FROM AISupervisorUpload").Should().Be("Pending");
     }
 
@@ -258,6 +313,7 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
         internal Action? AfterFirstCommit { get; init; }
         internal Action? BeforeRelease { get; set; }
         internal BoltOnUploadState State { get; set; } = BoltOnUploadState.Pending;
+        internal int UploadAttemptCount { get; set; } = 1;
 
         public ValueTask<BoltOnUploadEnqueueResult> EnqueueAsync(BoltOnUploadBatch batch, CancellationToken token)
         {
@@ -287,7 +343,7 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
         {
             var key = Assert.Single(keys);
             return new(new[] { new BoltOnUploadStatus(WrongStatusKey ? Guid.NewGuid() : key,
-                durable is null ? BoltOnUploadState.NotFound : State, 1, Now,
+                durable is null ? BoltOnUploadState.NotFound : State, UploadAttemptCount, Now,
                 State == BoltOnUploadState.Acknowledged ? Now : null, null, null) });
         }
 

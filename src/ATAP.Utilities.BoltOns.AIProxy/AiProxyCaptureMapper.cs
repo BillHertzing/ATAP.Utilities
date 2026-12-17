@@ -5,7 +5,8 @@ using System.Linq;
 namespace ATAP.Utilities.BoltOns.AIProxy;
 
 /// <summary>
-/// Maps one completed observation to one capture unit: a new exchange with a single attempt (ordinal 0). The prompt is
+/// Maps one completed observation to a new exchange with one provider attempt and empty exchange tags.
+/// AttemptOrdinal orders provider calls from zero within the exchange. The prompt is
 /// the SanitizerV1 result of the last user turn; request and response rows record only capture status and byte counts. No
 /// headers are stored. Only catalog metric codes are kept, at most 36, so a usage row never breaks the metric foreign key.
 /// </summary>
@@ -58,7 +59,7 @@ internal static class AiProxyCaptureMapper
             exchangeId.ToString("D"),
             Bounded($"{observed.Route.TrafficClass}:{observed.Route.PathFamily}", 128) ?? "unknown",
             settings.ConsentVersion!, started, recordedAtUtc, settings.DeviceInstallationId, null);
-        var attempt = new ProxyCaptureAttempt(newId(), 0, "Completed",
+        var providerAttempt = new ProxyCaptureAttempt(newId(), 0, "Completed",
             observed.StatusCode is >= 100 and <= 599 ? observed.StatusCode : null, started, completed,
             observed.Response.ObservedBytes, observed.Response.Messages.Count);
 
@@ -80,7 +81,7 @@ internal static class AiProxyCaptureMapper
         var response = new ProxyCaptureResponse(
             Payload(observed.Protocol, observed.Response, completed),
             observed.StatusCode is >= 100 and <= 599 ? observed.StatusCode : null, null);
-        return new ProxyCaptureUnit(exchange, attempt,
+        return new ProxyCaptureUnit(exchange, providerAttempt,
             prompt is null ? null : new ProxyCapturePrompt(prompt.Text, prompt.ClassificationCode, recordedAtUtc),
             [], request, response, usage, metrics);
     }

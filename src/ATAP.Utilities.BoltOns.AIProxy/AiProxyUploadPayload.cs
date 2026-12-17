@@ -124,7 +124,9 @@ internal static class AiProxyUploadPayload
             json.EndArray();
         }
 
-        var attempts = new List<string>();
+        // AttemptId is the primary key. Selecting it from this single table gives distinct
+        // provider attempts for the exchange in zero-based AttemptOrdinal order.
+        var providerAttemptIds = new List<string>();
         await using (var command = Command(connection, """
             SELECT AttemptId FROM main.AISupervisorAttempt WHERE ExchangeId = $p0 ORDER BY AttemptOrdinal
             """, id))
@@ -132,17 +134,18 @@ internal static class AiProxyUploadPayload
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                attempts.Add(reader.GetString(0));
+                providerAttemptIds.Add(reader.GetString(0));
             }
         }
 
-        if (attempts.Count > MaximumAttempts)
+        var providerAttemptCount = providerAttemptIds.Count;
+        if (providerAttemptCount > MaximumAttempts)
         {
             throw new AiProxyUploadLimitException("TooManyAttempts");
         }
 
         json.Property("attempts").BeginArray();
-        foreach (var attemptId in attempts)
+        foreach (var attemptId in providerAttemptIds)
         {
             await WriteAttemptAsync(connection, json, attemptId, cancellationToken).ConfigureAwait(false);
         }
@@ -173,7 +176,7 @@ internal static class AiProxyUploadPayload
         {
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                throw new InvalidDataException("An attempt to upload has no usage row.");
+                throw new InvalidDataException("A provider attempt has no usage row.");
             }
 
             json.BeginObject();

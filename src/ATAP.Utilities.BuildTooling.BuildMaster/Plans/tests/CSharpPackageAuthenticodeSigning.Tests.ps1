@@ -3,8 +3,19 @@ BeforeAll {
   $script:RepoRoot = Resolve-Path -LiteralPath (Join-Path $script:PlansPath '..\..\..')
   $script:HelperPath = Join-Path $script:PlansPath 'CSharpPackageAuthenticodeSigning.ps1'
   $script:RunnerPath = Join-Path $script:PlansPath 'Invoke-CSharpPackageBuildMasterStage.ps1'
-  $script:ApprovalPath = Join-Path $script:RepoRoot '_generated/Sprint0015/Task15.182/F03/hitl-signing-approval.json'
+  $script:SyntheticFixturePath = Join-Path $PSScriptRoot 'fixtures/CSharpPackageAuthenticodeSyntheticFixture.json'
   . $script:HelperPath
+
+  # The checked-in fixture is deliberately denied by the real approval parser.
+  # Only disposable TestDrive copies exercise the parser's positive cases.
+  $syntheticApproval = Get-Content -LiteralPath $script:SyntheticFixturePath -Raw | ConvertFrom-Json -Depth 20
+  if ($syntheticApproval.decision -cne 'SyntheticFixture' -or $syntheticApproval.privateKeyUseApproved -ne $false) {
+    throw 'The checked-in synthetic signing fixture must deny authorization.'
+  }
+  $syntheticApproval.decision = 'Approved'
+  $syntheticApproval.privateKeyUseApproved = $true
+  $script:ApprovalPath = Join-Path $TestDrive 'synthetic-parser-approval.json'
+  $syntheticApproval | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $script:ApprovalPath -Encoding utf8NoBOM
 
   function New-Task15189ApprovalFile {
     param(
@@ -79,6 +90,14 @@ BeforeAll {
   }
 }
 
+# Fail closed on unexpected real signer, certificate, or tool access in every case.
+# The signature-verification Describe supplies its own synthetic result mocks.
+BeforeAll {
+  Mock Get-CSharpPackageAuthenticodeCertificate { throw 'Real certificate access is forbidden in this offline suite' }
+  Mock Invoke-CSharpPackageAuthenticodeProcess { throw 'Real signing-tool access is forbidden in this offline suite' }
+  Mock Get-CSharpPackageAuthenticodeSignatureRecord { throw 'Real signature inspection is forbidden in this offline suite' }
+  Mock Assert-CSharpPackageAuthenticodeExecutionBoundary { throw 'Live signing execution is forbidden in this offline suite' }
+}
 Describe 'Triple-stream exact 48-package/122-asset signing contract' {
   It 'binds exactly 48 packages and the 122 actually evaluated shipping DLL assets' {
     $release = Get-CSharpPackageAuthenticodeReleaseContract
@@ -197,9 +216,12 @@ Describe 'Triple-stream exact 48-package/122-asset signing contract' {
 }
 
 Describe 'Task 15.182.F03 machine-readable HITL boundary' {
-  It 'accepts the named Foundation approval record without accessing a certificate or signing tool' {
+  It 'rejects the checked-in fixture and accepts a disposable Foundation parser record without certificate or signing-tool access' {
     Mock Get-CSharpPackageAuthenticodeCertificate { throw 'certificate access is forbidden in this test' }
     Mock Invoke-CSharpPackageAuthenticodeProcess { throw 'signing-tool access is forbidden in this test' }
+
+    { Get-CSharpPackageAuthenticodeApproval -ApprovalPath $script:SyntheticFixturePath } |
+      Should -Throw '*private-key use is denied*'
 
     $approval = Get-CSharpPackageAuthenticodeApproval -ApprovalPath $script:ApprovalPath
 

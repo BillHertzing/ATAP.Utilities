@@ -205,8 +205,10 @@ function Get-ApplicationReleaseAuthenticodeContract {
 
 function Get-DeveloperInstallerSigningContract {
   # This WinUI tool has a dedicated build stage and is never part of the Commander/Core bundle.
+  # One release version at a time: 0.1.8 is built, signed and published (builds 21771/21772), so only 0.1.9 is
+  # admitted (CL-D18-28). \A and \z anchor the whole string: '$' would also accept a trailing newline.
   [CmdletBinding()]
-  param([Parameter(Mandatory)][ValidatePattern('^0[.]1[.]8$')][string]$ReleaseVersion)
+  param([Parameter(Mandatory)][ValidatePattern('\A0[.]1[.]9\z')][string]$ReleaseVersion)
   $entry = 'Deployment/InstallerRelease/New-DeveloperInstallerPackage.ps1'
   [pscustomobject]@{
     ProductId = 'AceOutpost.Installer'

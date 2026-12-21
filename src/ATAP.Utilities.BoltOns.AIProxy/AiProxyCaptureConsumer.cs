@@ -19,7 +19,8 @@ internal sealed class AiProxyCaptureConsumer(
     AiProxyCaptureSettings settings,
     ILogger logger,
     TimeProvider? time = null,
-    Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null)
+    Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null,
+    AiProxyCaptureDiagnostics? diagnostics = null)
 {
     internal static readonly EventId CaptureFailedEvent = new(42112, "AceOutpostProxyCaptureFailed");
 
@@ -55,10 +56,12 @@ internal sealed class AiProxyCaptureConsumer(
             if (result == ProxyCaptureWriteResult.Captured)
             {
                 Interlocked.Increment(ref captured);
+                diagnostics?.Record(observed.Route, observed.Protocol, AiProxyCaptureEvent.StoreWritten);
                 return;
             }
 
             Interlocked.Increment(ref failed);
+            diagnostics?.Record(observed.Route, observed.Protocol, AiProxyCaptureEvent.StoreRefused);
             logger.LogWarning(CaptureFailedEvent, "AI Proxy capture was not stored: {Result}", result);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -68,6 +71,7 @@ internal sealed class AiProxyCaptureConsumer(
         catch (Exception exception)
         {
             Interlocked.Increment(ref failed);
+            diagnostics?.Record(observed.Route, observed.Protocol, AiProxyCaptureEvent.StoreFailed);
             logger.LogWarning(CaptureFailedEvent, "AI Proxy capture was not stored: {ErrorType}", exception.GetType().Name);
         }
     }

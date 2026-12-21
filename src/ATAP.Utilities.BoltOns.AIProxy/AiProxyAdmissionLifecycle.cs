@@ -20,7 +20,7 @@ internal sealed class AiProxyAdmissionLifecycle(
     IBoltOnUploadOutbox? outbox,
     TimeProvider clock) : IBoltOnLifecycle, IAsyncDisposable
 {
-    // Capture bounds: per-session body bytes, concurrent observed sessions and queued completed exchanges.
+    // Capture bounds: HTTP body or WebSocket exchange bytes, concurrent observed sessions and queued exchanges.
     internal const int CaptureMaximumBytes = 1024 * 1024;
     internal const int CaptureMaximumSessions = 64;
     internal const int CaptureQueueCapacity = 256;
@@ -32,6 +32,7 @@ internal sealed class AiProxyAdmissionLifecycle(
     private Task? captureLoop;
     private Task? uploadLoop;
     private CancellationTokenSource? captureStop;
+    private AiProxyCaptureDiagnostics? captureDiagnostics;
 
     internal static readonly EventId GateEvent = new(42110, "AceOutpostProxyAdmission");
     internal static readonly EventId ReadyEvent = new(42111, "AceOutpostProxyListenerReady");
@@ -94,9 +95,13 @@ internal sealed class AiProxyAdmissionLifecycle(
                 throw new InvalidOperationException("The AI Proxy protected admission checks failed.");
             }
 
-            var observer = IsCaptureActive
-                ? new AiProxyCaptureObserver(CaptureMaximumBytes, CaptureMaximumSessions, CaptureQueueCapacity, static (_, _) => true)
-                : null;
+            AiProxyCaptureObserver? observer = null;
+            if (IsCaptureActive)
+            {
+                captureDiagnostics = new AiProxyCaptureDiagnostics(logger, clock);
+                observer = new AiProxyCaptureObserver(CaptureMaximumBytes, CaptureMaximumSessions,
+                    CaptureQueueCapacity, static (_, _) => true, captureDiagnostics);
+            }
             if (!IsCaptureActive && capture.Enabled)
             {
                 logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is configured but inactive: {Reason}",
@@ -120,7 +125,7 @@ internal sealed class AiProxyAdmissionLifecycle(
                 {
                     captureStop = new CancellationTokenSource();
                     var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger, clock,
-                        validatedStore.ValidateCaptureConnectionAsync);
+                        validatedStore.ValidateCaptureConnectionAsync, captureDiagnostics);
                     var token = captureStop.Token;
                     captureLoop = Task.Run(() => consumer.RunAsync(token), CancellationToken.None);
                     var upload = new AiProxyOutboxRelay(connectionFactory, outbox!, capture, logger, clock);
@@ -147,6 +152,8 @@ internal sealed class AiProxyAdmissionLifecycle(
                 catch { /* Keep potentially sensitive native diagnostics out of the optional startup exception. */ }
             }
 
+            captureDiagnostics?.Dispose();
+            captureDiagnostics = null;
             throw new InvalidOperationException("The AI Proxy did not reach protected listener readiness.");
         }
     }
@@ -172,6 +179,8 @@ internal sealed class AiProxyAdmissionLifecycle(
         }
         finally
         {
+            captureDiagnostics?.Dispose();
+            captureDiagnostics = null;
             shutdown.Dispose();
         }
     }

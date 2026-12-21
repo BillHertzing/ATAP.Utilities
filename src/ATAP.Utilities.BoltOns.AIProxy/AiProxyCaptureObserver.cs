@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Threading.Channels;
 using Titanium.Web.Proxy;
 using Titanium.Web.Proxy.EventArguments;
@@ -32,10 +32,11 @@ internal sealed class AiProxyCaptureObserver
     private readonly Func<string, ProxyRouteMatch, bool> allows;
     private readonly int maximumBytes;
     private readonly int maximumSessions;
+    private readonly AiProxyCaptureDiagnostics? diagnostics;
     private bool stopped;
 
     internal AiProxyCaptureObserver(int maximumBytes, int maximumSessions, int queueCapacity,
-        Func<string, ProxyRouteMatch, bool> allows)
+        Func<string, ProxyRouteMatch, bool> allows, AiProxyCaptureDiagnostics? diagnostics = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSessions);
@@ -43,6 +44,7 @@ internal sealed class AiProxyCaptureObserver
         this.maximumBytes = maximumBytes;
         this.maximumSessions = maximumSessions;
         this.allows = allows;
+        this.diagnostics = diagnostics;
         completed = Channel.CreateBounded<ProxyObservedConversation>(new BoundedChannelOptions(queueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -58,36 +60,41 @@ internal sealed class AiProxyCaptureObserver
     {
         lock (gate)
         {
-            if (stopped || route.TrafficClass != "Conversation" || sessions.ContainsKey(session))
+            if (stopped || sessions.ContainsKey(session))
             {
                 return;
             }
 
             try
             {
-                if (!allows(harness, route))
-                {
-                    return;
-                }
-
-                if (sessions.Count >= maximumSessions)
-                {
-                    Dropped++;
-                    return;
-                }
-
                 var request = session.HttpClient.Request;
                 bool websocket = request.UpgradeToWebSocket;
                 bool h2 = request.HttpVersion == HttpVersion.Version20;
                 string protocol = websocket
                     ? h2 ? "WebSocketHttp2" : "WebSocketHttp1"
                     : h2 ? "Http2" : "Http1";
+                if (route.TrafficClass != "Conversation" || !allows(harness, route))
+                {
+                    diagnostics?.Record(route, protocol, AiProxyCaptureEvent.RouteExcluded);
+                    return;
+                }
+
+                if (sessions.Count >= maximumSessions)
+                {
+                    Dropped++;
+                    diagnostics?.Record(route, protocol, AiProxyCaptureEvent.SessionLimit);
+                    return;
+                }
+
                 var state = new Observation(harness, route, protocol, websocket, maximumBytes);
                 sessions.Add(session, state);
+                diagnostics?.Record(route, protocol, AiProxyCaptureEvent.Admitted);
             }
             catch (Exception)
             {
-                Drop(session);
+                diagnostics?.Record(route, null, AiProxyCaptureEvent.AdmissionRefused);
+                Remove(session);
+                Dropped++;
             }
         }
     }
@@ -101,20 +108,42 @@ internal sealed class AiProxyCaptureObserver
                 return;
             }
 
-            var response = session.HttpClient.Response;
-            var expectedStatus = state.Protocol == "WebSocketHttp2" ? 200 : 101;
-            if (response.StatusCode != expectedStatus ||
-                response.Headers.GetFirstHeader("Sec-WebSocket-Extensions") is not null)
+            try
             {
-                Remove(session);
-                return;
-            }
+                var response = session.HttpClient.Response;
+                var expectedStatus = state.Protocol == "WebSocketHttp2" ? 200 : 101;
+                if (response.StatusCode != expectedStatus)
+                {
+                    Drop(session, state, AiProxyCaptureEvent.HandshakeRefused);
+                    return;
+                }
 
-            // Attaching after upstream negotiation also leaves Titanium's extension offer intact.
-            state.Sent = (_, bytes) => ObserveSocket(session, bytes, true);
-            state.Received = (_, bytes) => ObserveSocket(session, bytes, false);
-            session.DataSent += state.Sent;
-            session.DataReceived += state.Received;
+                var responseExtensions = ExtensionValues(response.Headers.GetHeaders("Sec-WebSocket-Extensions"));
+                if (responseExtensions.Length != 0)
+                {
+                    Record(state, AiProxyCaptureEvent.ExtensionPresent);
+                }
+
+                var requestExtensions = ExtensionValues(session.HttpClient.Request.Headers.GetHeaders("Sec-WebSocket-Extensions"));
+                if (!AiProxyWebSocketNegotiation.TryParse(requestExtensions, responseExtensions, out bool compression))
+                {
+                    Drop(session, state, AiProxyCaptureEvent.ExtensionUnsupported);
+                    return;
+                }
+
+                state.SentReader = new AiProxyWebSocketReader(maximumBytes, clientToServer: true, compression);
+                state.ReceivedReader = new AiProxyWebSocketReader(maximumBytes, clientToServer: false, compression);
+                // Attaching after upstream negotiation also leaves Titanium's extension offer intact.
+                state.Sent = (_, bytes) => ObserveSocket(session, bytes, true);
+                state.Received = (_, bytes) => ObserveSocket(session, bytes, false);
+                session.DataSent += state.Sent;
+                session.DataReceived += state.Received;
+                Record(state, AiProxyCaptureEvent.SocketAttached);
+            }
+            catch (Exception)
+            {
+                Drop(session, state, AiProxyCaptureEvent.HandshakeRefused);
+            }
         }
     }
 
@@ -141,8 +170,15 @@ internal sealed class AiProxyCaptureObserver
             }
 
             Remove(session);
-            if (state.WebSocket || session.Exception is not null)
+            if (state.WebSocket)
             {
+                Record(state, state.Exchange.Pending ? AiProxyCaptureEvent.StopPending : AiProxyCaptureEvent.SocketClosed);
+                return;
+            }
+
+            if (session.Exception is not null)
+            {
+                Record(state, AiProxyCaptureEvent.HttpFailed);
                 return;
             }
 
@@ -150,11 +186,17 @@ internal sealed class AiProxyCaptureObserver
             var response = session.HttpClient.Response;
             if (response.StatusCode is < 100 or 407)
             {
+                Record(state, AiProxyCaptureEvent.HttpFailed);
                 return;
             }
 
             var sent = state.Request.Finish(request.HasBody, request.ContentLength);
             var received = state.Response.Finish(response.HasBody, response.ContentLength);
+            if (sent.Status == "Incomplete" || received.Status == "Incomplete" ||
+                sent.Status == "TooLarge" || received.Status == "TooLarge")
+            {
+                Record(state, AiProxyCaptureEvent.HttpIncomplete);
+            }
             try
             {
                 string? encoding = response.Headers.GetFirstHeader("Content-Encoding")?.Value;
@@ -175,6 +217,7 @@ internal sealed class AiProxyCaptureObserver
             catch (Exception)
             {
                 Dropped++;
+                Record(state, AiProxyCaptureEvent.HttpFailed);
             }
         }
     }
@@ -184,9 +227,15 @@ internal sealed class AiProxyCaptureObserver
         lock (gate)
         {
             stopped = true;
-            foreach (var session in new List<SessionEventArgs>(sessions.Keys))
+            foreach (var (session, state) in sessions.ToArray())
             {
-                Drop(session);
+                if (!state.WebSocket || state.Exchange.Pending)
+                {
+                    Record(state, AiProxyCaptureEvent.StopPending);
+                    Dropped++;
+                }
+
+                Remove(session);
             }
 
             completed.Writer.TryComplete();
@@ -202,101 +251,73 @@ internal sealed class AiProxyCaptureObserver
                 return;
             }
 
+            bool messageFailed = false;
             try
             {
-                // Bound every byte fed to Titanium's observational decoder for this session.
-                state.SocketBytes += args.Count;
-                if (state.SocketBytes > maximumBytes ||
-                    session.HttpClient.Response.Headers.GetFirstHeader("Sec-WebSocket-Extensions") is not null)
+                var reader = outgoing ? state.SentReader : state.ReceivedReader;
+                if (reader is null)
                 {
-                    Drop(session);
+                    Drop(session, state, AiProxyCaptureEvent.FrameRejected);
                     return;
                 }
 
-                var decoder = outgoing ? session.WebSocketDecoderSend : session.WebSocketDecoderReceive;
-                var text = outgoing ? state.SentText : state.ReceivedText;
-                foreach (var frame in decoder.Decode(args.Buffer, args.Offset, args.Count))
+                reader.Accept(args.Buffer.AsSpan(args.Offset, args.Count), message =>
                 {
-                    var message = text.Accept(frame);
-                    if (message is not null)
+                    try
                     {
                         ObserveSocketMessage(state, session.HttpClient.Response.StatusCode, message, outgoing);
                     }
+                    catch (Exception)
+                    {
+                        messageFailed = true;
+                        throw;
+                    }
+                });
+
+                if (reader.IsClosed)
+                {
+                    if (state.Exchange.Pending)
+                    {
+                        Record(state, AiProxyCaptureEvent.StopPending);
+                    }
+
+                    Record(state, AiProxyCaptureEvent.SocketClosed);
+                    Remove(session);
                 }
             }
             catch (Exception)
             {
-                Drop(session);
+                Drop(session, state, messageFailed ? AiProxyCaptureEvent.MessageRejected : AiProxyCaptureEvent.FrameRejected);
             }
         }
     }
 
     private void ObserveSocketMessage(Observation state, int statusCode, byte[] message, bool outgoing)
     {
-        using var document = JsonDocument.Parse(message);
-        var root = document.RootElement;
-        if (!root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String)
+        var now = DateTimeOffset.UtcNow;
+        var step = state.Exchange.Accept(message, outgoing, now);
+        if (step.Diagnostic is { } observation)
         {
-            throw new InvalidDataException("Unknown conversation message.");
+            Record(state, observation);
         }
 
-        if (outgoing)
+        if (step.Completion is { } completion)
         {
-            if (!type.ValueEquals("response.create") || state.PendingRequest is not null)
-            {
-                throw new InvalidDataException("Ambiguous conversation request.");
-            }
-
-            state.PendingRequest = message;
-            state.MessageStartedAtUtc = DateTimeOffset.UtcNow;
-            return;
+            Publish(CreateSocketObservation(state.Harness, state.Route, state.Protocol, statusCode, completion, now));
         }
-
-        if (state.PendingRequest is null)
-        {
-            // No attributable request. This includes repeated terminal events.
-            return;
-        }
-
-        string? id = root.TryGetProperty("response", out var response) &&
-                     response.ValueKind == JsonValueKind.Object && response.TryGetProperty("id", out var value) &&
-                     value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : root.TryGetProperty("response_id", out value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-        if (id is not null && state.PendingResponseId is not null && state.PendingResponseId != id)
-        {
-            throw new InvalidDataException("Ambiguous conversation response.");
-        }
-
-        state.PendingResponseId ??= id;
-        state.PendingResponses.Add(message);
-        if (!type.ValueEquals("response.completed"))
-        {
-            return;
-        }
-
-        if (string.IsNullOrEmpty(id))
-        {
-            throw new InvalidDataException("Missing terminal response identity.");
-        }
-
-        var request = new ProxyObservedBody("Stored", state.PendingRequest.Length, [state.PendingRequest]);
-        var messages = state.PendingResponses.ToArray();
-        long responseLength = 0;
-        foreach (var body in messages)
-        {
-            responseLength += body.Length;
-        }
-
-        var observed = new ProxyObservedBody("Stored", responseLength, messages);
-        var usage = Parse(state.Route.Provider, "WebSocketMessages", messages);
-        Publish(new(state.Harness, state.Route, state.Protocol, statusCode, id, request, observed, usage,
-            state.MessageStartedAtUtc ?? state.StartedAtUtc, DateTimeOffset.UtcNow));
-        state.PendingRequest = null;
-        state.MessageStartedAtUtc = null;
-        state.PendingResponseId = null;
-        state.PendingResponses.Clear();
     }
+
+    internal static ProxyObservedConversation CreateSocketObservation(string harness, ProxyRouteMatch route,
+        string protocol, int statusCode, AiProxyWebSocketCompletion completion, DateTimeOffset completedAtUtc)
+    {
+        var usage = Parse(route.Provider, "WebSocketMessages", completion.Response.Messages);
+        return new(harness, route, protocol, statusCode, completion.ResponseId,
+            completion.Request, completion.Response, usage, completion.StartedAtUtc, completedAtUtc);
+    }
+
+    // Retain a bounded count plus one sentinel; negotiation rejects an over-limit list.
+    private static string[] ExtensionValues(IEnumerable<Titanium.Web.Proxy.Models.HttpHeader>? headers) =>
+        headers?.Take(65).Select(header => header.Value).ToArray() ?? [];
 
     private static ProxyUsageObservation? Parse(string provider, string format, IReadOnlyList<byte[]> bodies)
     {
@@ -323,14 +344,20 @@ internal sealed class AiProxyCaptureObserver
 
     private void Publish(ProxyObservedConversation observation)
     {
+        diagnostics?.Record(observation.Route, observation.Protocol, AiProxyCaptureEvent.ObservationCompleted);
         if (!completed.Writer.TryWrite(observation))
         {
             Dropped++;
+            diagnostics?.Record(observation.Route, observation.Protocol, AiProxyCaptureEvent.QueueFull);
         }
     }
 
-    private void Drop(SessionEventArgs session)
+    private void Record(Observation state, AiProxyCaptureEvent outcome) =>
+        diagnostics?.Record(state.Route, state.Protocol, outcome);
+
+    private void Drop(SessionEventArgs session, Observation state, AiProxyCaptureEvent outcome)
     {
+        Record(state, outcome);
         Remove(session);
         Dropped++;
     }
@@ -350,18 +377,14 @@ internal sealed class AiProxyCaptureObserver
         internal ProxyRouteMatch Route { get; } = route;
         internal string Protocol { get; } = protocol;
         internal DateTimeOffset StartedAtUtc { get; } = DateTimeOffset.UtcNow;
-        internal DateTimeOffset? MessageStartedAtUtc { get; set; }
         internal bool WebSocket { get; } = websocket;
         internal Body Request { get; } = new(maximum);
         internal Body Response { get; } = new(maximum);
-        internal SocketText SentText { get; } = new();
-        internal SocketText ReceivedText { get; } = new();
+        internal AiProxyWebSocketExchange Exchange { get; } = new(maximum);
+        internal AiProxyWebSocketReader? SentReader { get; set; }
+        internal AiProxyWebSocketReader? ReceivedReader { get; set; }
         internal EventHandler<DataEventArgs>? Sent { get; set; }
         internal EventHandler<DataEventArgs>? Received { get; set; }
-        internal long SocketBytes { get; set; }
-        internal byte[]? PendingRequest { get; set; }
-        internal string? PendingResponseId { get; set; }
-        internal List<byte[]> PendingResponses { get; } = new();
     }
 
     private sealed class Body(int maximum)
@@ -406,44 +429,4 @@ internal sealed class AiProxyCaptureObserver
         }
     }
 
-    private sealed class SocketText
-    {
-        private MemoryStream? fragments;
-
-        internal byte[]? Accept(WebSocketFrame frame)
-        {
-            if (frame.OpCode is WebsocketOpCode.ConnectionClose or WebsocketOpCode.Ping or WebsocketOpCode.Pong)
-            {
-                return null;
-            }
-
-            if (frame.OpCode == WebsocketOpCode.Text && fragments is null)
-            {
-                if (frame.IsFinal)
-                {
-                    return frame.Data.ToArray();
-                }
-
-                fragments = new MemoryStream();
-                fragments.Write(frame.Data.Span);
-                return null;
-            }
-
-            if (frame.OpCode != WebsocketOpCode.Continuation || fragments is null)
-            {
-                throw new InvalidDataException("Unsupported WebSocket message.");
-            }
-
-            fragments.Write(frame.Data.Span);
-            if (!frame.IsFinal)
-            {
-                return null;
-            }
-
-            var message = fragments.ToArray();
-            fragments.Dispose();
-            fragments = null;
-            return message;
-        }
-    }
 }

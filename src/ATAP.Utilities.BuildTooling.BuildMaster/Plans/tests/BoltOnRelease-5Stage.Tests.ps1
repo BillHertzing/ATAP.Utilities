@@ -666,6 +666,7 @@ Describe 'BoltOn upload streams (C5 option A)' {
   "privateData": [ { "file": "atap-consulting.coordinator-communications.Host.sqlite", "schemaScripts": [ { "path": "templates/V0001__Communications_Tables.sql" } ], "provisioningBinding": "CommunicationsProvisioning" } ],
   "requires": [], "sharedAssemblies": [], "exports": [], "imports": [], "consents": []
 }
+
 "@
     function New-UsSection { $script:UsSectionJson | ConvertFrom-Json -AsHashtable -DateKind String }
     function New-UsHashes { [ordered]@{ 'app/AceOutpost.BoltOn.CoordinatorCommunications.dll' = ('A' * 64); 'templates/V0001__Communications_Tables.sql' = ('B' * 64) } }
@@ -943,5 +944,80 @@ Describe 'AIProxy package consent contract' {
     $payload['consents/capture.AIProxyCapture.v2.md'] = [IO.File]::ReadAllBytes($source)
     $probe.Consents = @($declared, $declared)
     { Assert-BoltOnReleaseCaptureTerms $terms $probe $payload } | Should -Throw
+  }
+}
+
+Describe 'Coordinator breaking 0.2.0 active package policy' {
+  BeforeAll {
+    . (Join-Path $script:Plans 'BoltOnPack/CoordinatorBoltOnPublisherPolicy.ps1')
+    . (Join-Path $script:Plans 'BoltOnPack/BoltOnManifest.ps1')
+    function New-020Fixture([string]$Id) {
+      $policy = Get-Coordinator020ProductPolicy $Id
+      $store = [ordered]@{ file = $policy.store; schemaScripts = @(for ($i = 0; $i -lt $policy.scripts.Count; $i++) {
+        [ordered]@{ path = $policy.scripts[$i]; sha256 = $policy.scriptHashes[$i] }
+      }) }
+      if ($null -ne $policy.binding) { $store.provisioningBinding = $policy.binding }
+      $section = [ordered]@{ schemaVersion = 2; productCode = $policy.code; catalogProductId = $policy.catalog
+        entryAssembly = $policy.entry; descriptorType = "$Id.Descriptor"; privateData = @($store)
+        requires = @($policy.requires); sharedAssemblies = @($policy.shared); exports = @($policy.exports); imports = @($policy.imports); consents = @() }
+      $foundation = Get-CoordinatorFoundationMember
+      $rows = @(foreach ($path in $policy.owned) { [ordered]@{ path = $path; sizeBytes = [long]5; checksumSha256 = 'A' * 64; timestampCertificateSha256 = 'B' * 64 } })
+      $rows += [ordered]@{ path = $foundation.path; sizeBytes = $foundation.sizeBytes; checksumSha256 = $foundation.checksumSha256; timestampCertificateSha256 = $foundation.timestampCertificateSha256 }
+      $rows += @(foreach ($script in $store.schemaScripts) { [ordered]@{ path = $script.path; sizeBytes = [long]5; checksumSha256 = $script.sha256 } })
+      @{ Policy = $policy; Section = $section; Rows = $rows }
+    }
+    function New-020Manifest($Fixture, [switch]$Active) {
+      # The active runner executes the pinned pack library without strict mode.
+      Set-StrictMode -Off
+      $p = $Fixture.Policy
+      New-CoordinatorCandidateManifestBytes -ProductId $p.productId -Version '0.2.0' -RuntimeIdentifier 'win-x64' -BuildProductVersion '0.2.0.1+synthetic' -SizeBytes 100 -ArchiveSha256 ('C' * 64) -CertificateSha256 ('D' * 64) -RootSha256 ('E' * 64) -Rows $Fixture.Rows -BoltOn $Fixture.Section -CoordinatorPolicy $p -ActiveCoordinator020:$Active
+    }
+  }
+
+  It 'accepts the exact active provider and consumer with their new contract shapes' {
+    $comms = New-020Fixture 'AceOutpost.BoltOn.CoordinatorCommunications'
+    $orch = New-020Fixture 'AceOutpost.BoltOn.Orchestrator'
+    $c = [Text.Encoding]::UTF8.GetString((New-020Manifest $comms -Active)) | ConvertFrom-Json
+    $o = [Text.Encoding]::UTF8.GetString((New-020Manifest $orch -Active)) | ConvertFrom-Json
+    $c.releaseVersion | Should -BeExactly '0.2.0'
+    $c.boltOn.exports.Count | Should -Be 3
+    $c.boltOn.sharedAssemblies[0].compatibleFrom | Should -BeExactly '0.2.0'
+    $o.boltOn.sharedAssemblies.Count | Should -Be 0
+    $o.boltOn.exports.Count | Should -Be 0
+    $o.boltOn.imports.contractVersion | Should -BeExactly @('0.2.0','0.1.0')
+    $o.boltOn.requires[0].range | Should -BeExactly '[0.2.0,0.3.0)'
+    $o.boltOn.privateData[0].schemaScripts.Count | Should -Be 3
+  }
+
+  It 'keeps the archived candidate manifest entry point legacy-only' {
+    { New-020Manifest (New-020Fixture 'AceOutpost.BoltOn.Orchestrator') } | Should -Throw '*matching Communications release/build versions*'
+    (Get-CoordinatorProductPolicy 'AceOutpost.BoltOn.Orchestrator').scripts.Count | Should -Be 2
+    (Get-CoordinatorProductPolicy 'AceOutpost.BoltOn.Orchestrator').provider.imports[0].contractVersion | Should -BeExactly '0.1.0'
+  }
+
+  It 'refuses a stale import, dependency range, shared contract or migration' -ForEach @(
+    @{ Fault = 'import'; ExpectedError = '*imports differs at contractVersion*' }, @{ Fault = 'range'; ExpectedError = '*requires differs at range*' },
+    @{ Fault = 'shared'; ExpectedError = '*sharedAssemblies count differs*' }, @{ Fault = 'hash'; ExpectedError = '*script or terms differ from payload*' },
+    @{ Fault = 'order'; ExpectedError = '*Coordinator 0.2.0 migration differs*' }, @{ Fault = 'foreign'; ExpectedError = '*foreign or copied provider contract*' },
+    @{ Fault = 'retained'; ExpectedError = '*preserved Foundation Interfaces bytes differ*' }
+  ) {
+    $f = New-020Fixture 'AceOutpost.BoltOn.Orchestrator'
+    switch ($Fault) {
+      'import' { $f.Section.imports[0].contractVersion = '0.1.1' }
+      'range' { $f.Section.requires[0].range = '[0.1.4,0.2.0)' }
+      'shared' { $f.Section.sharedAssemblies = @(@{ name = 'AceOutpost.BoltOn.Orchestrator.Contracts'; path = 'app/AceOutpost.BoltOn.Orchestrator.Contracts.dll'; version = '0.2.0'; compatibleFrom = '0.2.0' }) }
+      'hash' { $f.Section.privateData[0].schemaScripts[2].sha256 = 'F' * 64 }
+      'order' { $f.Section.privateData[0].schemaScripts = $f.Section.privateData[0].schemaScripts[2,0,1] }
+      'foreign' { $f.Rows += [ordered]@{ path = 'app/AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll'; sizeBytes = [long]5; checksumSha256 = 'A' * 64 } }
+      'retained' { ($f.Rows | Where-Object path -CEQ 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll').checksumSha256 = 'F' * 64 }
+    }
+    { New-020Manifest $f -Active } | Should -Throw $ExpectedError
+  }
+
+  It 'refuses the retired relay and an old compatible floor' -ForEach @(@{ Fault = 'relay' }, @{ Fault = 'floor' }) {
+    $f = New-020Fixture 'AceOutpost.BoltOn.CoordinatorCommunications'
+    if ($Fault -eq 'relay') { $f.Section.exports += @{ contractAssembly = 'AceOutpost.BoltOn.CoordinatorCommunications.Contracts'; type = 'AceOutpost.BoltOn.CoordinatorCommunications.Contracts.ICoordinatorExerciseRelay'; name = 'default' } }
+    else { $f.Section.sharedAssemblies[0].compatibleFrom = '0.1.0' }
+    { New-020Manifest $f -Active } | Should -Throw $(if ($Fault -eq 'relay') { '*exports count differs*' } else { '*sharedAssemblies differs at compatibleFrom*' })
   }
 }

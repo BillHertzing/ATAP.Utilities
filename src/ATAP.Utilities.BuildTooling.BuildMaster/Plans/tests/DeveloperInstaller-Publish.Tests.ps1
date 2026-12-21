@@ -37,7 +37,7 @@ BeforeAll {
     # A signing build folder with a real .upack, signed inventory and hash-chained receipts.
     param([string]$Root, [string]$Mutation = 'None')
     $buildRoot = (New-Item -ItemType Directory -Path (Join-Path $Root 'Source\Build-42') -Force).FullName
-    $names = (Get-DeveloperInstallerSigningContract -ReleaseVersion '0.1.9').SignedFileNames
+    $names = (Get-DeveloperInstallerSigningContract -ReleaseVersion '0.1.10').SignedFileNames
     $payload = [ordered]@{}
     foreach ($name in @($names) + 'ATAP.Example.dll' + 'file.txt' + 'sub/data.json') {
       $payload[$name] = [Text.Encoding]::UTF8.GetBytes("synthetic $name")
@@ -54,15 +54,15 @@ BeforeAll {
     foreach ($name in $payload.Keys) { $packed[$name] = $payload[$name] }
     if ($Mutation -eq 'Extra') { $packed['extra.txt'] = [Text.Encoding]::UTF8.GetBytes('extra') }
     if ($Mutation -eq 'Changed') { $packed['file.txt'] = [Text.Encoding]::UTF8.GetBytes('changed') }
-    $metadata = [ordered]@{ name = 'AceOutpost.Installer'; version = '0.1.9' }
+    $metadata = [ordered]@{ name = 'AceOutpost.Installer'; version = '0.1.10' }
     if ($Mutation -eq 'Group') { $metadata.group = 'unexpected' }
-    $packagePath = Join-Path $buildRoot 'AceOutpost.Installer-0.1.9.upack'
+    $packagePath = Join-Path $buildRoot 'AceOutpost.Installer-0.1.10.upack'
     Write-TestPackage -Path $packagePath -Payload $packed -Metadata $metadata
     $packageSha = (Get-FileHash -LiteralPath $packagePath).Hash
     if ($Mutation -eq 'Tamper') { [IO.File]::AppendAllText($packagePath, 'x') }
 
     $preparedPath = Join-Path $buildRoot 'Installer-Prepared.json'
-    [ordered]@{ Result = 'Prepared'; BuildMasterBuildId = 42; ProductId = 'AceOutpost.Installer'; ReleaseVersion = '0.1.9'; SourceCommit = ('a' * 40) } |
+    [ordered]@{ Result = 'Prepared'; BuildMasterBuildId = 42; ProductId = 'AceOutpost.Installer'; ReleaseVersion = '0.1.10'; SourceCommit = ('a' * 40) } |
       ConvertTo-Json | Set-Content -LiteralPath $preparedPath
     $proof = [ordered]@{ BuildMasterBuildId = 42; PreparedSha256 = (Get-FileHash -LiteralPath $preparedPath).Hash; ReceiptSha256 = ('1' * 64); TrxSha256 = ('2' * 64) }
     if ($Mutation -eq 'Prepared') { Add-Content -LiteralPath $preparedPath -Value ' ' }
@@ -72,7 +72,7 @@ BeforeAll {
 
     $verification = [ordered]@{
       Result = 'Verified'; Utc = '2026-12-17T23:23:18Z'; BuildMasterBuildId = 42; ProductId = 'AceOutpost.Installer'
-      ReleaseVersion = '0.1.9'; SourceCommit = ('a' * 40)
+      ReleaseVersion = '0.1.10'; SourceCommit = ('a' * 40)
       Signed = @(foreach ($name in $names) {
           [ordered]@{ Name = $name; Sha256 = (Get-TestSha256 $payload[$name]); SignerThumbprint = $script:Leaf; TimestampThumbprint = ('5' * 40); TimestampGenTimeUtc = '2026-12-17T23:23:07Z' }
         })
@@ -182,7 +182,7 @@ Describe 'Developer Installer publication from a synthetic signing build' {
     $fixture = New-PublishFixture -Root $caseRoot
     $options = @{
       BuildToolingSourcePath = $caseRoot; ToolingCommit = ('b' * 40); SourceOutputRoot = (Join-Path $caseRoot 'Source'); SourceBuildId = 42
-      ReleaseVersion = '0.1.9'; ExpectedPackageSha256 = $fixture.Sha256; PublishOutputRoot = (Join-Path $caseRoot 'Publish')
+      ReleaseVersion = '0.1.10'; ExpectedPackageSha256 = $fixture.Sha256; PublishOutputRoot = (Join-Path $caseRoot 'Publish')
       BuildMasterBuildId = 77; ProGetUrl = 'https://utat022:50000'; ProGetApiKeySecretName = 'ProGet.BuildMaster.API.Key.utat022'
     }
     $publishRoot = Join-Path $caseRoot 'Publish\Publish-77'
@@ -223,7 +223,7 @@ Describe 'Developer Installer publication from a synthetic signing build' {
     $receipt.Result | Should -BeExactly 'Published'
     $receipt.FeedState | Should -BeExactly 'Uploaded'
     $receipt.Feed | Should -BeExactly 'releasebundle-experimental'
-    $receipt.DownloadUri | Should -BeExactly 'https://utat022:50000/upack/releasebundle-experimental/download/AceOutpost.Installer/0.1.9'
+    $receipt.DownloadUri | Should -BeExactly 'https://utat022:50000/upack/releasebundle-experimental/download/AceOutpost.Installer/0.1.10'
     $receipt.PackageSha256 | Should -BeExactly $fixture.Sha256
     $receipt.ReadbackSha256 | Should -BeExactly $fixture.Sha256
     $receipt.PayloadCount | Should -Be 10
@@ -341,7 +341,7 @@ Describe 'Developer Installer publication from a synthetic signing build' {
     @{ Name = 'another ProGet URL'; Key = 'ProGetUrl'; Value = 'https://utat01:50000'; ErrorText = '*ProGet URL*' }
     @{ Name = 'another SecretName'; Key = 'ProGetApiKeySecretName'; Value = 'ProGet.Admin.API.Key.utat022'; ErrorText = '*SecretName*' }
     @{ Name = 'the signing build as publisher'; Key = 'BuildMasterBuildId'; Value = 42; ErrorText = '*must not be the signing build*' }
-    @{ Name = 'build metadata in the version'; Key = 'ReleaseVersion'; Value = '0.1.9+abc'; ErrorText = '*ReleaseVersion*' }
+    @{ Name = 'build metadata in the version'; Key = 'ReleaseVersion'; Value = '0.1.10+abc'; ErrorText = '*ReleaseVersion*' }
   ) {
     $options[$Key] = $Value
     { Invoke-DeveloperInstallerPublish @options } | Should -Throw $ErrorText
@@ -379,7 +379,7 @@ Describe 'Developer Installer feed calls' {
     $fixture = New-PublishFixture -Root $caseRoot
     $options = @{
       BuildToolingSourcePath = $caseRoot; ToolingCommit = ('b' * 40); SourceOutputRoot = (Join-Path $caseRoot 'Source'); SourceBuildId = 42
-      ReleaseVersion = '0.1.9'; ExpectedPackageSha256 = $fixture.Sha256; PublishOutputRoot = (Join-Path $caseRoot 'Publish')
+      ReleaseVersion = '0.1.10'; ExpectedPackageSha256 = $fixture.Sha256; PublishOutputRoot = (Join-Path $caseRoot 'Publish')
       BuildMasterBuildId = 78; ProGetUrl = 'https://utat022:50000/'; ProGetApiKeySecretName = 'ProGet.BuildMaster.API.Key.utat022'
     }
     $script:Uploaded = $false
@@ -407,7 +407,7 @@ Describe 'Developer Installer feed calls' {
     }
     Should -Invoke Invoke-WebRequest -Exactly -Times 2 -ParameterFilter {
       $Headers['X-ApiKey'] -ceq $script:Sentinel -and $MaximumRedirection -eq 0 -and
-      $Uri -ceq 'https://utat022:50000/upack/releasebundle-experimental/download/AceOutpost.Installer/0.1.9'
+      $Uri -ceq 'https://utat022:50000/upack/releasebundle-experimental/download/AceOutpost.Installer/0.1.10'
     }
     Should -Invoke Invoke-RestMethod -Exactly -Times 1 -ParameterFilter {
       $Method -eq 'Post' -and $ContentType -eq 'application/zip' -and $MaximumRedirection -eq 0 -and $InFile -eq $fixture.PackagePath

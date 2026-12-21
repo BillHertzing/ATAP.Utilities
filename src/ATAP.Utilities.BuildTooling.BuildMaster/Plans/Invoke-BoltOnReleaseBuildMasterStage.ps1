@@ -340,7 +340,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Branch,
     [Parameter(Mandatory)][ValidateSet('Prepare', 'Experimental', 'Development', 'Integration', 'QA', 'Production')][string]$Stage,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ArtifactsRoot,
-    [Parameter(Mandatory)][ValidatePattern('\A0\.1\.(0|[1-9][0-9]*)\z')][string]$ReleaseVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A(?:0\.1\.(0|[1-9][0-9]*)|0\.2\.0)\z')][string]$ReleaseVersion,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$SourceTag,
     [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier,
     [Parameter(Mandatory)][ValidatePattern('\Ahttps://')][string]$ProGetUrl,
@@ -368,6 +368,21 @@ function Invoke-BoltOnReleaseBuildMasterStage {
 
     $isDryRun = $DryRun -ieq 'true'
     $product = Get-BoltOnReleaseProduct -ProductId $ProductId
+    if ($ReleaseVersion -ceq '0.2.0' -and $ProductId -cnotin 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator') {
+      throw 'The 0.2.0 release path is reserved for the reviewed Coordinator products.'
+    }
+    function Assert-Coordinator020Inventory($Section, $Inventory) {
+      if ($ReleaseVersion -cne '0.2.0') { return }
+      $policyFile = Join-Path $plans 'BoltOnPack\CoordinatorBoltOnPublisherPolicy.ps1'
+      if ((Get-FileHash -LiteralPath $policyFile -Algorithm SHA256).Hash -cne (Get-BoltOnReleasePackLibraryPins)['CoordinatorBoltOnPublisherPolicy.ps1']) {
+        throw 'Coordinator 0.2.0 publisher policy differs from its pin.'
+      }
+      . $policyFile
+      $rows = @(foreach ($row in $Inventory) {
+        [ordered]@{ path = $row.path; sizeBytes = [long]$row.bytes; checksumSha256 = $row.sha256 }
+      })
+      Assert-Coordinator020ReleaseSection -ProductId $ProductId -Section $Section -Rows $rows
+    }
     $signer = Get-ApplicationReleaseOwnerSigner -Owner $product.Owner
     $timestampPolicy = Get-BoltOnReleaseTimestampPolicy
     $utf8 = [Text.UTF8Encoding]::new($false)
@@ -521,7 +536,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         SizeBytes = $archive.Length; ArchiveSha256 = $archiveSha; CertificateSha256 = $signer.LeafSha256; RootSha256 = $signer.RootSha256
         Rows = $rows; BoltOn = $section; CoordinatorPolicy = $policy
       }
-      $manifest = New-CoordinatorCandidateManifestBytes @manifestArgs
+      $manifest = New-CoordinatorCandidateManifestBytes @manifestArgs -ActiveCoordinator020:($ReleaseVersion -ceq '0.2.0')
       $packageFolder = Join-Path $OutRoot 'Package'
       $archiveFact = Write-BoltOnReleaseFileOnce -Path (Join-Path $packageFolder "$ProductId-$ReleaseVersion.upack") -Bytes $archive
       $manifestFacts = @(foreach ($name in @(Get-BoltOnManifestNames 3 $ProductId $ReleaseVersion)) { Write-BoltOnReleaseFileOnce -Path (Join-Path $packageFolder $name) -Bytes $manifest })
@@ -660,6 +675,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         if (-not (Test-Path -LiteralPath $sectionFile -PathType Leaf)) { throw "The committed boltOn section '$sectionFile' is missing." }
         $hashes = [ordered]@{}; foreach ($row in $inventory) { $hashes[$row.path] = $row.sha256 }
         $section = Resolve-BoltOnReleaseSection -Section (Get-Content -LiteralPath $sectionFile -Raw | ConvertFrom-Json -AsHashtable -DateKind String) -Product $product -PayloadHashes $hashes
+        Assert-Coordinator020Inventory $section $inventory
         $sectionSource = [ordered]@{ path = $product.SectionPath; sha256 = (Get-FileHash -LiteralPath $sectionFile -Algorithm SHA256).Hash; commit = $commit }
       }
       $request = [ordered]@{
@@ -703,6 +719,10 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     $unsignedRoot = Join-Path $prepareRoot 'Unsigned'
     foreach ($row in $request.inventory) {
       if ((Get-FileHash -LiteralPath (Join-Path $unsignedRoot $row.path) -Algorithm SHA256).Hash -cne $row.sha256) { throw "Frozen unsigned file '$($row.path)' changed since Prepare." }
+    }
+    if ($ReleaseVersion -ceq '0.2.0') {
+      $section = $request.section | ConvertTo-Json -Depth 14 | ConvertFrom-Json -AsHashtable -DateKind String
+      Assert-Coordinator020Inventory $section $request.inventory
     }
 
     if ($Stage -ceq 'Experimental') {

@@ -10,15 +10,17 @@ function Get-BoltOnManifestNames {
 function Assert-BoltOnManifestSchema3 {
   param([string]$ProductId, [string]$Version, [string]$RuntimeIdentifier, [string]$BuildProductVersion,
     [string]$CertificateSha256, [string]$RootSha256, [object[]]$Rows, [System.Collections.IDictionary]$Section,
-    [hashtable]$CoordinatorPolicy)
+    [hashtable]$CoordinatorPolicy, [switch]$ActiveCoordinator020)
 
   $expectedProduct = if ($CoordinatorPolicy) { $CoordinatorPolicy.productId } else { 'AceOutpost.BoltOn.CoordinatorCommunications' }
   $expectedCode = if ($CoordinatorPolicy) { $CoordinatorPolicy.code } else { 'atap-consulting.coordinator-communications' }
   $expectedCatalog = if ($CoordinatorPolicy) { $CoordinatorPolicy.catalog } else { '3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8' }
   $expectedStore = if ($CoordinatorPolicy) { $CoordinatorPolicy.store } else { 'atap-consulting.coordinator-communications.Host.sqlite' }
   $expectedBinding = if ($null -ne $CoordinatorPolicy) { $CoordinatorPolicy.binding } else { 'CommunicationsProvisioning' }
+  $successor = $ActiveCoordinator020 -and $Version -ceq '0.2.0' -and
+      $ProductId -cin 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator'
   if ($ProductId -cne $expectedProduct -or $RuntimeIdentifier -cne 'win-x64' -or
-      $Version -cnotmatch '\A0\.1\.(?:0|[1-9][0-9]*)\z' -or
+      ($Version -cnotmatch '\A0\.1\.(?:0|[1-9][0-9]*)\z' -and -not $successor) -or
       $BuildProductVersion -cnotmatch ('\A' + [regex]::Escape($Version) + '(?:\.(?:0|[1-9][0-9]*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z')) {
     throw 'Schema 3 requires matching Communications release/build versions and win-x64.'
   }
@@ -95,6 +97,10 @@ function Assert-BoltOnManifestSchema3 {
   if (@($Rows | Where-Object { $_.path.StartsWith('consents/', [StringComparison]::Ordinal) -and $_.path -cnotin $termPaths }).Count) {
     throw 'Schema 3 contains undeclared consent terms.'
   }
+  if ($successor) {
+    . (Join-Path $PSScriptRoot 'CoordinatorBoltOnPublisherPolicy.ps1')
+    Assert-Coordinator020ReleaseSection -ProductId $ProductId -Section $Section -Rows $Rows
+  }
 }
 
 function New-ManifestBytes {
@@ -151,12 +157,12 @@ function ConvertTo-BoltOnManifestDocumentBytes {
 function New-CoordinatorCandidateManifestBytes {
   param([string] $ProductId, [string] $Version, [string] $RuntimeIdentifier, [string] $BuildProductVersion,
     [long] $SizeBytes, [string] $ArchiveSha256, [string] $CertificateSha256, [string] $RootSha256,
-    [object[]] $Rows, [System.Collections.IDictionary] $BoltOn, [hashtable] $CoordinatorPolicy)
+    [object[]] $Rows, [System.Collections.IDictionary] $BoltOn, [hashtable] $CoordinatorPolicy, [switch]$ActiveCoordinator020)
 
   if ($null -eq $CoordinatorPolicy -or $SizeBytes -le 0 -or $ArchiveSha256 -cnotmatch '\A[0-9A-F]{64}\z') {
     throw 'Candidate manifest requires the selected policy and closed archive.'
   }
-  Assert-BoltOnManifestSchema3 $ProductId $Version $RuntimeIdentifier $BuildProductVersion $CertificateSha256 $RootSha256 $Rows $BoltOn $CoordinatorPolicy
+  Assert-BoltOnManifestSchema3 $ProductId $Version $RuntimeIdentifier $BuildProductVersion $CertificateSha256 $RootSha256 $Rows $BoltOn $CoordinatorPolicy -ActiveCoordinator020:$ActiveCoordinator020
   $package = [ordered]@{ format = 'upack'; sizeBytes = $SizeBytes; checksumSha256 = $ArchiveSha256 }
   ConvertTo-BoltOnManifestDocumentBytes 3 $ProductId $Version $RuntimeIdentifier $BuildProductVersion $package $CertificateSha256 $RootSha256 $Rows $BoltOn
 }

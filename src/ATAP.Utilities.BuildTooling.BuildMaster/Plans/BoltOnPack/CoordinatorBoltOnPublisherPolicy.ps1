@@ -94,6 +94,74 @@ function Assert-CoordinatorExactFields {
   }
 }
 
+function Get-Coordinator020ProductPolicy {
+  param([string]$ProductId)
+
+  # Keep Get-CoordinatorProductPolicy unchanged for the archived 0.1.x candidate protocol.
+  $policy = Get-CoordinatorProductPolicy $ProductId
+  if ($null -eq $policy.provider) {
+    $policy.scriptHashes = @(
+      '61B79417C8CC7CAF6874083EBF854FFBA41C02ADFBE4E3F2D0B38054A9F4E85E',
+      '801AD22F1C8A8DA14934CEC8D12DE04CC8AE9E5E6A051BE1C5C548FAB69A9050'
+    )
+    $policy.shared = @(
+      @{ name = 'AceOutpost.BoltOn.CoordinatorCommunications.Contracts'; path = 'app/AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll'; version = '0.2.0'; compatibleFrom = '0.2.0' },
+      @{ name = 'AceOutpost.BoltOn.CoordinationLifecycle.Contracts'; path = 'app/AceOutpost.BoltOn.CoordinationLifecycle.Contracts.dll'; version = '0.1.0'; compatibleFrom = '0.1.0' }
+    )
+    $policy.requires = @()
+    $policy.imports = @()
+  } else {
+    $policy.scripts += 'templates/V0003__Orchestrator_Exercise.sql'
+    $policy.scriptHashes = @(
+      '08569BCB2AA24FE822315DE008BAA38B4311D08589E5F289E7E12729682C7A40',
+      'BB0E50390699F0F84EE192350D793E8753FB1726A5E7BE29212EB8CAA1125842',
+      'CF8BBD9EEF00F3C25D9D3FD8B649D67718DF2A3F29C4BC9FFF0006DDA330CCED'
+    )
+    # Orchestrator.Contracts is an owned private assembly, not a host-shared export.
+    $policy.shared = @()
+    $policy.requires = @(@{ productCode = $policy.provider.productCode; range = '[0.2.0,0.3.0)' })
+    $policy.provider.imports[0].contractVersion = '0.2.0'
+    $policy.imports = $policy.provider.imports
+  }
+  return $policy
+}
+
+function Assert-Coordinator020ReleaseSection {
+  param([string]$ProductId, [System.Collections.IDictionary]$Section, [object[]]$Rows)
+
+  $policy = Get-Coordinator020ProductPolicy $ProductId
+  $store = @($Section.privateData)
+  $binding = if ($store.Count -eq 1 -and $store[0].Contains('provisioningBinding')) { $store[0].provisioningBinding }
+  if ($Section.productCode -cne $policy.code -or $Section.catalogProductId -cne $policy.catalog -or
+      $Section.entryAssembly -cne $policy.entry -or $store.Count -ne 1 -or
+      $store[0].file -cne $policy.store -or $binding -cne $policy.binding -or
+      @($Section.consents).Count -ne 0 -or $Section.Contains('uploadStreams')) {
+    throw 'Coordinator 0.2.0 section identity, store or consent differs.'
+  }
+  $index = Get-CoordinatorPayloadIndex $Rows $policy
+  $scripts = @($Section.privateData[0].schemaScripts)
+  if ($scripts.Count -ne $policy.scripts.Count) { throw 'Coordinator 0.2.0 requires the exact historical migration chain.' }
+  for ($i = 0; $i -lt $scripts.Count; $i++) {
+    $path = $policy.scripts[$i]
+    Assert-CoordinatorExactFields $scripts[$i] @{ path = $path; sha256 = $policy.scriptHashes[$i] } 'Coordinator 0.2.0 migration'
+    if (-not $index.ContainsKey($path) -or $index[$path].path -cne $path -or $index[$path].checksumSha256 -cne $policy.scriptHashes[$i]) {
+      throw 'Coordinator 0.2.0 migration payload hash differs.'
+    }
+  }
+  if (@($Rows | Where-Object { $_.path.StartsWith('templates/', [StringComparison]::Ordinal) }).Count -ne $scripts.Count) {
+    throw 'Coordinator 0.2.0 contains an unexpected migration payload.'
+  }
+  foreach ($shape in @(
+      @{ field = 'requires'; expected = $policy.requires }, @{ field = 'sharedAssemblies'; expected = $policy.shared },
+      @{ field = 'exports'; expected = $policy.exports }, @{ field = 'imports'; expected = $policy.imports })) {
+    $actual = @($Section[$shape.field])
+    if ($actual.Count -ne $shape.expected.Count) { throw "Coordinator 0.2.0 $($shape.field) count differs." }
+    for ($i = 0; $i -lt $actual.Count; $i++) {
+      Assert-CoordinatorExactFields $actual[$i] $shape.expected[$i] "Coordinator 0.2.0 $($shape.field)"
+    }
+  }
+}
+
 function Get-CoordinatorUtc {
   param([string]$Text)
 

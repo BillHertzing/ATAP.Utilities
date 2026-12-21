@@ -303,7 +303,7 @@ internal sealed class TitaniumAceOutpostProxyRuntime(
 
                 if (captureObserver is { } observer)
                 {
-                    ObserveOnly(() => observer.Admit(session, client, route));
+                    ObserveOnly(() => PrepareCaptureHandshake(session, client, route, observer));
                 }
 
                 return;
@@ -315,6 +315,38 @@ internal sealed class TitaniumAceOutpostProxyRuntime(
         }
 
         Reject(session);
+    }
+
+    // Called only after the request's authenticated client and complete forwarding policy have matched.
+    // WebSocket extensions are optional. Decline the offer for an observed Codex Responses upgrade
+    // before Titanium copies request headers to its upstream handshake; never change response headers.
+    internal static void PrepareCaptureHandshake(SessionEventArgs session, string client, ProxyRouteMatch route,
+        AiProxyCaptureObserver observer)
+    {
+        if (!observer.Admit(session, client, route))
+        {
+            return;
+        }
+
+        var request = session.HttpClient.Request;
+        if (client != "codex" || route.Provider != "openai-chatgpt-websocket" ||
+            route.PathFamily != "/backend-api/codex/responses" || route.TrafficClass != "Conversation" ||
+            !request.UpgradeToWebSocket)
+        {
+            return;
+        }
+
+        // Titanium removes one matching header per call. Clear duplicate/case-variant offers too.
+        bool removed = false;
+        while (request.Headers.RemoveHeader("Sec-WebSocket-Extensions"))
+        {
+            removed = true;
+        }
+
+        if (removed)
+        {
+            observer.RecordExtensionOfferDeclined(session);
+        }
     }
 
     private bool MayForward(Request request, InterceptedClient? intercepted, string client, out ProxyRouteMatch route)

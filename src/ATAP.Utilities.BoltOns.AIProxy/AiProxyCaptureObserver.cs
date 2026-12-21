@@ -56,13 +56,13 @@ internal sealed class AiProxyCaptureObserver
     internal int Dropped { get; private set; }
     internal int Active { get { lock (gate) { return sessions.Count; } } }
 
-    internal void Admit(SessionEventArgs session, string harness, ProxyRouteMatch route)
+    internal bool Admit(SessionEventArgs session, string harness, ProxyRouteMatch route)
     {
         lock (gate)
         {
             if (stopped || sessions.ContainsKey(session))
             {
-                return;
+                return false;
             }
 
             try
@@ -76,25 +76,38 @@ internal sealed class AiProxyCaptureObserver
                 if (route.TrafficClass != "Conversation" || !allows(harness, route))
                 {
                     diagnostics?.Record(route, protocol, AiProxyCaptureEvent.RouteExcluded);
-                    return;
+                    return false;
                 }
 
                 if (sessions.Count >= maximumSessions)
                 {
                     Dropped++;
                     diagnostics?.Record(route, protocol, AiProxyCaptureEvent.SessionLimit);
-                    return;
+                    return false;
                 }
 
                 var state = new Observation(harness, route, protocol, websocket, maximumBytes);
                 sessions.Add(session, state);
                 diagnostics?.Record(route, protocol, AiProxyCaptureEvent.Admitted);
+                return true;
             }
             catch (Exception)
             {
                 diagnostics?.Record(route, null, AiProxyCaptureEvent.AdmissionRefused);
                 Remove(session);
                 Dropped++;
+                return false;
+            }
+        }
+    }
+
+    internal void RecordExtensionOfferDeclined(SessionEventArgs session)
+    {
+        lock (gate)
+        {
+            if (sessions.TryGetValue(session, out var state))
+            {
+                Record(state, AiProxyCaptureEvent.ExtensionOfferDeclined);
             }
         }
     }

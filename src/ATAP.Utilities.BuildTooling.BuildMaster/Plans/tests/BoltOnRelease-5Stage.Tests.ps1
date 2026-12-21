@@ -924,7 +924,7 @@ Describe 'AIProxy package consent contract' {
     { Assert-BoltOnReleaseCaptureTerms $null $probe $payload } | Should -Throw
     { Assert-BoltOnReleaseCaptureTerms $null @{ Consents = @() } @{} } | Should -Not -Throw
   }
-  It 'pins the same capture terms for the exact AIProxy <_> release' -ForEach @('0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18') {
+  It 'pins the same capture terms for the exact AIProxy <_> release' -ForEach @('0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18', '0.1.19') {
     $successor = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' $_
     $successor.version | Should -BeExactly 'AIProxyCapture.v2'
     { Assert-BoltOnReleaseCaptureTerms $successor $probe $payload } | Should -Not -Throw
@@ -933,7 +933,7 @@ Describe 'AIProxy package consent contract' {
     Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' $_ | Should -BeNullOrEmpty
   }
   It 'refuses consent declarations on a nonadmitted successor' {
-    $unknown = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.19'
+    $unknown = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.20'
     $unknown | Should -BeNullOrEmpty
     { Assert-BoltOnReleaseCaptureTerms $unknown $probe $payload } | Should -Throw
   }

@@ -29,6 +29,26 @@ public sealed class AiProxyWebSocketExchangeTests
     }
 
     [Fact]
+    public void Accept_CodexOutOfBandControls_NeitherBindIdentityNorBecomeResponseContent()
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        const string limits = """{"type":"codex.rate_limits","response_id":"not-a-response","synthetic":"not-captured"}""";
+        const string metadata = """{"type":"codex.response.metadata","response":{"id":"not-the-response"},"synthetic":"not-captured"}""";
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, limits, false).Diagnostic);
+        Assert.False(exchange.Pending);
+        Send(exchange, Create, true);
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, metadata, false).Diagnostic);
+        Send(exchange, Created("fixture1"), false);
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, limits, false).Diagnostic);
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, metadata, false).Diagnostic);
+        var result = Send(exchange, Completed("fixture1"), false).Completion!;
+        Assert.Equal("fixture1", result.ResponseId);
+        Assert.Equal(2, result.Response.Messages.Count);
+        Assert.False(exchange.Pending);
+        Assert.Equal("fixture2", Complete(exchange, "fixture2").ResponseId);
+    }
+
+    [Fact]
     public void Accept_CancelOrFailureWaitsForMatchingTerminal_ThenAllowsNextTurn()
     {
         var exchange = new AiProxyWebSocketExchange(1024);

@@ -96,6 +96,13 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
     private AiProxyWebSocketExchangeStep AcceptResponse(JsonElement root, string name, byte[] message)
     {
+        // Codex emits these protocol metadata events out of band, sometimes before response.created.
+        // They are not response content and never establish identity or advance the pending exchange.
+        if (name is "codex.rate_limits" or "codex.response.metadata")
+        {
+            return new(AiProxyCaptureEvent.ControlIgnored);
+        }
+
         if (name is "session.created" or "session.updated" or "rate_limits.updated")
         {
             if (ReadResponseId(root) is not null)

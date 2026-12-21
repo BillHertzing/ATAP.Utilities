@@ -14,6 +14,7 @@ internal enum AiProxyCaptureEvent
     Admitted,
     HandshakeRefused,
     ExtensionPresent,
+    ExtensionOfferDeclined,
     ExtensionUnsupported,
     SocketAttached,
     SocketClosed,

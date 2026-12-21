@@ -29,6 +29,92 @@ public sealed class AiProxyWebSocketAdapterTests
     private const string CompleteText = """{"type":"response.completed","response":{"id":"fixture-response","status":"completed","usage":{"input_tokens":7,"output_tokens":3,"total_tokens":10}}}""";
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CaptureHandshakeDeclinesAllOffersAndObservesUncompressedCodexConversation(bool http2)
+    {
+        var session = CreateSession(http2, http2 ? 200 : 101, null);
+        var request = session.HttpClient.Request;
+        request.Headers.AddHeader("Sec-WebSocket-Extensions", "permessage-deflate");
+        request.Headers.AddHeader("sec-websocket-extensions", "synthetic-other");
+        request.Headers.AddHeader("Authorization", "synthetic-auth-marker");
+        request.Headers.AddHeader("Sec-WebSocket-Protocol", "synthetic-subprotocol");
+        session.HttpClient.Response.Headers.AddHeader("X-Test-Response", "synthetic-response-marker");
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+
+        TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, "codex", Route, observer);
+
+        Assert.Empty(request.Headers.GetHeaders("Sec-WebSocket-Extensions") ?? []);
+        Assert.Equal("synthetic-auth-marker", request.Headers.GetFirstHeader("Authorization")!.Value);
+        Assert.Equal("synthetic-subprotocol", request.Headers.GetFirstHeader("Sec-WebSocket-Protocol")!.Value);
+        Assert.Equal("synthetic-response-marker", session.HttpClient.Response.Headers.GetFirstHeader("X-Test-Response")!.Value);
+        Assert.True(request.UpgradeToWebSocket);
+        Assert.Equal(1, observer.Active);
+        observer.SocketUpgrade(session);
+        Assert.True(Attached(session));
+        Tap(session, false, """{"type":"codex.rate_limits","synthetic":"not capture content"}""", false);
+        Tap(session, true, RequestText, false);
+        Tap(session, false, """{"type":"codex.response.metadata","response_id":"not-the-conversation"}""", false);
+        Tap(session, false, CreatedText, false);
+        Tap(session, false, """{"type":"codex.rate_limits","synthetic":"not capture content"}""", false);
+        Tap(session, false, CompleteText, false);
+
+        Assert.True(observer.Completed.TryRead(out var result));
+        Assert.Equal("fixture-response", result!.ResponseId);
+        Assert.Equal(http2 ? "WebSocketHttp2" : "WebSocketHttp1", result.Protocol);
+        Assert.Equal(7L, result.Usage!.RequestTokens);
+        Assert.Equal(3L, result.Usage.ResponseTokens);
+        Assert.Equal(new[] {CreatedText, CompleteText}, result.Response.Messages.Select(Encoding.UTF8.GetString).ToArray());
+        var settings = new AiProxyCaptureSettings(true, AiProxyCaptureSettings.CurrentConsentVersion, Guid.NewGuid(), true);
+        var mapped = AiProxyCaptureMapper.Map(result, settings, DateTimeOffset.UtcNow);
+        Assert.Equal("synthetic adapter test", mapped.Prompt!.SanitizedPrompt);
+        Assert.False(observer.Completed.TryRead(out _));
+        observer.CompleteHttp(session);
+        observer.Stop();
+    }
+
+    [Theory]
+    [InlineData("codex", "openai-chatgpt-websocket", "/backend-api/codex/responses", "Conversation", false, true)]
+    [InlineData("claude-code", "openai-chatgpt-websocket", "/backend-api/codex/responses", "Conversation", true, true)]
+    [InlineData("codex", "openai-chatgpt-mcp", "/backend-api/ps/mcp", "Conversation", true, true)]
+    [InlineData("codex", "openai-chatgpt-websocket", "/backend-api/codex/responses/other", "Conversation", true, true)]
+    [InlineData("codex", "openai-chatgpt-websocket", "/backend-api/codex/responses", "Telemetry", true, true)]
+    [InlineData("codex", "openai-chatgpt-websocket", "/backend-api/codex/responses", "Conversation", true, false)]
+    public void CaptureHandshakeIgnoresOtherClientsRoutesAndNonobservedRequests(string client, string provider,
+        string path, string trafficClass, bool allowed, bool websocket)
+    {
+        var session = CreateSession(false, 101, Extension);
+        var request = session.HttpClient.Request;
+        if (!websocket)
+        {
+            request.Headers.RemoveHeader("Connection");
+            request.Headers.RemoveHeader("Upgrade");
+            typeof(Request).GetProperty("Method", PrivateInstance)!.SetValue(request, "POST");
+            Assert.False(request.UpgradeToWebSocket);
+        }
+
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, (_, _) => allowed);
+        TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, client, new(provider, path, trafficClass), observer);
+
+        Assert.Equal(Extension, request.Headers.GetFirstHeader("Sec-WebSocket-Extensions")!.Value);
+        Assert.Equal(Extension, session.HttpClient.Response.Headers.GetFirstHeader("Sec-WebSocket-Extensions")!.Value);
+        observer.Stop();
+    }
+
+    [Fact]
+    public void CaptureHandshakeLeavesOfferWhenObservationCapacityIsExhausted()
+    {
+        var observer = new AiProxyCaptureObserver(4096, 1, 4, static (_, _) => true);
+        Assert.True(observer.Admit(CreateSession(false, 101, null), "codex", Route));
+        var session = CreateSession(false, 101, Extension);
+        TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, "codex", Route, observer);
+
+        Assert.Equal(Extension, session.HttpClient.Request.Headers.GetFirstHeader("Sec-WebSocket-Extensions")!.Value);
+        Assert.Equal(1, observer.Active);
+        observer.Stop();
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

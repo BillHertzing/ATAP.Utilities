@@ -924,11 +924,18 @@ Describe 'AIProxy package consent contract' {
     { Assert-BoltOnReleaseCaptureTerms $null $probe $payload } | Should -Throw
     { Assert-BoltOnReleaseCaptureTerms $null @{ Consents = @() } @{} } | Should -Not -Throw
   }
-  It 'pins the same capture terms for the metric catalog release only at the exact version' {
-    $successor = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.14'
+  It 'pins the same capture terms for the exact AIProxy <_> release' -ForEach @('0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18') {
+    $successor = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' $_
+    $successor.version | Should -BeExactly 'AIProxyCapture.v2'
     { Assert-BoltOnReleaseCaptureTerms $successor $probe $payload } | Should -Not -Throw
-    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.14-pre' | Should -BeNullOrEmpty
-    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.15' | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' "$_-pre" | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' "$_+metadata" | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' $_ | Should -BeNullOrEmpty
+  }
+  It 'refuses consent declarations on a nonadmitted successor' {
+    $unknown = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.19'
+    $unknown | Should -BeNullOrEmpty
+    { Assert-BoltOnReleaseCaptureTerms $unknown $probe $payload } | Should -Throw
   }
   It 'rejects descriptor drift in <_>' -ForEach @('Version','ConsentId','TermsSha256','TermsPackagePath') {
     $declared.$_ = 'wrong'

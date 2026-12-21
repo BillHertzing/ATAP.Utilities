@@ -120,8 +120,8 @@ public sealed class AiProxyWebSocketExchangeTests
     [InlineData("""{"type":"response.completed","response_id":"fixture1","response":{"id":"different"}}""", false)]
     [InlineData("""{"type":"response.completed","response":{"id":"fixture1","id":"different"}}""", false)]
     [InlineData("""{"type":"response.completed","response":{"id":"fixture1","status":"failed"}}""", false)]
-    [InlineData("""{"type":"response.done","response":{"id":"fixture1"}}""", false)]
-    [InlineData("""{"type":"response.unknown","response_id":"fixture1"}""", false)]
+
+
     [InlineData("""{"type":"session.updated","response_id":"fixture1"}""", false)]
     [InlineData("""{"type":"response.cancel","response_id":"different"}""", true)]
     public void Accept_AmbiguousOrUnsupportedMessage_FailsClosed(string message, bool outgoing)
@@ -129,7 +129,7 @@ public sealed class AiProxyWebSocketExchangeTests
         var exchange = new AiProxyWebSocketExchange(1024);
         Send(exchange, Create, true);
         Send(exchange, Created("fixture1"), false);
-        Assert.Throws<InvalidDataException>(() => Send(exchange, message, outgoing));
+        Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, message, outgoing));
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public sealed class AiProxyWebSocketExchangeTests
         var exchange = new AiProxyWebSocketExchange(1024);
         Complete(exchange, "fixture1");
         Send(exchange, Create, true);
-        Assert.Throws<InvalidDataException>(() => Send(exchange, Completed("fixture2"), false));
+        Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Completed("fixture2"), false));
     }
 
     [Fact]
@@ -170,6 +170,214 @@ public sealed class AiProxyWebSocketExchangeTests
         Assert.Equal("synthetic marker", capture.Prompt!.SanitizedPrompt);
         Assert.Equal(3L, capture.Usage.ResponseTokens);
         Assert.Equal(7L, capture.Usage.RequestTokens);
+    }
+
+    [Fact]
+    public void Accept_TaggedCodexMetadataAndTimingNeverBindOrRetain()
+    {
+        var exchange = new AiProxyWebSocketExchange(4096);
+        string[] controls =
+        [
+            """{"type":"response.metadata","response_id":"unrelated","metadata":{"private":"synthetic-private"}}""",
+            """{"type":"responsesapi.websocket_timing","timing_metrics":{"private":"synthetic-private"}}""",
+        ];
+        foreach (string control in controls)
+            Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, control, false).Diagnostic);
+        Send(exchange, Create, true);
+        foreach (string control in controls)
+            Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, control, false).Diagnostic);
+        Send(exchange, Created("fixture1"), false);
+        foreach (string control in controls)
+            Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, control, false).Diagnostic);
+        var completion = Send(exchange, Completed("fixture1"), false).Completion!;
+        Assert.Equal(2, completion.Response.Messages.Count);
+        Assert.All(completion.Response.Messages, bytes => Assert.DoesNotContain("synthetic-private", Encoding.UTF8.GetString(bytes)));
+        Assert.Equal("fixture2", Complete(exchange, "fixture2").ResponseId);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"response.create","generate":false,"input":"private prewarm history"}""")]
+    [InlineData("""{"type":"response.create","response":{"generate":false,"input":"private prewarm history"}}""")]
+    public void Accept_ExplicitPrewarmNeverPublishesAndNextGenerationIsIndependent(string warmup)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, warmup, true).Diagnostic);
+        Assert.Equal(AiProxyWebSocketPhase.Prewarm, exchange.Phase);
+        Send(exchange, Created("warmup"), false);
+        Assert.Null(Send(exchange, Completed("warmup"), false).Completion);
+        Assert.False(exchange.Pending);
+        var generation = Complete(exchange, "generation");
+        Assert.Equal("generation", generation.ResponseId);
+        Assert.Equal(Create, Encoding.UTF8.GetString(generation.Request.Messages[0]));
+    }
+
+    [Fact]
+    public void Accept_FirstPrewarmWithOnlyValidTerminalDoesNotCreateObservation()
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, """{"type":"response.create","generate":false,"input":[]}""", true);
+        Assert.Null(Send(exchange, Completed("warmup"), false).Completion);
+        Assert.Equal("generation", Complete(exchange, "generation").ResponseId);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"response.create","generate":false,"generate":true}""", "DuplicateField")]
+    [InlineData("""{"type":"response.create","generate":"false"}""", "InvalidGenerateFlag")]
+    [InlineData("""{"type":"response.create","generate":null}""", "InvalidGenerateFlag")]
+    [InlineData("""{"type":"response.create","generate":true,"response":{"generate":false}}""", "InvalidGenerateFlag")]
+    [InlineData("""{"type":"response.create","response":{"generate":false,"generate":true}}""", "DuplicateField")]
+    public void Accept_AmbiguousPrewarmFlagsFailBeforeRetention(string request, string reason)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        var exception = Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, request, true));
+        Assert.Equal(reason, exception.Reason.ToString());
+        Assert.False(exchange.Pending);
+    }
+
+    [Fact]
+    public void Accept_OverlappingWarmupAndGenerationIsNotAttributed()
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, """{"type":"response.create","generate":false}""", true);
+        Send(exchange, Created("warmup"), false);
+        var error = Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Create, true));
+        Assert.Equal(AiProxyWebSocketRejection.OverlappingCreate, error.Reason);
+    }
+
+    [Theory]
+    [InlineData("response.unknown", "UnknownIncoming")]
+    [InlineData("response.done", "UnknownIncoming")]
+    [InlineData("error", "ProviderError")]
+    public void Accept_BadBoundMessageDiscardsUntilMatchingTerminal_ThenAllowsNext(string name, string reason)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        var rejected = Send(exchange, JsonSerializer.Serialize(new { type = name, response_id = "fixture1", data = "synthetic-private" }), false);
+        Assert.Equal(AiProxyCaptureEvent.MessageRejected, rejected.Diagnostic);
+        Assert.Equal(reason, rejected.Rejection.ToString());
+        Assert.Equal(AiProxyWebSocketPhase.Discarding, exchange.Phase);
+        Assert.Null(rejected.Completion);
+        Assert.Null(Send(exchange, Completed("fixture1"), false).Completion);
+        var next = Complete(exchange, "fixture2");
+        Assert.Equal("fixture2", next.ResponseId);
+        Assert.All(next.Response.Messages, bytes => Assert.DoesNotContain("synthetic-private", Encoding.UTF8.GetString(bytes)));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"error"}""", "ProviderError")]
+    [InlineData("""{"type":"response.unknown","response_id":"other"}""", "UnknownIncoming")]
+    public void Accept_UnboundErrorOrForeignUnknownCannotEstablishRecovery(string inbound, string reason)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        var exception = Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, inbound, false));
+        Assert.Equal(reason, exception.Reason.ToString());
+    }
+
+    [Fact]
+    public void Accept_DiscardingExchangeCannotResetOnForeignTerminalOrOverlappingCreate()
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        Send(exchange, """{"type":"response.unknown","response_id":"fixture1"}""", false);
+        var foreign = Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Completed("other"), false));
+        Assert.Equal(AiProxyWebSocketRejection.ForeignIdentity, foreign.Reason);
+        var overlap = Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Create, true));
+        Assert.Equal(AiProxyWebSocketRejection.OverlappingCreate, overlap.Reason);
+    }
+
+    [Fact]
+    public void Accept_TaggedInterruptIsNoncapturingUntilOwnTerminalIncludingLateAcknowledgement()
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        var control = Send(exchange, """{"type":"response.interrupt","response_id":"fixture1","mode":"discard_partial_items"}""", true);
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, control.Diagnostic);
+        Assert.Equal(AiProxyWebSocketPhase.Discarding, exchange.Phase);
+        Assert.Null(Send(exchange, """{"type":"response.interrupt.accepted","response_id":"fixture1"}""", false).Completion);
+        Assert.True(exchange.Pending);
+        Assert.Null(Send(exchange, """{"type":"response.incomplete","response":{"id":"fixture1","incomplete_details":{"reason":"interrupted"}}}""", false).Completion);
+        Send(exchange, Create, true);
+        Assert.Equal(AiProxyCaptureEvent.ControlIgnored, Send(exchange, """{"type":"response.interrupt.accepted","response_id":"fixture1"}""", false).Diagnostic);
+        Send(exchange, Created("fixture2"), false);
+        Assert.Equal("fixture2", Send(exchange, Completed("fixture2"), false).Completion!.ResponseId);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"response.interrupt","response_id":"other","mode":"discard_partial_items"}""", true)]
+    [InlineData("""{"type":"response.interrupt","response_id":"fixture1","mode":"other"}""", true)]
+    [InlineData("""{"type":"response.interrupt.accepted","response_id":"fixture1"}""", false)]
+    public void Accept_UnsolicitedOrUnattributableInterruptIsRejected(string message, bool outgoing)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        Assert.Equal(AiProxyWebSocketRejection.InvalidInterruption,
+            Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, message, outgoing)).Reason);
+    }
+
+    [Theory]
+    [InlineData("[]", false, "InvalidEnvelope")]
+    [InlineData("{", true, "InvalidJson")]
+    [InlineData("""{"type":"response.created","response":{}}""", false, "MissingStartIdentity")]
+    [InlineData("""{"type":"response.completed","response_id":"fixture1","response":{"id":"other"}}""", false, "ConflictingIdentity")]
+    [InlineData("""{"type":"response.processed"}""", true, "UnknownOutgoing")]
+    public void Accept_ExactFixedReasonForMalformedOrUnsupportedMessage(string message, bool outgoing, string reason)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        var exception = Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, message, outgoing));
+        Assert.Equal(reason, exception.Reason.ToString());
+    }
+
+    [Fact]
+    public void Accept_OrphanResponseAndDuplicateStartAreRefused()
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Assert.Equal(AiProxyWebSocketRejection.OrphanResponse,
+            Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Created("fixture1"), false)).Reason);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        Assert.Equal(AiProxyWebSocketRejection.DuplicateStart,
+            Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Created("fixture1"), false)).Reason);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"response.failed","response":{"id":"fixture1","status":"in_progress"}}""")]
+    [InlineData("""{"type":"response.incomplete","response":{"id":"fixture1","status":"completed"}}""")]
+    [InlineData("""{"type":"response.canceled","response":{"id":"fixture1","status":null}}""")]
+    [InlineData("""{"type":"response.cancelled","response_id":"fixture1","status":"failed"}""")]
+    [InlineData("""{"type":"response.failed","status":"in_progress","response":{"id":"fixture1","status":"failed"}}""")]
+    public void Accept_ContradictoryAbortCannotResetDiscardingExchange(string terminal)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        Send(exchange, """{"type":"response.unknown","response_id":"fixture1"}""", false);
+        Assert.Equal(AiProxyWebSocketRejection.InvalidAbort,
+            Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, terminal, false)).Reason);
+        Assert.Equal(AiProxyWebSocketPhase.Discarding, exchange.Phase);
+        Assert.Equal(AiProxyWebSocketRejection.OverlappingCreate,
+            Assert.Throws<AiProxyWebSocketMessageException>(() => Send(exchange, Create, true)).Reason);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"response.failed","response":{"id":"fixture1","status":"failed"}}""")]
+    [InlineData("""{"type":"response.incomplete","response":{"id":"fixture1","status":"incomplete"}}""")]
+    [InlineData("""{"type":"response.cancelled","response":{"id":"fixture1","status":"canceled"}}""")]
+    [InlineData("""{"type":"response.canceled","response":{"id":"fixture1"}}""")]
+    public void Accept_MatchingAbortStatusOrOmissionPermitsNextAcknowledgedTurn(string terminal)
+    {
+        var exchange = new AiProxyWebSocketExchange(1024);
+        Send(exchange, Create, true);
+        Send(exchange, Created("fixture1"), false);
+        Send(exchange, """{"type":"response.unknown","response_id":"fixture1"}""", false);
+        Assert.Equal(AiProxyCaptureEvent.ExchangeAborted, Send(exchange, terminal, false).Diagnostic);
+        Assert.Equal("fixture2", Complete(exchange, "fixture2").ResponseId);
     }
 
     private static AiProxyWebSocketCompletion Complete(AiProxyWebSocketExchange exchange, string id)

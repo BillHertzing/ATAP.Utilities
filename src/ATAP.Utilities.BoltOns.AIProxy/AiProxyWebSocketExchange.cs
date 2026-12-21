@@ -1,19 +1,54 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Text.Json;
 
 namespace ATAP.Utilities.BoltOns.AIProxy;
+
+internal enum AiProxyWebSocketPhase { Idle, AwaitingStart, Bound, Prewarm, Discarding }
+internal enum AiProxyWebSocketDirection { Incoming, Outgoing }
+internal enum AiProxyWebSocketRejection
+{
+    InvalidJson,
+    InvalidEnvelope,
+    DuplicateField,
+    InvalidSessionControl,
+    InvalidGenerateFlag,
+    InvalidCancellation,
+    InvalidInterruption,
+    UnknownOutgoing,
+    OverlappingCreate,
+    UnknownIncoming,
+    ProviderError,
+    OrphanResponse,
+    InvalidIdentity,
+    ConflictingIdentity,
+    ForeignIdentity,
+    MissingStartIdentity,
+    DuplicateStart,
+    MissingTerminalIdentity,
+    UnboundTerminal,
+    InvalidCompletion,
+    InvalidAbort,
+    ProjectionFailed,
+    UnexpectedFailure,
+}
+
+internal sealed class AiProxyWebSocketMessageException(AiProxyWebSocketRejection reason) : Exception
+{
+    internal AiProxyWebSocketRejection Reason { get; } = reason;
+}
 
 internal sealed record AiProxyWebSocketCompletion(
     string ResponseId, ProxyObservedBody Request, ProxyObservedBody Response, DateTimeOffset StartedAtUtc);
 
 internal readonly record struct AiProxyWebSocketExchangeStep(
-    AiProxyCaptureEvent? Diagnostic = null, AiProxyWebSocketCompletion? Completion = null);
+    AiProxyCaptureEvent? Diagnostic = null, AiProxyWebSocketCompletion? Completion = null,
+    AiProxyWebSocketRejection? Rejection = null);
 
 /// <summary>
-/// A socket can carry successive Responses exchanges. Retain at most one attributable exchange, and bound its
-/// retained messages independently of the connection lifetime. Ambiguous message sequences stop capture.
+/// A socket can carry successive Responses exchanges. Retain at most one attributable exchange and never
+/// retain a prewarm, interrupted or ambiguous exchange. A known bound exchange can be discarded until
+/// its own validated terminal; an unbound or overlapping request has no safe recovery boundary.
 /// </summary>
 internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 {
@@ -25,28 +60,42 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
     private readonly HashSet<string> terminalIds = new(StringComparer.Ordinal);
     private bool pending;
     private bool discarded;
+    private bool prewarm;
+    private bool sawCreated;
     private bool sawUnboundResponse;
+    private bool interruptRequested;
     private byte[]? request;
     private string? responseId;
     private DateTimeOffset startedAt;
     private long responseBytes;
 
     internal bool Pending => pending;
+    internal AiProxyWebSocketPhase Phase => !pending ? AiProxyWebSocketPhase.Idle :
+        prewarm ? AiProxyWebSocketPhase.Prewarm :
+        discarded ? AiProxyWebSocketPhase.Discarding :
+        responseId is null ? AiProxyWebSocketPhase.AwaitingStart : AiProxyWebSocketPhase.Bound;
 
     internal AiProxyWebSocketExchangeStep Accept(byte[] message, bool outgoing, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(message);
-        using var document = JsonDocument.Parse(message);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object ||
-            !TryReadUnique(root, "type", out var type) ||
-            type.ValueKind != JsonValueKind.String)
+        try
         {
-            throw new InvalidDataException("Invalid WebSocket conversation message.");
-        }
+            using var document = JsonDocument.Parse(message);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !TryReadUnique(root, "type", out var type) ||
+                type.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(type.GetString()))
+            {
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidEnvelope);
+            }
 
-        var name = type.GetString()!;
-        return outgoing ? AcceptRequest(root, name, message, now) : AcceptResponse(root, name, message);
+            var name = type.GetString()!;
+            return outgoing ? AcceptRequest(root, name, message, now) : AcceptResponse(root, name, message);
+        }
+        catch (JsonException)
+        {
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidJson);
+        }
     }
 
     private AiProxyWebSocketExchangeStep AcceptRequest(JsonElement root, string name, byte[] message, DateTimeOffset now)
@@ -57,7 +106,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
             if (!TryReadUnique(root, "session", out var session) || session.ValueKind != JsonValueKind.Object ||
                 ReadResponseId(root) is not null)
             {
-                throw new InvalidDataException("Invalid WebSocket session control.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidSessionControl);
             }
 
             return new(AiProxyCaptureEvent.ControlIgnored);
@@ -70,20 +119,68 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
                     ? !string.Equals(id, responseId, StringComparison.Ordinal)
                     : !terminalIds.Contains(id)))
             {
-                throw new InvalidDataException("Ambiguous WebSocket cancellation.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidCancellation);
             }
 
             // A cancel request is not itself confirmation of termination. Wait for the matching terminal event.
             return new(AiProxyCaptureEvent.ControlIgnored);
         }
 
-        if (name != "response.create" || pending)
+        if (name == "response.interrupt")
         {
-            throw new InvalidDataException("Ambiguous WebSocket conversation request.");
+            // Codex 0.179.0 sends an explicit bound ID and discard_partial_items mode. No interrupted
+            // content is eligible for publication, even if the server subsequently reports completion.
+            var id = ReadResponseId(root);
+            if (!pending || responseId is null || id != responseId || interruptRequested ||
+                !TryReadUnique(root, "mode", out var mode) || mode.ValueKind != JsonValueKind.String ||
+                !mode.ValueEquals("discard_partial_items"))
+            {
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidInterruption);
+            }
+
+            interruptRequested = true;
+            DiscardCurrent();
+            return new(AiProxyCaptureEvent.ControlIgnored);
+        }
+
+        if (name != "response.create")
+        {
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.UnknownOutgoing);
+        }
+
+        if (pending)
+        {
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.OverlappingCreate);
+        }
+
+        // The explicit generate:false request is the Codex v2 prewarm. It can carry history, but it
+        // does not generate a conversation. Track its boundary without retaining either message body.
+        bool? generate = ReadGenerate(root);
+        if (TryReadUnique(root, "response", out var inner))
+        {
+            if (inner.ValueKind != JsonValueKind.Object)
+            {
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidEnvelope);
+            }
+
+            bool? nested = ReadGenerate(inner);
+            if (generate.HasValue && nested.HasValue)
+            {
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidGenerateFlag);
+            }
+
+            generate ??= nested;
         }
 
         pending = true;
         startedAt = now;
+        if (generate == false)
+        {
+            prewarm = true;
+            discarded = true;
+            return new(AiProxyCaptureEvent.ControlIgnored);
+        }
+
         if (message.Length > maximumBytes)
         {
             discarded = true;
@@ -96,9 +193,10 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
     private AiProxyWebSocketExchangeStep AcceptResponse(JsonElement root, string name, byte[] message)
     {
-        // Codex emits these protocol metadata events out of band, sometimes before response.created.
-        // They are not response content and never establish identity or advance the pending exchange.
-        if (name is "codex.rate_limits" or "codex.response.metadata")
+        // Codex 0.179.0 handles these independent metadata and engine timing notifications. None is
+        // a response start, terminal or content event. Do not read their identity or retain payloads.
+        if (name is "codex.rate_limits" or "codex.response.metadata" or "response.metadata" or
+            "responsesapi.websocket_timing")
         {
             return new(AiProxyCaptureEvent.ControlIgnored);
         }
@@ -107,21 +205,48 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         {
             if (ReadResponseId(root) is not null)
             {
-                throw new InvalidDataException("Response identity in WebSocket session control.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidSessionControl);
             }
 
             return new(AiProxyCaptureEvent.ControlIgnored);
         }
 
-        // Do not associate a late terminal from the previous turn with a new turn.
         var id = ReadResponseId(root);
         bool completed = name == "response.completed";
         bool aborted = name is "response.failed" or "response.incomplete" or "response.cancelled" or "response.canceled";
-        if (!IsResponseEvent(name))
+        bool interruption = name is "response.interrupt.accepted" or "response.interrupt.failed";
+        if (interruption)
         {
-            throw new InvalidDataException("Unattributable WebSocket response.");
+            // The acknowledgement may follow the actual terminal. A previously finished identity
+            // cannot advance another exchange.
+            if (id is not null && terminalIds.Contains(id))
+            {
+                return new(AiProxyCaptureEvent.ControlIgnored);
+            }
+
+            if (!interruptRequested || id is null || id != responseId)
+            {
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidInterruption);
+            }
+
+            return new(AiProxyCaptureEvent.ControlIgnored);
         }
 
+        if (!IsResponseEvent(name))
+        {
+            var reason = name == "error" ? AiProxyWebSocketRejection.ProviderError : AiProxyWebSocketRejection.UnknownIncoming;
+            if (pending && responseId is not null && id == responseId)
+            {
+                // This message cannot contribute to a known good capture. Retain just the established
+                // identity and wait for its actual terminal. Never infer a boundary from an unknown event.
+                DiscardCurrent();
+                return new(AiProxyCaptureEvent.MessageRejected, Rejection: reason);
+            }
+
+            throw new AiProxyWebSocketMessageException(reason);
+        }
+
+        // Do not associate a late terminal or delta from a previous turn with a new turn.
         if (id is not null && terminalIds.Contains(id))
         {
             return new(AiProxyCaptureEvent.ControlIgnored);
@@ -129,28 +254,44 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
         if (!pending)
         {
-            throw new InvalidDataException("Unattributable WebSocket response.");
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.OrphanResponse);
         }
 
         if (id is not null && responseId is not null &&
             !string.Equals(id, responseId, StringComparison.Ordinal))
         {
-            throw new InvalidDataException("Ambiguous WebSocket response identity.");
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.ForeignIdentity);
         }
 
-        // An arbitrary item/delta is not a response-start acknowledgment. Drop it instead of binding the
-        // still-pending request to a potentially late event from the prior exchange.
-        if (responseId is null)
+        bool start = name is "response.created" or "response.queued" or "response.in_progress";
+        if (start)
         {
-            if (name is "response.created" or "response.queued" or "response.in_progress")
+            if (id is null)
             {
-                responseId = id ?? throw new InvalidDataException("Missing WebSocket response-start identity.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.MissingStartIdentity);
             }
-            else if (completed || aborted)
+
+            if (name == "response.created")
+            {
+                if (sawCreated)
+                {
+                    throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.DuplicateStart);
+                }
+
+                sawCreated = true;
+            }
+
+            responseId ??= id;
+        }
+        else if (responseId is null)
+        {
+            // An arbitrary item/delta is not a response-start acknowledgement. Drop it rather than
+            // binding the pending request to a potentially late event from the prior exchange.
+            if (completed || aborted)
             {
                 if (terminalOrder.Count != 0 || sawUnboundResponse || id is null)
                 {
-                    throw new InvalidDataException("Unbound WebSocket terminal response.");
+                    throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.UnboundTerminal);
                 }
 
                 responseId = id;
@@ -166,11 +307,12 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         {
             if (id is null || responseId is null)
             {
-                throw new InvalidDataException("Missing WebSocket terminal response identity.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.MissingTerminalIdentity);
             }
 
             if (aborted)
             {
+                ValidateAbortedStatus(root, name);
                 Reset(id);
                 return new(AiProxyCaptureEvent.ExchangeAborted);
             }
@@ -183,10 +325,8 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         {
             if (responses.Count >= MaximumMessages || responseBytes + message.Length > maximumBytes - request!.Length)
             {
-                discarded = true;
+                DiscardCurrent();
                 reachedLimit = true;
-                request = null;
-                responses.Clear();
             }
             else
             {
@@ -201,6 +341,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         }
 
         AiProxyWebSocketCompletion? result = null;
+        bool wasPrewarm = prewarm;
         if (!discarded)
         {
             var capturedRequest = request!;
@@ -209,7 +350,16 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         }
 
         Reset(id!);
-        return new(reachedLimit ? AiProxyCaptureEvent.ExchangeLimit : null, result);
+        return new(reachedLimit ? AiProxyCaptureEvent.ExchangeLimit :
+            wasPrewarm ? AiProxyCaptureEvent.ControlIgnored : null, result);
+    }
+
+    private void DiscardCurrent()
+    {
+        discarded = true;
+        request = null;
+        responses.Clear();
+        responseBytes = 0;
     }
 
     private void Reset(string terminalId)
@@ -221,13 +371,58 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
         terminalOrder.Enqueue(terminalId);
         terminalIds.Add(terminalId);
+        DiscardCurrent();
         pending = false;
         discarded = false;
+        prewarm = false;
+        sawCreated = false;
         sawUnboundResponse = false;
-        request = null;
+        interruptRequested = false;
         responseId = null;
-        responses.Clear();
-        responseBytes = 0;
+    }
+
+    private static bool? ReadGenerate(JsonElement root)
+    {
+        if (!TryReadUnique(root, "generate", out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidGenerateFlag),
+        };
+    }
+
+    private static void ValidateAbortedStatus(JsonElement root, string name)
+    {
+        // An explicit contradictory or nonstring status cannot establish a safe terminal boundary.
+        // An omitted status is permitted because the event type and independently bound identity
+        // already establish termination. Check both possible locations if present.
+        if ((TryReadUnique(root, "status", out var outerStatus) && !MatchesAbortStatus(outerStatus, name)) ||
+            (TryReadUnique(root, "response", out var response) &&
+             TryReadUnique(response, "status", out var innerStatus) && !MatchesAbortStatus(innerStatus, name)))
+        {
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidAbort);
+        }
+    }
+
+    private static bool MatchesAbortStatus(JsonElement status, string name)
+    {
+        if (status.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        return name switch
+        {
+            "response.failed" => status.ValueEquals("failed"),
+            "response.incomplete" => status.ValueEquals("incomplete"),
+            "response.cancelled" or "response.canceled" => status.ValueEquals("cancelled") || status.ValueEquals("canceled"),
+            _ => false,
+        };
     }
 
     private static void ValidateCompletedStatus(JsonElement root)
@@ -237,7 +432,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
             (TryReadUnique(response, "status", out var status) &&
              (status.ValueKind != JsonValueKind.String || !status.ValueEquals("completed"))))
         {
-            throw new InvalidDataException("Invalid WebSocket completion.");
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidCompletion);
         }
     }
 
@@ -249,7 +444,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         {
             if (response.ValueKind != JsonValueKind.Object)
             {
-                throw new InvalidDataException("Invalid WebSocket response identity.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidIdentity);
             }
 
             nested = ReadId(response, "id");
@@ -257,7 +452,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
         if (direct is not null && nested is not null && !string.Equals(direct, nested, StringComparison.Ordinal))
         {
-            throw new InvalidDataException("Conflicting WebSocket response identity.");
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.ConflictingIdentity);
         }
 
         return nested ?? direct;
@@ -273,7 +468,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } id ||
             id.Length is 0 or > MaximumResponseIdLength || string.IsNullOrWhiteSpace(id))
         {
-            throw new InvalidDataException("Invalid WebSocket response identity.");
+            throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidIdentity);
         }
 
         return id;
@@ -292,7 +487,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
             if (found)
             {
-                throw new InvalidDataException("Duplicate WebSocket conversation field.");
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.DuplicateField);
             }
 
             found = true;

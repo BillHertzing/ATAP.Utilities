@@ -45,7 +45,12 @@ internal sealed class AiProxyCaptureDiagnostics : IDisposable
     private static readonly AiProxyCaptureRoute[] Routes = Enum.GetValues<AiProxyCaptureRoute>();
     private static readonly AiProxyCaptureProtocol[] Protocols = Enum.GetValues<AiProxyCaptureProtocol>();
     private static readonly AiProxyCaptureEvent[] Events = Enum.GetValues<AiProxyCaptureEvent>();
+    private static readonly AiProxyWebSocketDirection[] Directions = Enum.GetValues<AiProxyWebSocketDirection>();
+    private static readonly AiProxyWebSocketPhase[] Phases = Enum.GetValues<AiProxyWebSocketPhase>();
+    private static readonly AiProxyWebSocketRejection[] Rejections = Enum.GetValues<AiProxyWebSocketRejection>();
     private readonly long[,,] counts = new long[Routes.Length, Protocols.Length, Events.Length];
+    private readonly long[,,,,] rejections = new long[Routes.Length, Protocols.Length, Directions.Length,
+        Phases.Length, Rejections.Length];
     private readonly Lock flushGate = new();
     private readonly ILogger logger;
     private readonly ITimer timer;
@@ -59,24 +64,34 @@ internal sealed class AiProxyCaptureDiagnostics : IDisposable
 
     internal void Record(ProxyRouteMatch route, string? protocol, AiProxyCaptureEvent outcome)
     {
-        var routeCode = route.Provider switch
-        {
-            "openai-chatgpt" or "openai-chatgpt-websocket" => AiProxyCaptureRoute.CodexResponses,
-            "openai-chatgpt-mcp" => AiProxyCaptureRoute.CodexMcp,
-            "openai" => AiProxyCaptureRoute.OpenAiResponses,
-            "anthropic" => AiProxyCaptureRoute.Anthropic,
-            _ => AiProxyCaptureRoute.Other,
-        };
-        var protocolCode = protocol switch
-        {
-            "Http1" => AiProxyCaptureProtocol.Http1,
-            "Http2" => AiProxyCaptureProtocol.Http2,
-            "WebSocketHttp1" => AiProxyCaptureProtocol.WebSocketHttp1,
-            "WebSocketHttp2" => AiProxyCaptureProtocol.WebSocketHttp2,
-            _ => AiProxyCaptureProtocol.Unknown,
-        };
-        Interlocked.Increment(ref counts[(int)routeCode, (int)protocolCode, (int)outcome]);
+        Interlocked.Increment(ref counts[(int)RouteCode(route), (int)ProtocolCode(protocol), (int)outcome]);
     }
+
+    internal void RecordMessageRejection(ProxyRouteMatch route, string? protocol, bool outgoing,
+        AiProxyWebSocketPhase phase, AiProxyWebSocketRejection reason)
+    {
+        var direction = outgoing ? AiProxyWebSocketDirection.Outgoing : AiProxyWebSocketDirection.Incoming;
+        Interlocked.Increment(ref rejections[(int)RouteCode(route), (int)ProtocolCode(protocol), (int)direction,
+            (int)phase, (int)reason]);
+    }
+
+    private static AiProxyCaptureRoute RouteCode(ProxyRouteMatch route) => route.Provider switch
+    {
+        "openai-chatgpt" or "openai-chatgpt-websocket" => AiProxyCaptureRoute.CodexResponses,
+        "openai-chatgpt-mcp" => AiProxyCaptureRoute.CodexMcp,
+        "openai" => AiProxyCaptureRoute.OpenAiResponses,
+        "anthropic" => AiProxyCaptureRoute.Anthropic,
+        _ => AiProxyCaptureRoute.Other,
+    };
+
+    private static AiProxyCaptureProtocol ProtocolCode(string? protocol) => protocol switch
+    {
+        "Http1" => AiProxyCaptureProtocol.Http1,
+        "Http2" => AiProxyCaptureProtocol.Http2,
+        "WebSocketHttp1" => AiProxyCaptureProtocol.WebSocketHttp1,
+        "WebSocketHttp2" => AiProxyCaptureProtocol.WebSocketHttp2,
+        _ => AiProxyCaptureProtocol.Unknown,
+    };
 
     internal void Flush()
     {
@@ -119,6 +134,43 @@ internal sealed class AiProxyCaptureDiagnostics : IDisposable
 
         Report(LogLevel.Information, information);
         Report(LogLevel.Warning, warnings);
+        FlushMessageRejections();
+    }
+
+    private void FlushMessageRejections()
+    {
+        // Keep each Windows event bounded even if all fixed rejection buckets are populated.
+        const int MaximumSummaryLength = 3000;
+        var summary = new StringBuilder();
+        foreach (var route in Routes)
+        foreach (var protocol in Protocols)
+        foreach (var direction in Directions)
+        foreach (var phase in Phases)
+        foreach (var reason in Rejections)
+        {
+            long count = Interlocked.Exchange(ref rejections[(int)route, (int)protocol, (int)direction,
+                (int)phase, (int)reason], 0);
+            if (count == 0)
+            {
+                continue;
+            }
+
+            var entry = $"{route}/{protocol}/MessageRejected/{direction}/{phase}/{reason}={count.ToString(CultureInfo.InvariantCulture)}";
+            if (summary.Length + entry.Length + 2 > MaximumSummaryLength)
+            {
+                Report(LogLevel.Warning, summary);
+                summary.Clear();
+            }
+
+            if (summary.Length != 0)
+            {
+                summary.Append(", ");
+            }
+
+            summary.Append(entry);
+        }
+
+        Report(LogLevel.Warning, summary);
     }
 
     private static bool IsCaptureLoss(AiProxyCaptureRoute route, AiProxyCaptureEvent outcome) =>

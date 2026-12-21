@@ -276,13 +276,21 @@ internal sealed class AiProxyCaptureObserver
 
                 reader.Accept(args.Buffer.AsSpan(args.Offset, args.Count), message =>
                 {
+                    var phase = state.Exchange.Phase;
                     try
                     {
-                        ObserveSocketMessage(state, session.HttpClient.Response.StatusCode, message, outgoing);
+                        ObserveSocketMessage(state, session.HttpClient.Response.StatusCode, message, outgoing, phase);
+                    }
+                    catch (AiProxyWebSocketMessageException exception)
+                    {
+                        messageFailed = true;
+                        RecordMessageRejection(state, outgoing, phase, exception.Reason);
+                        throw;
                     }
                     catch (Exception)
                     {
                         messageFailed = true;
+                        RecordMessageRejection(state, outgoing, phase, AiProxyWebSocketRejection.UnexpectedFailure);
                         throw;
                     }
                 });
@@ -305,7 +313,8 @@ internal sealed class AiProxyCaptureObserver
         }
     }
 
-    private void ObserveSocketMessage(Observation state, int statusCode, byte[] message, bool outgoing)
+    private void ObserveSocketMessage(Observation state, int statusCode, byte[] message, bool outgoing,
+        AiProxyWebSocketPhase phase)
     {
         var now = DateTimeOffset.UtcNow;
         var step = state.Exchange.Accept(message, outgoing, now);
@@ -314,11 +323,31 @@ internal sealed class AiProxyCaptureObserver
             Record(state, observation);
         }
 
+        if (step.Rejection is { } rejection)
+        {
+            RecordMessageRejection(state, outgoing, phase, rejection);
+        }
+
         if (step.Completion is { } completion)
         {
-            Publish(CreateSocketObservation(state.Harness, state.Route, state.Protocol, statusCode, completion, now));
+            try
+            {
+                Publish(CreateSocketObservation(state.Harness, state.Route, state.Protocol, statusCode, completion, now));
+            }
+            catch (Exception)
+            {
+                // Accept established and closed the exchange before projection. No content from this
+                // failed completion is queued, and a fresh request must establish its own response.
+                Dropped++;
+                Record(state, AiProxyCaptureEvent.MessageRejected);
+                RecordMessageRejection(state, outgoing, phase, AiProxyWebSocketRejection.ProjectionFailed);
+            }
         }
     }
+
+    private void RecordMessageRejection(Observation state, bool outgoing, AiProxyWebSocketPhase phase,
+        AiProxyWebSocketRejection reason) =>
+        diagnostics?.RecordMessageRejection(state.Route, state.Protocol, outgoing, phase, reason);
 
     internal static ProxyObservedConversation CreateSocketObservation(string harness, ProxyRouteMatch route,
         string protocol, int statusCode, AiProxyWebSocketCompletion completion, DateTimeOffset completedAtUtc)

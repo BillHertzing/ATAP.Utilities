@@ -1,6 +1,7 @@
 #if AIPROXY_INTERNALS_VISIBLE
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -8,6 +9,7 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Titanium.Web.Proxy.EventArguments;
 using Titanium.Web.Proxy.Http;
 using Xunit;
@@ -55,7 +57,9 @@ public sealed class AiProxyWebSocketAdapterTests
         Tap(session, false, """{"type":"codex.rate_limits","synthetic":"not capture content"}""", false);
         Tap(session, true, RequestText, false);
         Tap(session, false, """{"type":"codex.response.metadata","response_id":"not-the-conversation"}""", false);
+        Tap(session, false, """{"type":"response.metadata","response_id":"not-the-conversation","private":"never retained"}""", false);
         Tap(session, false, CreatedText, false);
+        Tap(session, false, """{"type":"responsesapi.websocket_timing","timing_metrics":{"private":"never retained"}}""", false);
         Tap(session, false, """{"type":"codex.rate_limits","synthetic":"not capture content"}""", false);
         Tap(session, false, CompleteText, false);
 
@@ -193,7 +197,9 @@ public sealed class AiProxyWebSocketAdapterTests
         observer.Admit(session, "codex", Route);
         observer.SocketUpgrade(session);
         Tap(session, true, RequestText, false);
+        Tap(session, false, """{"type":"response.metadata","response_id":"not-the-conversation","private":"never retained"}""", false);
         Tap(session, false, CreatedText, false);
+        Tap(session, false, """{"type":"responsesapi.websocket_timing","timing_metrics":{"private":"never retained"}}""", false);
         SendBorrowed(session, false, Frame([0x03, 0xE8], false, false, 8));
         Assert.Equal(0, observer.Active);
         Assert.False(Attached(session));
@@ -201,6 +207,72 @@ public sealed class AiProxyWebSocketAdapterTests
         observer.CompleteHttp(session);
         Assert.False(observer.Completed.TryRead(out _));
         observer.Stop();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ActualSessionPrewarmAndRejectedBoundExchangeDoNotContaminateNextGeneration(bool http2)
+    {
+        var session = CreateSession(http2, http2 ? 200 : 101, null);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+        TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, "codex", Route, observer);
+        observer.SocketUpgrade(session);
+        Tap(session, true, """{"type":"response.create","generate":false,"input":"synthetic-private-prewarm"}""", false);
+        Tap(session, false, """{"type":"response.completed","response":{"id":"fixture-warmup","status":"completed"}}""", false);
+        Assert.False(observer.Completed.TryRead(out _));
+        Tap(session, true, """{"type":"response.create","input":"synthetic-private-rejected"}""", false);
+        Tap(session, false, """{"type":"response.created","response":{"id":"fixture-rejected"}}""", false);
+        Tap(session, false, """{"type":"response.unrecognized","response_id":"fixture-rejected","private":"synthetic-private-data"}""", false);
+        Assert.True(Attached(session));
+        Tap(session, false, """{"type":"response.completed","response":{"id":"fixture-rejected","status":"completed"}}""", false);
+        Assert.False(observer.Completed.TryRead(out _));
+        Tap(session, true, RequestText, false);
+        Tap(session, false, CreatedText, false);
+        Tap(session, false, CompleteText, false);
+
+        Assert.True(observer.Completed.TryRead(out var result));
+        Assert.Equal("fixture-response", result!.ResponseId);
+        Assert.Equal(RequestText, Encoding.UTF8.GetString(result.Request.Messages[0]));
+        Assert.DoesNotContain("synthetic-private", string.Concat(result.Response.Messages.Select(Encoding.UTF8.GetString)));
+        Assert.Equal(7L, result.Usage!.RequestTokens);
+        Assert.False(observer.Completed.TryRead(out _));
+        observer.CompleteHttp(session);
+        observer.Stop();
+    }
+
+    [Fact]
+    public void ActualSessionFailureReportsFixedReasonDirectionAndPhaseAndDetaches()
+    {
+        var session = CreateSession(false, 101, null);
+        var logger = new WarningLogger();
+        using var diagnostics = new AiProxyCaptureDiagnostics(logger, TimeProvider.System);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, diagnostics: diagnostics);
+        observer.Admit(session, "codex", Route);
+        observer.SocketUpgrade(session);
+        Tap(session, true, RequestText, false);
+        Tap(session, false, CreatedText, false);
+        Tap(session, false, """{"type":"synthetic-private-event","private":"synthetic-private-body"}""", false);
+
+        Assert.False(Attached(session));
+        Assert.False(observer.Completed.TryRead(out _));
+        diagnostics.Flush();
+        Assert.Contains(logger.Entries, entry => entry.Contains("CodexResponses/WebSocketHttp1/MessageRejected/Incoming/Bound/UnknownIncoming=1", StringComparison.Ordinal));
+        Assert.All(logger.Entries, entry => Assert.DoesNotContain("synthetic-private", entry));
+        observer.Stop();
+    }
+
+    private sealed class WarningLogger : ILogger
+    {
+        internal List<string> Entries { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+                Entries.Add(formatter(state, exception));
+        }
     }
 
     private static SessionEventArgs CreateSession(bool http2, int status, string? extension)

@@ -144,11 +144,69 @@ public sealed class AiProxyWebSocketPipelineTests
         socket.Text(Request("fixture-ambiguous-prompt"), true, Start, fragmented: true);
         socket.Text(Created(FirstId), false, Start.AddSeconds(1));
 
-        Assert.Throws<InvalidDataException>(() =>
+        var error = Assert.Throws<AiProxyWebSocketMessageException>(() =>
             socket.Text(Completed(SecondId, 11, 7, 2, 1), false, Start.AddSeconds(2), fragmented: true));
 
+        Assert.Equal(AiProxyWebSocketRejection.ForeignIdentity, error.Reason);
         Assert.Empty(published);
         Assert.Equal(0, socket.Published);
+    }
+
+    [Fact]
+    public async Task FragmentedSocketPrewarmAndDiscardedBoundTurn_OnlyLaterGenerationReachesStoreAndOutbox()
+    {
+        var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
+        var socket = new SocketFixture(observation => Assert.True(channel.Writer.TryWrite(observation)));
+        var path = await DevelopmentAiProxyK01Tests.CreateStoreAsync();
+        var factory = new StoreFactory(path);
+        var validation = await AiProxyK01StoreValidator.ValidateAsync(factory,
+            Development.DevActivationFixture.Development, CancellationToken.None);
+        var clock = new FixtureClock(Start.AddSeconds(30));
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance, clock,
+            validateStore: validation.ValidateCaptureConnectionAsync);
+
+        socket.Text("""{"type":"response.create","generate":false,"input":"fixture-warm-private"}""", true, Start, fragmented: true);
+        socket.Text("""{"type":"response.metadata","metadata":{"private":"fixture-metadata-private"}}""", false, Start);
+        socket.Text(Completed("fixture-warm-id", 99, 0, 0, 0), false, Start.AddSeconds(1), fragmented: true);
+        socket.Text(Request("fixture-discard-private"), true, Start.AddSeconds(2), fragmented: true);
+        socket.Text(Created(FirstId), false, Start.AddSeconds(3));
+        socket.Text(JsonSerializer.Serialize(new { type = "response.unrecognized", response_id = FirstId, private_data = "fixture-rejected-private" }), false, Start.AddSeconds(4));
+        socket.Text(Completed(FirstId, 90, 90, 0, 0), false, Start.AddSeconds(5));
+        socket.Text(Request(SecondPrompt), true, Start.AddSeconds(6), fragmented: true);
+        socket.Text(Created(SecondId), false, Start.AddSeconds(7));
+        socket.Text("""{"type":"responsesapi.websocket_timing","timing_metrics":{"private":"fixture-timing-private"}}""", false, Start.AddSeconds(7));
+        socket.Text(Delta(SecondId), false, Start.AddSeconds(8), fragmented: true);
+        socket.Text(Completed(SecondId, 31, 11, 5, 4), false, Start.AddSeconds(9), fragmented: true);
+        channel.Writer.Complete();
+
+        Assert.Equal(1, socket.Published);
+        await consumer.RunAsync(CancellationToken.None);
+        Assert.Equal(1, consumer.Captured);
+        Assert.Equal(0, consumer.Failed);
+        await using var db = (SqliteConnection)await factory.OpenAsync(CancellationToken.None);
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM AISupervisorExchange"));
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM AISupervisorPrompt"));
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM AISupervisorUsage WHERE AvailabilityCode='Complete' AND ProviderReported=1"));
+        Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM AISupervisorRequest WHERE BodyBytes IS NOT NULL OR HeaderMetadataJson IS NOT NULL"));
+        Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM AISupervisorResponse WHERE BodyBytes IS NOT NULL OR HeaderMetadataJson IS NOT NULL OR ProviderRequestId IS NOT NULL"));
+
+        var outbox = new RecordingOutbox();
+        var relay = new AiProxyOutboxRelay(factory, outbox, Active, NullLogger.Instance, clock);
+        await relay.ReconcileAsync(CancellationToken.None);
+        await relay.ReconcileAsync(CancellationToken.None);
+        var batch = Assert.Single(outbox.Batches);
+        using var json = JsonDocument.Parse(batch.Payload);
+        Assert.Equal(SecondPrompt, json.RootElement.GetProperty("prompt").GetProperty("sanitizedPrompt").GetString());
+        var attempt = Assert.Single(json.RootElement.GetProperty("attempts").EnumerateArray());
+        var usage = attempt.GetProperty("usage");
+        Assert.Equal(31L, usage.GetProperty("requestTokens").GetInt64());
+        Assert.Equal(11L, usage.GetProperty("responseTokens").GetInt64());
+        string wire = Encoding.UTF8.GetString(batch.Payload.Span);
+        foreach (string canary in new[] { "fixture-warm-private", "fixture-warm-id", "fixture-metadata-private",
+                     "fixture-discard-private", "fixture-rejected-private", "fixture-timing-private", FirstId, SecondId, RawResponse })
+        {
+            Assert.DoesNotContain(canary, wire, StringComparison.Ordinal);
+        }
     }
 
     private static void AssertPayload(BoltOnUploadBatch batch, string prompt, string classification,

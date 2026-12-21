@@ -144,14 +144,15 @@ Describe 'ApplicationBuild-1Stage.otter is a thin runner plan' {
     $script:RunnerPath | Should -Exist
   }
 
-  It 'contains exactly one Exec block invoking pwsh -NoProfile -File with the runner' {
+  It 'contains exactly one Exec block invoking all-users PowerShell with profiles and no interactive prompt' {
     ([regex]::Matches($script:PlanText, '(?im)^\s*(InedoCore::)?Exec\s*\(')).Count | Should -Be 1
-    $script:PlanText | Should -Match 'FileName:\s*pwsh'
+    $script:PlanText | Should -Match 'FileName:\s*C:\\Program Files\\PowerShell\\7\\pwsh[.]exe,'
     $code = (($script:PlanText -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n")
     $arguments = @([regex]::Matches($code, '(?im)^\s*Arguments:\s*>>(?<args>.*?)>>'))
     $arguments.Count | Should -Be 1
     $arguments[0].Groups['args'].Value | Should -Match '(?i)(?:^|\s)-File\s+"\$InvokeApplicationBuildStageScript"(?:\s|$)'
-    $arguments[0].Groups['args'].Value | Should -Match '(?i)(?:^|\s)-NoProfile(?:\s|$)'
+    $arguments[0].Groups['args'].Value | Should -Not -Match '(?i)(?:^|\s)-NoProfile(?:\s|$)'
+    $arguments[0].Groups['args'].Value | Should -Match '(?i)(?:^|\s)-NonInteractive(?:\s|$)'
   }
 
   It 'contains no Decrypt call, no API key value and no inline -Command (comment prose excluded)' {
@@ -188,7 +189,7 @@ Describe 'ApplicationBuild-1Stage.otter is a thin runner plan' {
     foreach ($name in $mandatory) { $passed | Should -Contain $name }
     # And nothing the runner does not declare.
     $declared = @($function.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-    foreach ($name in ($passed | Where-Object { $_ -notin 'NoProfile', 'File' })) { $declared | Should -Contain $name }
+    foreach ($name in ($passed | Where-Object { $_ -notin 'NonInteractive', 'File' })) { $declared | Should -Contain $name }
   }
 
   It 'pipeline JSON is global, single-stage, targets this plan and declares no listeners' {

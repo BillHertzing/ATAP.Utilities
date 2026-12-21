@@ -4,7 +4,7 @@ BeforeAll {
   . "$plans/ApplicationReleaseAuthenticodeSigning.ps1"
   . "$plans/DeveloperInstallerVerification.ps1"
   . "$plans/Invoke-DeveloperInstallerBuildMasterStage.ps1"
-  $policy = Get-DeveloperInstallerSigningContract -ReleaseVersion '0.1.16'
+  $policy = Get-DeveloperInstallerSigningContract -ReleaseVersion '0.1.17'
 }
 
 Describe 'Developer Installer release contract' {
@@ -27,11 +27,12 @@ Describe 'Developer Installer release contract' {
     }
   }
 
-  It 'admits release version 0.1.16 exactly' {
-    (Get-DeveloperInstallerSigningContract -ReleaseVersion '0.1.16').ReleaseVersion | Should -BeExactly '0.1.16'
+  It 'admits release version 0.1.17 exactly' {
+    (Get-DeveloperInstallerSigningContract -ReleaseVersion '0.1.17').ReleaseVersion | Should -BeExactly '0.1.17'
   }
 
   It 'refuses release version <Value> (<Name>)' -ForEach @(
+    @{ Name = 'the published 0.1.16'; Value = '0.1.16' }
     @{ Name = 'the published 0.1.15'; Value = '0.1.15' }
     @{ Name = 'the published 0.1.14'; Value = '0.1.14' }
     @{ Name = 'the published 0.1.13'; Value = '0.1.13' }
@@ -41,28 +42,28 @@ Describe 'Developer Installer release contract' {
     @{ Name = 'the published 0.1.9'; Value = '0.1.9' }
     @{ Name = 'the published 0.1.8'; Value = '0.1.8' }
     @{ Name = 'an earlier version'; Value = '0.1.7' }
-    @{ Name = 'the next patch'; Value = '0.1.17' }
-    @{ Name = 'a longer patch'; Value = '0.1.160' }
-    @{ Name = 'a leading zero in the major'; Value = '00.1.16' }
-    @{ Name = 'a leading zero in the minor'; Value = '0.01.16' }
-    @{ Name = 'a minor bump'; Value = '0.2.16' }
-    @{ Name = 'a fourth component'; Value = '0.1.16.0' }
-    @{ Name = 'a prerelease suffix'; Value = '0.1.16-preview.1' }
-    @{ Name = 'build metadata'; Value = '0.1.16+abc' }
-    @{ Name = 'a leading v'; Value = 'v0.1.16' }
-    @{ Name = 'leading text'; Value = 'x0.1.16' }
-    @{ Name = 'trailing text'; Value = '0.1.16x' }
-    @{ Name = 'a leading space'; Value = ' 0.1.16' }
-    @{ Name = 'a trailing space'; Value = '0.1.16 ' }
-    @{ Name = 'a trailing newline'; Value = "0.1.16`n" }
-    @{ Name = 'a trailing CRLF'; Value = "0.1.16`r`n" }
-    @{ Name = 'other separators'; Value = '0,1,16' }
+    @{ Name = 'the next patch'; Value = '0.1.18' }
+    @{ Name = 'a longer patch'; Value = '0.1.170' }
+    @{ Name = 'a leading zero in the major'; Value = '00.1.17' }
+    @{ Name = 'a leading zero in the minor'; Value = '0.01.17' }
+    @{ Name = 'a minor bump'; Value = '0.2.17' }
+    @{ Name = 'a fourth component'; Value = '0.1.17.0' }
+    @{ Name = 'a prerelease suffix'; Value = '0.1.17-preview.1' }
+    @{ Name = 'build metadata'; Value = '0.1.17+abc' }
+    @{ Name = 'a leading v'; Value = 'v0.1.17' }
+    @{ Name = 'leading text'; Value = 'x0.1.17' }
+    @{ Name = 'trailing text'; Value = '0.1.17x' }
+    @{ Name = 'a leading space'; Value = ' 0.1.17' }
+    @{ Name = 'a trailing space'; Value = '0.1.17 ' }
+    @{ Name = 'a trailing newline'; Value = "0.1.17`n" }
+    @{ Name = 'a trailing CRLF'; Value = "0.1.17`r`n" }
+    @{ Name = 'other separators'; Value = '0,1,17' }
     @{ Name = 'an empty string'; Value = '' }
   ) {
     { Get-DeveloperInstallerSigningContract -ReleaseVersion $Value } | Should -Throw
   }
 
-  It 'binds the product to the current Consulting leaf and the dedicated 0.1.16 entry point' {
+  It 'binds the product to the current Consulting leaf and the dedicated 0.1.17 entry point' {
     $policy.ProductId | Should -BeExactly 'AceOutpost.Installer'
     $policy.PublishEntryPoint | Should -BeExactly 'Deployment/InstallerRelease/New-DeveloperInstallerPackage.ps1'
     $policy.BundleEntryPoint | Should -BeExactly $policy.PublishEntryPoint
@@ -197,7 +198,7 @@ if ($mutation -eq 'Digest') { $hash='0'*64 }
     Set-Content -LiteralPath "$source/$($policy.PublishEntryPoint)" -Value $stub
     Set-Content -LiteralPath "$source/Mode.txt" -Value 'Happy'
     $options = @{
-      BuildMasterBuildId=42; SourcePath=$source; SourceCommit=('a'*40); ReleaseVersion='0.1.16'
+      BuildMasterBuildId=42; SourcePath=$source; SourceCommit=('a'*40); ReleaseVersion='0.1.17'
       OutputRoot=$caseRoot; SignToolPath='mock'; CoordinatorFoundationFixture='foundation'; Core0131BundleFixture='core'
     }
     Mock Get-DeveloperInstallerBuildRoot { Join-Path $OutputRoot "Build-$BuildMasterBuildId" }

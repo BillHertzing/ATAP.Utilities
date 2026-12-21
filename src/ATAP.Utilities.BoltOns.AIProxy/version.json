@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/dotnet/Nerdbank.GitVersioning/main/src/NerdBank.GitVersioning/version.schema.json",
-  "version": "0.1.22",
-  "tier": "Integration",
+  "version": "0.1.23",
+  "tier": "QA",
   "pathFilters": [
     "./",
     ":^./_generated",

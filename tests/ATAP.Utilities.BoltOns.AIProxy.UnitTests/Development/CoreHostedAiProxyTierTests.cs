@@ -15,6 +15,7 @@ public sealed class CoreHostedAiProxyTierTests
     [InlineData("Development", "AceOutpostServiceDevWhertzing", "development", 50057)]
     [InlineData("Integration", "AceOutpostServiceIntegration", "integration", 50058)]
     [InlineData("QA", "AceOutpostServiceQA", "qa", 50059)]
+    [InlineData("Production", "AceOutpostService", "production", 50055)]
     public async Task IssuedTier_UsesItsOwnStoreAndBindingAndStopsTheRuntime(
         string tier, string account, string key, int port)
     {
@@ -61,7 +62,9 @@ public sealed class CoreHostedAiProxyTierTests
     }
 
     [Theory]
-    [InlineData("Production", "AceOutpostService", true)]
+    [InlineData("Production", "AceOutpostService", false)]
+    [InlineData("Production", "AceOutpostServiceQA", true)]
+    [InlineData("QA", "AceOutpostService", true)]
     [InlineData("Experimental", "AceOutpostServiceDevWhertzing", true)]
     [InlineData("Experimental", "AceOutpostServiceExpWhertzing", false)]
     public async Task UnissuedOrCrossedService_RefusesBeforeOpeningTheStore(string tier, string service, bool issued)
@@ -69,9 +72,11 @@ public sealed class CoreHostedAiProxyTierTests
         string path = await DevelopmentAiProxyK01Tests.CreateStoreAsync();
         var store = new DevelopmentAiProxyK01Tests.ReadOnlyStoreFactory(path);
         var fixture = new DevActivationFixture(() => store.OpenCount);
+        // Each tier gets its own port, so only the service or the missing catalog id can cause the refusal.
+        var port = AceOutpostProxyOptions.HostedPortFor(tier.ToLowerInvariant()).ToString(System.Globalization.CultureInfo.InvariantCulture);
         var context = fixture.SelectedContext with
         {
-            Tier = tier, Service = service, Account = service, Port = "50056", Catalog = issued ? null : Guid.Empty,
+            Tier = tier, Service = service, Account = service, Port = port, Catalog = issued ? null : Guid.Empty,
         };
         await using var provider = fixture.CreateProvider(store, context: context);
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IBoltOnLifecycle>());
@@ -84,6 +89,10 @@ public sealed class CoreHostedAiProxyTierTests
     [InlineData("Integration", "AceOutpostServiceIntegration", "50059")]
     [InlineData("QA", "AceOutpostServiceQA", "50056")]
     [InlineData("QA", "AceOutpostServiceQA", "50060")]
+    [InlineData("QA", "AceOutpostServiceQA", "50055")]
+    [InlineData("Production", "AceOutpostService", "50056")]
+    [InlineData("Production", "AceOutpostService", "50059")]
+    [InlineData("Production", "AceOutpostService", "050055")]
     [InlineData("Development", "AceOutpostServiceDevWhertzing", "50058")]
     [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "50055")]
     [InlineData("Experimental", "AceOutpostServiceExpWhertzing", "050056")]
@@ -111,6 +120,7 @@ public sealed class CoreHostedAiProxyTierTests
     [InlineData("DevWhertzing", "AceOutpostServiceDevWhertzing", "50057")]
     [InlineData("experimental", "AceOutpostServiceExpWhertzing", "50056")]
     [InlineData("DEVELOPMENT", "AceOutpostServiceDevWhertzing", "50057")]
+    [InlineData("production", "AceOutpostService", "50055")]
     public async Task PreRenameTierNames_RefusedBeforeOpeningTheStore(string tier, string service, string port)
     {
         var fixture = new DevActivationFixture(() => throw new InvalidOperationException("No store access expected."));
@@ -125,6 +135,35 @@ public sealed class CoreHostedAiProxyTierTests
         Assert.Equal(0, fixture.BorrowCount);
     }
 
+    // Bill, 2026-12-22: capture may be chosen on every tier. It stays off without both the opt-in and the accepted terms.
+    [Theory]
+    [InlineData("Experimental")]
+    [InlineData("Development")]
+    [InlineData("Integration")]
+    [InlineData("QA")]
+    [InlineData("Production")]
+    public void Capture_NeedsTheOptInAndTheAcceptedTermsOnEveryTier(string tier)
+    {
+        Assert.True(IsActive("true", accepted: true));
+        Assert.False(IsActive("true", accepted: false));
+        Assert.False(IsActive("false", accepted: true));
+        Assert.False(IsActive(null, accepted: true));
+
+        bool IsActive(string? enabled, bool accepted)
+        {
+            var consents = new Moq.Mock<IBoltOnConsents>(Moq.MockBehavior.Strict);
+            consents.Setup(value => value.IsAccepted("capture")).Returns(accepted);
+            var configuration = new Moq.Mock<Microsoft.Extensions.Configuration.IConfiguration>();
+            configuration.SetupGet(value => value[AiProxyCaptureSettings.EnabledKey]).Returns(enabled);
+            var context = new Moq.Mock<IBoltOnContext>();
+            context.SetupGet(value => value.Tier).Returns(tier);
+            context.SetupGet(value => value.DeviceInstallationId).Returns(Guid.NewGuid());
+            context.SetupGet(value => value.Configuration).Returns(configuration.Object);
+            context.SetupGet(value => value.Consents).Returns(consents.Object);
+            return AiProxyBoltOnDescriptor.CaptureSettings(context.Object).IsActive;
+        }
+    }
+
     [Fact]
     public void HostedPorts_MatchDecisionA21AndRefuseOtherTiersPorts()
     {
@@ -132,8 +171,9 @@ public sealed class CoreHostedAiProxyTierTests
         Assert.Equal(50057, AceOutpostProxyOptions.HostedPortFor("development"));
         Assert.Equal(50058, AceOutpostProxyOptions.HostedPortFor("integration"));
         Assert.Equal(50059, AceOutpostProxyOptions.HostedPortFor("qa"));
-        Assert.Equal(50055, AceOutpostProxyOptions.DefaultPort);
-        Assert.Throws<InvalidOperationException>(() => AceOutpostProxyOptions.HostedPortFor("production"));
+        Assert.Equal(50055, AceOutpostProxyOptions.HostedPortFor("production"));
+        Assert.Throws<InvalidOperationException>(() => AceOutpostProxyOptions.HostedPortFor("unknown"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => AceOutpostProxyOptions.ForHostedTier("production", 50059));
         Assert.Throws<ArgumentOutOfRangeException>(() => new AceOutpostProxyOptions(port: 50360));
         Assert.Throws<ArgumentOutOfRangeException>(() => AceOutpostProxyOptions.ForHostedTier("experimental", 50057));
         Assert.Throws<ArgumentOutOfRangeException>(() => AceOutpostProxyOptions.ForHostedTier("experimental", 50360));

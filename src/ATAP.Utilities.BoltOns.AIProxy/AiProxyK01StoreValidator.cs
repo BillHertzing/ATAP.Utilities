@@ -18,12 +18,15 @@ internal sealed class AiProxyK01StoreValidator
     private const string Scope = "ATAP.Utilities.BoltOns.AIProxy.";
     internal const string TierPortsScript = "V0003__AiProxy_TierPorts.sql";
     private const string OriginalSeedSha256 = "1D7462BF7EA8E6971CDD70CA71A37C586E7D66443C922EE3F38240E392D92F2D";
-    private const string ApprovedTierPortsSha256 = "8AC273E2E51DFE6242A8EDF18857D376C9A5B24DF2DBBC2F1D25899D36384E9B";
+    internal const string ApprovedTierPortsSha256 = "8AC273E2E51DFE6242A8EDF18857D376C9A5B24DF2DBBC2F1D25899D36384E9B";
     // 0.1.8 (decision A21): moves every tier row into 50056-50059. V0001-V0003 stay exactly as shipped in 0.1.7.
     internal const string TierPortsA21Script = "V0004__AiProxy_TierPorts_A21.sql";
     internal const string ApprovedTierPortsA21Sha256 = "18A5782308EDC967B090F6691394D1DD62E7AEE7D028673FB1BE1E7133516E8D";
     internal const string MetricsSeedScript = "V0005__AiProxy_Metrics_Seed.sql";
-    private const string ApprovedMetricsSeedSha256 = "F77DABDB0726C81905FF78E05E000092DCAC67ABBC678C6498C2DAE3BFC2227A";
+    internal const string ApprovedMetricsSeedSha256 = "F77DABDB0726C81905FF78E05E000092DCAC67ABBC678C6498C2DAE3BFC2227A";
+    // 0.1.24: adds the Production port 50055.
+    internal const string ProductionPortScript = "V0006__AiProxy_ProductionPort.sql";
+    private const string ApprovedProductionPortSha256 = "389B8419BE05EEA2867C27A1414368A80FB80074AC02D6B7A6C173699F67BB76";
     private static readonly MigrationTargetIdentity Target =
         new(MigrationFileRole.BoltOnStore, AceOutpostProxyProductionBinding.ProductCode, StoreFileName);
     private readonly IBoltOnHostFileConnectionFactory connectionFactory;
@@ -119,10 +122,11 @@ internal sealed class AiProxyK01StoreValidator
     }
 
     internal static MigrationScript[] ReadPinnedScripts() =>
-        ReadPinnedScripts(ApprovedTierPortsSha256, OpenEmbeddedScript, ApprovedTierPortsA21Sha256, ApprovedMetricsSeedSha256);
+        ReadPinnedScripts(ApprovedTierPortsSha256, OpenEmbeddedScript, ApprovedTierPortsA21Sha256, ApprovedMetricsSeedSha256,
+            ApprovedProductionPortSha256);
 
     internal static MigrationScript[] ReadPinnedScripts(string? tierPortsSha256, Func<string, Stream> openScript,
-        string? tierPortsA21Sha256 = null, string? metricsSeedSha256 = null)
+        string? tierPortsA21Sha256 = null, string? metricsSeedSha256 = null, string? productionPortSha256 = null)
     {
         var schema = ReadScript("V0001__AiProxy_Tables.sql", MigrationKind.Schema,
             "8D1F2EBF55103BD95FD4FAA465A3F188CD552F276049205F8C5D82180F384B17");
@@ -140,8 +144,12 @@ internal sealed class AiProxyK01StoreValidator
         if (metricsSeedSha256 is null)
             return [schema, seed, tierPorts, tierPortsA21];
 
-        return [schema, seed, tierPorts, tierPortsA21,
-            ReadScript(MetricsSeedScript, MigrationKind.Seed, metricsSeedSha256)];
+        var metricsSeed = ReadScript(MetricsSeedScript, MigrationKind.Seed, metricsSeedSha256);
+        if (productionPortSha256 is null)
+            return [schema, seed, tierPorts, tierPortsA21, metricsSeed];
+
+        return [schema, seed, tierPorts, tierPortsA21, metricsSeed,
+            ReadScript(ProductionPortScript, MigrationKind.Seed, productionPortSha256)];
 
         MigrationScript ReadScript(string name, MigrationKind kind, string? checksum)
         {
@@ -152,7 +160,7 @@ internal sealed class AiProxyK01StoreValidator
         }
     }
 
-    private static Stream OpenEmbeddedScript(string name) =>
+    internal static Stream OpenEmbeddedScript(string name) =>
         typeof(AiProxyK01StoreValidator).Assembly.GetManifestResourceStream(Scope + name)
         ?? throw new InvalidDataException("An approved AI Proxy migration resource is missing.");
 

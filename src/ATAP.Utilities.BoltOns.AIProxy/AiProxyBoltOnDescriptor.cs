@@ -92,6 +92,7 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
             "Development" => ("development", "AceOutpostServiceDevWhertzing"),
             "Integration" => ("integration", "AceOutpostServiceIntegration"),
             "QA" => ("qa", "AceOutpostServiceQA"),
+            "Production" => ("production", "AceOutpostService"),
             _ => throw new InvalidOperationException("AI Proxy is unavailable for this tier.")
         };
 

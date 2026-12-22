@@ -63,14 +63,16 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         var scripts = AiProxyK01StoreValidator.ReadPinnedScripts();
         Assert.Equal(
             ["V0001__AiProxy_Tables.sql", "V0002__AiProxy_Seed.sql", "V0003__AiProxy_TierPorts.sql",
-                "V0004__AiProxy_TierPorts_A21.sql", "V0005__AiProxy_Metrics_Seed.sql"],
+                "V0004__AiProxy_TierPorts_A21.sql", "V0005__AiProxy_Metrics_Seed.sql",
+                "V0006__AiProxy_ProductionPort.sql"],
             Array.ConvertAll(scripts, script => script.ScriptName));
         // The pinned plan must equal the packed migration set (csproj None Pack templates/V*__*.sql), in rank order.
         var packed = Array.ConvertAll(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "templates"), "V*__*.sql"),
             path => Path.GetFileName(path)!);
         Array.Sort(packed, StringComparer.Ordinal);
         Assert.Equal(packed, Array.ConvertAll(scripts, script => script.ScriptName));
-        Assert.Equal([MigrationKind.Schema, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed],
+        Assert.Equal([MigrationKind.Schema, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed, MigrationKind.Seed,
+                MigrationKind.Seed],
             Array.ConvertAll(scripts, script => script.Kind));
         foreach (var script in scripts)
         {
@@ -91,6 +93,108 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         output.WriteLine(typeof(SQLitePCL.raw).Assembly.FullName);
         output.WriteLine(typeof(SqliteConnection).Assembly.FullName);
         output.WriteLine(typeof(MigrationScript).Assembly.FullName);
+    }
+
+    [Theory]
+    [InlineData("experimental", 50056)]
+    [InlineData("development", 50057)]
+    [InlineData("integration", 50058)]
+    [InlineData("qa", 50059)]
+    [InlineData("production", 50055)]
+    public async Task UpgradedStoreFrom0123_EqualsANewStoreAndServesItsTier(string tierKey, int port)
+    {
+        var current = AiProxyK01StoreValidator.ReadPinnedScripts();
+        // The five scripts that 0.1.23 shipped, with the same pinned hashes.
+        var previous = AiProxyK01StoreValidator.ReadPinnedScripts(AiProxyK01StoreValidator.ApprovedTierPortsSha256,
+            AiProxyK01StoreValidator.OpenEmbeddedScript, AiProxyK01StoreValidator.ApprovedTierPortsA21Sha256,
+            AiProxyK01StoreValidator.ApprovedMetricsSeedSha256);
+        Assert.Equal(5, previous.Length);
+        Assert.Equal(6, current.Length);
+        var tier = new AiProxyHostedTier(tierKey, port, DevActivationFixture.DevelopmentSid);
+
+        var fresh = await CreateStoreAsync(current);
+        var upgraded = await CreateStoreAsync(previous);
+        // This release refuses a store that was not upgraded.
+        await Assert.ThrowsAsync<MigrationContractException>(() =>
+            AiProxyK01StoreValidator.ValidateAsync(new ReadOnlyStoreFactory(upgraded), tier, CancellationToken.None));
+
+        await AppendAsync(upgraded, current[5]);
+
+        await AiProxyK01StoreValidator.ValidateAsync(new ReadOnlyStoreFactory(fresh), tier, CancellationToken.None);
+        await AiProxyK01StoreValidator.ValidateAsync(new ReadOnlyStoreFactory(upgraded), tier, CancellationToken.None);
+        var expected = Content(fresh);
+        Assert.Contains("TierSetting|production|Port|50055", expected);
+        Assert.Equal(5, expected.FindAll(row => row.StartsWith("TierSetting|", StringComparison.Ordinal)).Count);
+        Assert.Equal(expected, Content(upgraded));
+    }
+
+    // Applies one script the way the Installer's migrator does: the script and its history row in one transaction.
+    private static async Task AppendAsync(string path, MigrationScript script)
+    {
+        await using var connection = Open(path, SqliteOpenMode.ReadWrite);
+        await MigrationScriptRunner.ExecuteInTransactionAsync(connection, script, async (transaction, elapsed, token) =>
+        {
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO MigrationHistory (InstalledRank, Version, Description, Kind, ScriptName, ScriptSha256, ComponentCode,
+                    ComponentVersion, SidecarPublisher, SidecarVersion, InstallerVersion, OperationId, InstalledBySid, InstalledAtUtc,
+                    ExecutionMs)
+                SELECT InstalledRank + 1, $version, $description, $kind, $script, $sha, ComponentCode, '0.1.24', SidecarPublisher,
+                    SidecarVersion, InstallerVersion, OperationId, InstalledBySid, InstalledAtUtc, $ms
+                FROM MigrationHistory ORDER BY InstalledRank DESC LIMIT 1;
+                """;
+            insert.Parameters.AddWithValue("$version", script.Version);
+            insert.Parameters.AddWithValue("$description", script.Description);
+            insert.Parameters.AddWithValue("$kind", script.Kind.ToString());
+            insert.Parameters.AddWithValue("$script", script.ScriptName);
+            insert.Parameters.AddWithValue("$sha", script.Sha256);
+            insert.Parameters.AddWithValue("$ms", elapsed);
+            Assert.Equal(1, await insert.ExecuteNonQueryAsync(token));
+        }, CancellationToken.None);
+    }
+
+    /// <summary>Every schema object and row, without who installed the store, when, and with which version or installer.</summary>
+    private static List<string> Content(string path)
+    {
+        using var connection = Open(path, SqliteOpenMode.ReadOnly);
+        var content = Rows("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name", "schema");
+        foreach (var entry in Rows("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name", ""))
+        {
+            var table = entry[1..];
+            var columns = table switch
+            {
+                "MigrationHistory" => "InstalledRank, Version, Description, Kind, ScriptName, ScriptSha256, ComponentCode",
+                "MigrationTarget" => "TargetKey, FileRole, ComponentCode, FileName",
+                _ => "*",
+            };
+            var rows = Rows($"SELECT {columns} FROM \"{table}\"", table);
+            rows.Sort(StringComparer.Ordinal);
+            content.AddRange(rows);
+        }
+
+        return content;
+
+        List<string> Rows(string sql, string prefix)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = command.ExecuteReader();
+            var rows = new List<string>();
+            while (reader.Read())
+            {
+                var row = prefix;
+                for (var index = 0; index < reader.FieldCount; index++)
+                {
+                    row += "|" + (reader.IsDBNull(index) ? "<null>" :
+                        Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                rows.Add(row);
+            }
+
+            return rows;
+        }
     }
 
     [Theory]

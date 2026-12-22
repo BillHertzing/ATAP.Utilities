@@ -1,5 +1,13 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.48 (2026-12-21)
+
+V00056 adds `Ace.RecordFirstDeviceLicense`, which records the first license of an installation that is already enrolled.
+Only an Owner or Administrator of the organization that claimed the installation may use it. A linked organization is
+refused, as is a second first issue: competing requests and retries leave exactly one license.
+EXECUTE is granted to `[AceDeviceGateway]` only. `Ace.RecordDeviceLicense` from V00055 is unchanged.
+Rehearsals accept the deployed V00055 baseline. No previous migration changes.
+
 ## 0.1.47 (2026-12-16)
 
 V00055 removes host designation as a license requirement across all tiers.

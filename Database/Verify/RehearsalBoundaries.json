@@ -176,6 +176,12 @@
       "script": "V00055__V6_Ace_License_Authority.sql",
       "description": "V6 Ace License Authority",
       "checksum": -1094406424
+    },
+    {
+      "version": "00056",
+      "script": "V00056__V6_Ace_First_Device_License.sql",
+      "description": "V6 Ace First Device License",
+      "checksum": -1385022227
     }
   ],
   "boundaries": [
@@ -369,6 +375,19 @@
           "sha256": "E3A531D69649FAE360AF354C78ED9C90BC5257BE9895D465599385B1130A0F20"
         }
       ]
+    },
+    {
+      "version": "00056",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6FL56",
+      "sessionContextKey": "ATAP.V6FirstDeviceLicense56.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_FirstDeviceLicense_V00056.sql",
+          "sha256": "258E75012EAF8B514638EABCD53259A0CB7099BDF4A55F4A925C010B94EFB265"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
@@ -387,7 +406,8 @@
     "00051",
     "00052",
     "00053",
-    "00054"
+    "00054",
+    "00055"
   ],
   "refusedLineages": [
     {

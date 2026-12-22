@@ -43,7 +43,8 @@ function Resolve-AceOutpostInterceptionEnvironment {
     Path of the environment map file. The default is the protected Public folder copy.
   .OUTPUTS
     PSCustomObject with Environment, ProxyPort, RootPemPath, RootCertificateSha256,
-    RootThumbprint, IntermediateCertificateSha256, Source and MapPath.
+    RootThumbprint, IntermediateCertificateSha256, Source, MapPath, EnvironmentMapSha256
+    and RootPemSha256. Both digests describe the exact bytes read and validated.
   .EXAMPLE
     Resolve-AceOutpostInterceptionEnvironment
 
@@ -78,6 +79,22 @@ function Resolve-AceOutpostInterceptionEnvironment {
     # SYSTEM, Administrators, TrustedInstaller may write; nobody else.
     $trustedWriters = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $writeRights = [System.Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
+    $canonicalPorts = @{ Production = 50055; Experimental = 50056; Development = 50057; Integration = 50058; QA = 50059 }
+
+    function Read-ProtectedText([string]$Path) {
+      $bytes = [System.IO.File]::ReadAllBytes($Path)
+      $stream = [System.IO.MemoryStream]::new($bytes)
+      $reader = [System.IO.StreamReader]::new($stream)
+      try {
+        [pscustomobject]@{
+          Text = $reader.ReadToEnd()
+          Sha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+        }
+      } finally {
+        $reader.Dispose()
+        $stream.Dispose()
+      }
+    }
 
     function Assert-ProtectedFile([string]$Path, [string]$What) {
       if (-not [System.IO.Path]::IsPathFullyQualified($Path)) { throw "The AceOutpost $What path '$Path' is not an absolute path." }
@@ -115,7 +132,8 @@ function Resolve-AceOutpostInterceptionEnvironment {
     }
 
     Assert-ProtectedFile -Path $MapPath -What 'environment map'
-    $map = Get-Content -LiteralPath $MapPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
+    $mapDocument = Read-ProtectedText $MapPath
+    $map = $mapDocument.Text | ConvertFrom-Json -AsHashtable -DateKind String
     if ($map -isnot [System.Collections.IDictionary] -or @($map.Keys | Where-Object { $_ -cnotin 'schemaVersion', 'environments' }).Count -or
         $map['schemaVersion'] -ne 1 -or $map['environments'] -isnot [System.Collections.IDictionary]) {
       throw "The AceOutpost environment map at '$MapPath' does not have the schemaVersion 1 layout."
@@ -136,6 +154,9 @@ function Resolve-AceOutpostInterceptionEnvironment {
     if ($port -isnot [long] -and $port -isnot [int] -or $port -lt 50000 -or $port -gt 50099) {
       throw "The '$Environment' proxyPort in '$MapPath' must be an integer from 50000 to 50099."
     }
+    if ($canonicalPorts.ContainsKey($Environment) -and $port -ne $canonicalPorts[$Environment]) {
+      throw "The '$Environment' proxy port must be $($canonicalPorts[$Environment]), not $port."
+    }
     $pemPath = [string]$entry['rootPemPath']
     $pin = [string]$entry['rootCertificateSha256']
     if ($pin -notmatch '^[0-9A-Fa-f]{64}$') { throw "The '$Environment' rootCertificateSha256 in '$MapPath' is not a SHA-256 value." }
@@ -143,7 +164,8 @@ function Resolve-AceOutpostInterceptionEnvironment {
 
     $certificates = $chain = $null
     try {
-      $pem = Get-Content -LiteralPath $pemPath -Raw -ErrorAction Stop
+      $pemDocument = Read-ProtectedText $pemPath
+      $pem = $pemDocument.Text
       $labels = @([regex]::Matches($pem, '-----BEGIN ([^-\r\n]*)-----') | ForEach-Object { $_.Groups[1].Value })
       if (@($labels | Where-Object { $_ -cne 'CERTIFICATE' }).Count) { throw "The interception trust bundle at '$pemPath' must hold only certificates." }
       $certificates = [System.Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
@@ -189,6 +211,8 @@ function Resolve-AceOutpostInterceptionEnvironment {
         IntermediateCertificateSha256 = [string[]]@($hashes | Select-Object -Skip 1)
         Source                        = $source
         MapPath                       = $MapPath
+        EnvironmentMapSha256          = $mapDocument.Sha256
+        RootPemSha256                 = $pemDocument.Sha256
       }
     } finally {
       if ($null -ne $chain) { $chain.Dispose() }

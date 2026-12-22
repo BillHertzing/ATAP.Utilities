@@ -79,6 +79,19 @@ Describe 'Resolve-AceOutpostInterceptionEnvironment' -Tag 'Unit' {
     $result.RootPemPath | Should -Be $script:pem
     $result.RootCertificateSha256 | Should -Be $script:pin
     $result.Source | Should -Be 'Parameter'
+    $result.EnvironmentMapSha256 | Should -BeExactly (Get-FileHash -LiteralPath $script:map).Hash
+    $result.RootPemSha256 | Should -BeExactly (Get-FileHash -LiteralPath $script:pem).Hash
+  }
+
+  It 'ResolveEnvironment_RejectsCrossTierCanonicalPort' -ForEach @(
+    @{ Tier = 'Production'; WrongPort = 50059 }
+    @{ Tier = 'Experimental'; WrongPort = 50057 }
+    @{ Tier = 'Development'; WrongPort = 50056 }
+    @{ Tier = 'Integration'; WrongPort = 50055 }
+    @{ Tier = 'QA'; WrongPort = 50058 }
+  ) {
+    $map = New-TestMap @{ $Tier = @{ proxyPort = $WrongPort; rootPemPath = $script:pem; rootCertificateSha256 = $script:pin } }
+    { Resolve-AceOutpostInterceptionEnvironment -Environment $Tier -MapPath $map } | Should -Throw '*proxy port must be*'
   }
 
   It 'ResolveEnvironment_SelectorInProcessAnyCasing_UsesSelector' {

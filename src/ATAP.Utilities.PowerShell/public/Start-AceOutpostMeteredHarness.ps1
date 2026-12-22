@@ -53,11 +53,12 @@ function Start-AceOutpostMeteredHarness {
   .PARAMETER ProviderApiKeySecretName
     Codex console harnesses only. SecretName of an OpenAI API key, resolved through
     Get-SecretATAP after the proxy credential and placed only in the child's block as
-    OPENAI_API_KEY, so the harness bills the API project instead of a ChatGPT sign-in. The
-    caller selects the provider that reads it (for Codex, '--profile apikey' in ArgumentList).
+    OPENAI_API_KEY. The caller must select and verify the provider that reads the key (for
+    Codex, the qualified API profile and shell-environment policy). The child environment alone
+    does not prove which provider/account is selected or what tool subprocesses can inherit.
     An empty or missing secret refuses the launch; there is no fallback to the subscription.
     When this parameter is not bound, any inherited OPENAI_API_KEY and CODEX_API_KEY are
-    removed from a Codex child's block, so the mode is never ambiguous. The value is never
+    removed from a Codex child's block. The value is never
     returned, logged, or persisted; only the name appears in the output.
   .PARAMETER StateDirectory
     Legacy explicit location of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
@@ -68,7 +69,14 @@ function Start-AceOutpostMeteredHarness {
     Integration, Dev<User> or Exp<User>. Defaults to ATAP_ACEOUTPOST_ENVIRONMENT. With
     neither, and without explicit ProxyPort/StateDirectory, the launch is refused.
   .PARAMETER EnvironmentMapPath
-    Overrides the protected environment map path (tests).
+    Overrides the protected environment map path. Cannot be combined with legacy explicit port or state.
+  .PARAMETER ExpectedEnvironmentMapSha256
+    Exact public map digest returned by the initial tier selection. Requires explicit Environment and
+    EnvironmentMapPath. Refuses a changed map or wrong listener owner before launch.
+  .PARAMETER RequireCredentialFreeDesktop
+    Requires the explicit tier/map/digest, ChromiumProxyBridge, and Wait mode. An ordinary
+    environment-capable executable or packaged private bootstrap is required. An activation that
+    cannot pass a private environment to the backend is refused.
   .PARAMETER WorkingDirectory
     Working directory for the child process. Defaults to the caller's current directory.
   .PARAMETER HarnessPath
@@ -178,12 +186,17 @@ function Start-AceOutpostMeteredHarness {
     [ValidateNotNullOrEmpty()]
     [string]$EnvironmentMapPath,
 
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')]
+    [string]$ExpectedEnvironmentMapSha256,
+
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$WorkingDirectory = $PWD.ProviderPath,
 
     [string]$HarnessPath,
 
     [switch]$ChromiumProxyBridge,
+
+    [switch]$RequireCredentialFreeDesktop,
 
     # Keeps the proxy credential out of the child entirely: the child's HTTP_PROXY/HTTPS_PROXY name
     # a process-private loopback bridge with no userinfo, and the bridge adds the credential on the
@@ -241,12 +254,62 @@ function Start-AceOutpostMeteredHarness {
       Codex         = @{ ClientId = 'codex'; TrustVariable = 'SSL_CERT_FILE'; Executable = 'codex' }
     }
     $clientSetting = $clientSettings[$Client]
+    $legacyRoute = $PSBoundParameters.ContainsKey('ProxyPort') -or $PSBoundParameters.ContainsKey('StateDirectory')
+    $explicitTier = $PSBoundParameters.ContainsKey('Environment')
+    $explicitMap = $PSBoundParameters.ContainsKey('EnvironmentMapPath')
+    $expectedMap = $PSBoundParameters.ContainsKey('ExpectedEnvironmentMapSha256')
+    if ($legacyRoute -and ($explicitTier -or $explicitMap -or $expectedMap)) {
+      throw 'Environment and EnvironmentMapPath cannot be combined with legacy ProxyPort or StateDirectory.'
+    }
+    if ($expectedMap -and (-not $explicitTier -or -not $explicitMap)) {
+      throw 'ExpectedEnvironmentMapSha256 requires explicit Environment and EnvironmentMapPath.'
+    }
+    if ($expectedMap -and $NoProxy -ne 'localhost,127.0.0.1,::1') {
+      throw 'A digest-bound launcher cannot override the approved loopback NO_PROXY entries.'
+    }
+    if ($RequireCredentialFreeDesktop) {
+      if (-not $expectedMap -or -not $ChromiumProxyBridge -or $LaunchMode -ne 'Wait') {
+        throw 'RequireCredentialFreeDesktop requires explicit Environment, EnvironmentMapPath, ExpectedEnvironmentMapSha256, ChromiumProxyBridge and LaunchMode Wait.'
+      }
+      if ($Client -notin 'Codex', 'ClaudeDesktop') {
+        throw 'RequireCredentialFreeDesktop is supported only for Codex and Claude Desktop.'
+      }
+      if ($GuardPackagedAppReactivation) {
+        throw 'RequireCredentialFreeDesktop cannot use the legacy guard that terminates same-package processes outside the launched tree.'
+      }
+      if (-not [string]::IsNullOrWhiteSpace($PackagedAppUserModelId) -and
+          [string]::IsNullOrWhiteSpace($PackagedAppBootstrapExecutablePath)) {
+        throw 'Packaged activation without a private environment bootstrap cannot establish a credential-free Desktop backend route.'
+      }
+    }
+
+    function Get-SelectedListenerOwner([string]$Tier, [int]$Port) {
+      $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop)
+      $owners = @($listeners.OwningProcess | Sort-Object -Unique)
+      if ($owners.Count -ne 1 -or $owners[0] -le 0) {
+        throw "The selected AceOutpost tier '$Tier' does not have one listener owner on port $Port."
+      }
+      $services = @(Get-CimInstance Win32_Service -Filter "ProcessId=$($owners[0])" -Property Name, State, ProcessId -ErrorAction Stop |
+        Where-Object { $_.State -eq 'Running' -and $_.ProcessId -eq $owners[0] })
+      # The canonical Experimental/Development tiers retain the per-developer Windows service names.
+      $expectedName = switch ($Tier) {
+        'Production'   { '^AceOutpostService$' }
+        'Experimental' { '^AceOutpostService(?:Experimental|Exp[A-Za-z][A-Za-z0-9]{0,31})$' }
+        'Development'  { '^AceOutpostService(?:Development|Dev[A-Za-z][A-Za-z0-9]{0,31})$' }
+        default        { '^' + [regex]::Escape("AceOutpostService$Tier") + '$' }
+      }
+      $tierServices = @($services | Where-Object { $_.Name -match $expectedName })
+      if ($services.Count -ne 1 -or $tierServices.Count -ne 1) {
+        throw "The selected AceOutpost tier '$Tier' does not own listener port $Port."
+      }
+      [pscustomobject]@{ ProcessId = [int]$owners[0]; ServiceName = [string]$tierServices[0].Name }
+    }
     # Environment selection (2026-11-28): unless the caller pins the port or the state directory,
     # the AceOutpost environment (parameter, else ATAP_ACEOUTPOST_ENVIRONMENT) chooses both the
     # listener port and the interception-root PEM from the protected environment map. There is no
     # default environment; an unselected environment refuses the launch.
     $resolvedEnvironment = $null
-    if (-not $PSBoundParameters.ContainsKey('ProxyPort') -and -not $PSBoundParameters.ContainsKey('StateDirectory')) {
+    if (-not $legacyRoute) {
       if (-not (Get-Command -Name Resolve-AceOutpostInterceptionEnvironment -ErrorAction SilentlyContinue)) {
         . (Join-Path $PSScriptRoot 'Resolve-AceOutpostInterceptionEnvironment.ps1')
       }
@@ -254,6 +317,9 @@ function Start-AceOutpostMeteredHarness {
       if ($PSBoundParameters.ContainsKey('Environment')) { $resolveParameters.Environment = $Environment }
       if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $resolveParameters.MapPath = $EnvironmentMapPath }
       $resolvedEnvironment = Resolve-AceOutpostInterceptionEnvironment @resolveParameters
+      if ($expectedMap -and $resolvedEnvironment.EnvironmentMapSha256 -ne $ExpectedEnvironmentMapSha256) {
+        throw 'The selected AceOutpost environment map changed after selection.'
+      }
       $ProxyPort = $resolvedEnvironment.ProxyPort
       $rootPem = $resolvedEnvironment.RootPemPath
     } else {
@@ -297,6 +363,19 @@ function Start-AceOutpostMeteredHarness {
       if (-not ('ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge' -as [type])) {
         throw 'The required proxy credential bridge type could not be loaded.'
       }
+    }
+    if ($expectedMap -and -not ($CredentialBridge -or $ChromiumProxyBridge)) {
+      throw 'A digest-bound launch requires CredentialBridge or ChromiumProxyBridge.'
+    }
+    if (-not (Get-Command -Name Test-AceOutpostProxyListener -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Test-AceOutpostProxyListener.ps1')
+    }
+    if (($CredentialBridge -or $ChromiumProxyBridge) -and
+        -not (Get-Command -Name Set-AceOutpostCredentialFreeProxyEnvironment -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Set-AceOutpostCredentialFreeProxyEnvironment.ps1')
+    }
+    if ($Client -eq 'Codex' -and -not (Get-Command -Name Set-AceOutpostCodexProviderEnvironment -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Set-AceOutpostCodexProviderEnvironment.ps1')
     }
     if ($GuardPackagedAppReactivation) {
       if ([string]::IsNullOrWhiteSpace($PackagedAppUserModelId) -or -not $ChromiumProxyBridge) {
@@ -371,6 +450,10 @@ function Start-AceOutpostMeteredHarness {
     $rootCertificate = $rootChain = $null
 
     try {
+      $listenerOwner = $null
+      if ($expectedMap) {
+        $listenerOwner = Get-SelectedListenerOwner -Tier $resolvedEnvironment.Environment -Port $ProxyPort
+      }
       # Precondition 1 of 3 - CA trust material must be present (packet section 6.3).
       if (-not (Test-Path -LiteralPath $rootPem -PathType Leaf)) {
         throw "AceOutpost interception root was not found at '$rootPem'. Start AceOutpostService and confirm its proxy bootstrap completed before starting a metered harness."
@@ -414,17 +497,8 @@ function Start-AceOutpostMeteredHarness {
       # This closes a gap in both existing tools, neither of which checks the listener at all.
       # It is deliberately only a pre-flight: mid-session listener loss is the deployed
       # listener's contract, not this function's.
-      $tcpClient = $null
-      try {
-        $tcpClient = [System.Net.Sockets.TcpClient]::new()
-        $connectTask = $tcpClient.ConnectAsync('127.0.0.1', $ProxyPort)
-        if (-not $connectTask.Wait($preflightTimeoutMilliseconds) -or -not $tcpClient.Connected) {
-          throw "No AceOutpost proxy listener answered at 127.0.0.1:$ProxyPort within $preflightTimeoutMilliseconds ms. Refusing to start an unmetered $Client harness."
-        }
-      } catch [System.Management.Automation.MethodInvocationException] {
+      if (-not (Test-AceOutpostProxyListener -Port $ProxyPort -TimeoutMilliseconds $preflightTimeoutMilliseconds)) {
         throw "No AceOutpost proxy listener answered at 127.0.0.1:$ProxyPort within $preflightTimeoutMilliseconds ms. Refusing to start an unmetered $Client harness."
-      } finally {
-        if ($null -ne $tcpClient) { $tcpClient.Dispose() }
       }
 
       # Resolve the harness executable before touching the credential, so a PATH failure
@@ -449,7 +523,11 @@ function Start-AceOutpostMeteredHarness {
         throw 'Get-SecretATAP is required to resolve the AceOutpost proxy credential but is unavailable.'
       }
 
-      $credential = Get-SecretATAP -SecretName $CredentialSecretName
+      try {
+        $credential = Get-SecretATAP -SecretName $CredentialSecretName -ErrorAction Stop
+      } catch {
+        throw "The AceOutpost proxy credential SecretName '$CredentialSecretName' could not be resolved."
+      }
       if ($credential -is [securestring]) {
         $credential = [System.Net.NetworkCredential]::new('', $credential).Password
       }
@@ -462,7 +540,11 @@ function Start-AceOutpostMeteredHarness {
       # before CreateProcess; fails closed, never falls back to the subscription, and no part of
       # the value (including its length) appears in a message.
       if ($useProviderApiKey) {
-        $providerApiKey = Get-SecretATAP -SecretName $ProviderApiKeySecretName
+        try {
+          $providerApiKey = Get-SecretATAP -SecretName $ProviderApiKeySecretName -ErrorAction Stop
+        } catch {
+          throw "The provider API key SecretName '$ProviderApiKeySecretName' could not be resolved. Refusing to start the Codex harness in API-key mode."
+        }
         if ($providerApiKey -is [securestring]) {
           $providerApiKey = [System.Net.NetworkCredential]::new('', $providerApiKey).Password
         }
@@ -471,7 +553,7 @@ function Start-AceOutpostMeteredHarness {
         }
       }
 
-      if ($CredentialBridge) {
+      if ($CredentialBridge -or $ChromiumProxyBridge) {
         # The child never receives userinfo. The real endpoint is set once the bridge listens.
         $proxyUrl = $null
       } else {
@@ -530,15 +612,20 @@ function Start-AceOutpostMeteredHarness {
       # the calling process can never turn a subscription launch into an API launch, and an
       # API launch carries exactly the key resolved from ProviderApiKeySecretName.
       if ($Client -eq 'Codex') {
-        foreach ($inheritedKeyName in @('OPENAI_API_KEY', 'CODEX_API_KEY')) {
-          $null = $startInfo.Environment.Remove($inheritedKeyName)
-        }
+        Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo -ProviderApiKey $providerApiKey
         if ($useProviderApiKey) {
-          $startInfo.Environment['OPENAI_API_KEY'] = [string]$providerApiKey
           $providerApiKeyInjected = $true
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Set OPENAI_API_KEY in the child environment block from SecretName '$ProviderApiKeySecretName'."
         }
         $providerApiKey = $null
+      }
+      if ($RequireCredentialFreeDesktop -and $Client -eq 'ClaudeDesktop') {
+        # The strict Desktop route uses native sign-in, with no ambient provider API credentials.
+        foreach ($name in @($startInfo.Environment.Keys)) {
+          if ($name -in 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY') {
+            $null = $startInfo.Environment.Remove($name)
+          }
+        }
       }
 
       # Invocation markers (Task 15.190.e contract section 5.3). Assigned UNCONDITIONALLY when
@@ -574,6 +661,23 @@ function Start-AceOutpostMeteredHarness {
       $reactivationGuardTerminatedCount = $null
 
       if ($PSCmdlet.ShouldProcess("$Client harness '$resolvedHarnessPath' ($LaunchMode)", 'Start with a private AceOutpost proxy environment block')) {
+        if ($null -ne $resolvedEnvironment) {
+          # Bind the selected name/path rather than consulting an ambient selector again.
+          $currentBinding = Resolve-AceOutpostInterceptionEnvironment -Environment $resolvedEnvironment.Environment -MapPath $resolvedEnvironment.MapPath
+          if ($currentBinding.Environment -ne $resolvedEnvironment.Environment -or
+              $currentBinding.ProxyPort -ne $ProxyPort -or $currentBinding.RootPemPath -ne $rootPem -or
+              $currentBinding.RootCertificateSha256 -ne $resolvedEnvironment.RootCertificateSha256 -or
+              $currentBinding.EnvironmentMapSha256 -ne $resolvedEnvironment.EnvironmentMapSha256 -or
+              $currentBinding.RootPemSha256 -ne $resolvedEnvironment.RootPemSha256) {
+            throw 'The AceOutpost environment binding changed before process creation.'
+          }
+          if ($expectedMap) {
+            $currentOwner = Get-SelectedListenerOwner -Tier $resolvedEnvironment.Environment -Port $ProxyPort
+            if ($currentOwner.ProcessId -ne $listenerOwner.ProcessId -or $currentOwner.ServiceName -ne $listenerOwner.ServiceName) {
+              throw 'The selected AceOutpost listener owner changed before process creation.'
+            }
+          }
+        }
         if ($ChromiumProxyBridge) {
           $bridge = [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
           $bridge.Start()
@@ -581,16 +685,14 @@ function Start-AceOutpostMeteredHarness {
           $null = $startInfo.ArgumentList.Add("--proxy-server=$bridgeEndpoint")
           $null = $startInfo.ArgumentList.Add('--proxy-bypass-list=<-loopback>')
           $null = $startInfo.ArgumentList.Add('--disable-quic')
+          Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
+          $credential = $null
         }
         if ($CredentialBridge) {
           $bridge = [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
           $bridge.Start()
           $bridgeEndpoint = "http://127.0.0.1:$($bridge.LocalPort)"
-          $startInfo.Environment['HTTP_PROXY'] = $bridgeEndpoint
-          $startInfo.Environment['HTTPS_PROXY'] = $bridgeEndpoint
-          foreach ($inheritedProxyName in @('ALL_PROXY', 'WS_PROXY', 'WSS_PROXY')) {
-            $null = $startInfo.Environment.Remove($inheritedProxyName)
-          }
+          Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
           $credential = $null
         }
 
@@ -611,11 +713,6 @@ function Start-AceOutpostMeteredHarness {
           if ($PSBoundParameters.ContainsKey('PackagedAppBootstrapExecutablePath')) {
             # The bridge adds the proxy credential after checking the desktop process tree.
             # No credential-bearing proxy URL enters the packaged app or an ambient scope.
-            $startInfo.Environment['HTTP_PROXY'] = $bridgeEndpoint
-            $startInfo.Environment['HTTPS_PROXY'] = $bridgeEndpoint
-            foreach ($inheritedProxyName in @('ALL_PROXY', 'WS_PROXY', 'WSS_PROXY')) {
-              $null = $startInfo.Environment.Remove($inheritedProxyName)
-            }
             $privateLaunch = $null
             try {
               $privateLaunch = [ATAP.Utilities.PowerShell.PackagedAppPrivateLauncher]::Prepare(
@@ -714,6 +811,7 @@ function Start-AceOutpostMeteredHarness {
         WorkingDirectory        = $WorkingDirectory
         ProxyEndpoint           = "http://127.0.0.1:$ProxyPort"
         AceOutpostEnvironment   = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.Environment } else { $null }
+        EnvironmentMapSha256    = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.EnvironmentMapSha256 } else { $null }
         InterceptionRootPath    = $rootPem
         ChromiumProxyBridgeEnabled = [bool]$ChromiumProxyBridge
         ChromiumProxyEndpoint   = if ($ChromiumProxyBridge) { $bridgeEndpoint } else { $null }

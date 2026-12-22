@@ -7,6 +7,11 @@ Describe 'Assert-MainBranchTemplateRef [public]' {
   BeforeAll {
     $script:tempDir = Join-Path ([System.IO.Path]::GetTempPath()) "ambtr_test_$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $script:tempDir -Force | Out-Null
+    $script:mainSettings = @{
+      'atap.sharedVSCode.templateRef' = 'main'
+      'atap.sharedVSCode.profile'     = 'default'
+      'atap.sharedVSCode.repoRoot'    = 'C:\Repos\SharedVSCode'
+    }
   }
 
   AfterAll {
@@ -18,7 +23,7 @@ Describe 'Assert-MainBranchTemplateRef [public]' {
       $wsFile = Join-Path $script:tempDir 'Good.code-workspace'
       @{
         folders  = @(@{ path = '.' })
-        settings = @{ 'atap.sharedVSCode.templateRef' = 'main' }
+        settings = $script:mainSettings
       } | ConvertTo-Json -Depth 10 | Set-Content -Path $wsFile -Encoding UTF8
 
       { Assert-MainBranchTemplateRef -WorkspaceFiles @($wsFile) } | Should -Not -Throw
@@ -51,6 +56,27 @@ Describe 'Assert-MainBranchTemplateRef [public]' {
     }
   }
 
+  Context 'templateRef is main but another setting is wrong' {
+    It 'Rejects <Name> = <Value>' -ForEach @(
+      @{ Name = 'profile'; Value = 'sprint-0017' }
+      @{ Name = 'profile'; Value = $null }
+      @{ Name = 'repoRoot'; Value = 'C:/Repos/SharedVSCode-wt-70-Sprint-0017-work-items' }
+      @{ Name = 'repoRoot'; Value = 'C:\Repos\SharedVSCode-wt-70-Sprint-0017-work-items\' }
+      @{ Name = 'repoRoot'; Value = 'C:\Repos\SharedVSCode-wt-12' }
+      @{ Name = 'repoRoot'; Value = $null }
+    ) {
+      $wsFile = Join-Path $script:tempDir 'OtherSetting.code-workspace'
+      $settings = $script:mainSettings.Clone()
+      $settings["atap.sharedVSCode.$Name"] = $Value
+      @{ folders = @(@{ path = '.' }); settings = $settings } | ConvertTo-Json -Depth 10 | Set-Content -Path $wsFile -Encoding UTF8
+
+      { Assert-MainBranchTemplateRef -WorkspaceFiles @($wsFile) } | Should -Throw "*Merge-gate violation*OtherSetting.code-workspace - $Name is*"
+      $preview = Assert-MainBranchTemplateRef -WorkspaceFiles @($wsFile) -WhatIf
+      $preview.WouldThrow | Should -BeTrue
+      $preview.Violations.Count | Should -Be 1
+    }
+  }
+
   Context 'Settings object is absent' {
     It 'Throws a merge-gate violation' {
       $wsFile = Join-Path $script:tempDir 'NoSettings.code-workspace'
@@ -66,7 +92,7 @@ Describe 'Assert-MainBranchTemplateRef [public]' {
       $wsGood = Join-Path $script:tempDir 'MultiGood.code-workspace'
       @{
         folders  = @(@{ path = '.' })
-        settings = @{ 'atap.sharedVSCode.templateRef' = 'main' }
+        settings = $script:mainSettings
       } | ConvertTo-Json -Depth 10 | Set-Content -Path $wsGood -Encoding UTF8
 
       $wsBad = Join-Path $script:tempDir 'MultiBad.code-workspace'
@@ -86,7 +112,7 @@ Describe 'Assert-MainBranchTemplateRef [public]' {
       $ws2 = Join-Path $script:tempDir 'AllGood2.code-workspace'
       $json = @{
         folders  = @(@{ path = '.' })
-        settings = @{ 'atap.sharedVSCode.templateRef' = 'main' }
+        settings = $script:mainSettings
       } | ConvertTo-Json -Depth 10
       Set-Content -Path $ws1 -Value $json -Encoding UTF8
       Set-Content -Path $ws2 -Value $json -Encoding UTF8
@@ -102,7 +128,7 @@ Describe 'Assert-MainBranchTemplateRef [public]' {
       $wsFile = Join-Path $script:tempDir 'DelegateTest.code-workspace'
       @{
         folders  = @(@{ path = '.' })
-        settings = @{ 'atap.sharedVSCode.templateRef' = 'main' }
+        settings = $script:mainSettings
       } | ConvertTo-Json -Depth 10 | Set-Content -Path $wsFile -Encoding UTF8
 
       { Assert-MainBranchTemplateRef -WorkspaceFiles @($wsFile) } | Should -Not -Throw

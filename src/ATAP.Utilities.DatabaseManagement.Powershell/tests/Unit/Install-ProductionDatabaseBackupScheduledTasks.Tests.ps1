@@ -206,9 +206,44 @@ Describe 'Install-ProductionDatabaseBackupScheduledTasks versions and update' -T
     Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like "*$($script:names[1])*disabled*" }
   }
 
-  It 'gives no warning for enabled tasks' {
-    (Install-ProductionDatabaseBackupScheduledTasks @script:update).Enabled | Should -Be @($true, $true)
-    Should -Invoke Write-PSFMessage -Times 0 -Exactly -ParameterFilter { $Level -eq 'Warning' }
+  It 'warns and shows schedule and account when a version change has nothing to compare with (<Mode>)' -ForEach @(
+    @{ Mode = 'update'; Extra = @{ Confirm = $false }; Status = 'Updated' }
+    @{ Mode = 'WhatIf'; Extra = @{ WhatIf = $true }; Status = 'WhatIf' }
+  ) {
+    $weekly = { param($days) '<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek>' + (($days | ForEach-Object { "<$_ />" }) -join '') + '</DaysOfWeek></ScheduleByWeek></CalendarTrigger>' }
+    $script:tasks[$script:names[0]] = $script:tasks[$script:names[0]].Replace('T01:20:00', 'T03:45:00').Replace('</CalendarTrigger>', (& $weekly 'Sunday'))
+    $script:tasks[$script:names[1]] = $script:tasks[$script:names[1]].Replace('</CalendarTrigger>', (& $weekly 'Monday', 'Tuesday'))
+    $script:update.Remove('Confirm')
+    $result = @(Install-ProductionDatabaseBackupScheduledTasks @script:update @Extra)
+    $result.Status | Should -Be @($Status, $Status)
+    $result.Schedule | Should -Be @('Sunday at 03:45', 'Monday, Tuesday at 01:20')
+    $result.Account | Should -Be @('SvcSQLServer', 'SvcSQLServer')
+    Should -Invoke Write-PSFMessage -Times 2 -Exactly -ParameterFilter { $Level -eq 'Warning' }
+    Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like "*$($script:names[0])*were not compared*Sunday at 03:45, as SvcSQLServer*" }
+  }
+
+  It 'warns only for the task that has no saved definition' {
+    Install-ProductionDatabaseBackupScheduledTasks @script:update | Out-Null
+    Remove-Item -Path (Join-Path $script:record "$($script:names[1])-Before-*.xml")
+    @(Install-ProductionDatabaseBackupScheduledTasks @script:update).Status | Should -Be @('AlreadyCurrent', 'CurrentNotCompared')
+    # The first run warned for both tasks, the second only for the one without a file.
+    Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like "*$($script:names[0])*were not compared*" }
+    Should -Invoke Write-PSFMessage -Times 2 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like "*$($script:names[1])*were not compared*" }
+  }
+
+  It 'shows a start time with a UTC offset as the local time on the start date' {
+    $script:tasks[$script:names[0]] = $script:tasks[$script:names[0]].Replace('T01:20:00', 'T01:20:00-07:00')
+    $expected = [datetimeoffset]::new(2026, 9, 12, 1, 20, 0, [timespan]::FromHours(-7)).LocalDateTime.ToString('HH:mm')
+    @(Install-ProductionDatabaseBackupScheduledTasks @script:update)[0].Schedule | Should -BeExactly "CalendarTrigger at $expected"
+  }
+
+  It 'gives no warning for enabled tasks that match their saved definitions' {
+    Install-ProductionDatabaseBackupScheduledTasks @script:update | Out-Null
+    $result = @(Install-ProductionDatabaseBackupScheduledTasks @script:update)
+    $result.Enabled | Should -Be @($true, $true)
+    $result.Status | Should -Be @('AlreadyCurrent', 'AlreadyCurrent')
+    # Only the first run warned, because the folder was still empty.
+    Should -Invoke Write-PSFMessage -Times 2 -Exactly -ParameterFilter { $Level -eq 'Warning' }
   }
   It 'changes and saves nothing under WhatIf, and resolves no password' {
     $script:update.Remove('Confirm')

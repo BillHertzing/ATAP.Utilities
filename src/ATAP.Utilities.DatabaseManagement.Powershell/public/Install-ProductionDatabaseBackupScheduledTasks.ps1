@@ -85,7 +85,9 @@ function Install-ProductionDatabaseBackupScheduledTasks {
   Before anything changes, the schedule, account and settings of each task are also compared
   with the newest definition saved in -RecordDirectory by an earlier update. A difference
   stops the run, so repeating a failed update cannot hide a bad result. Always use the same
-  folder. A warning is given for a task that is disabled or has a disabled schedule.
+  folder. A warning is given for a task that is disabled or has a disabled schedule, and for
+  a task that has no saved definition there. The result shows each task's schedule in local
+  time and its account; check both after such a warning.
 
   .PARAMETER ModuleVersion
   Exact installed module version the tasks import. Defaults to the version of the module
@@ -195,6 +197,20 @@ function Install-ProductionDatabaseBackupScheduledTasks {
       }
       [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches.Text)).Replace("`r`n", "`n").Trim()
     }
+    # Days and local start time of a task. A start time with a UTC offset, as Task Scheduler
+    # stores it, stands for the local time on the start date, also after a clock change.
+    $readTaskSchedule = {
+      param([xml] $Definition)
+      $texts = foreach ($trigger in $Definition.Task.Triggers.ChildNodes | Where-Object NodeType -EQ 'Element') {
+        $days = @($trigger.ScheduleByWeek.DaysOfWeek.ChildNodes.LocalName | Where-Object { $_ })
+        $kind = if ($days) { $days -join ', ' } else { $trigger.LocalName }
+        $start = [datetimeoffset]::MinValue
+        $time = if ([datetimeoffset]::TryParse([string]$trigger.StartBoundary, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeLocal, [ref]$start)) { $start.LocalDateTime.ToString('HH:mm', [cultureinfo]::InvariantCulture) } else { 'an unknown time' }
+        $weeks = [string]$trigger.ScheduleByWeek.WeeksInterval
+        "$kind at $time$(if ($weeks -and $weeks -ne '1') { ", every $weeks weeks" })"
+      }
+      if ($texts) { $texts -join '; ' } else { 'none' }
+    }
     # Names what differs between two task definitions, apart from the command text.
     $findTaskDifferences = {
       param([xml] $Reference, [xml] $Definition)
@@ -260,11 +276,13 @@ function Install-ProductionDatabaseBackupScheduledTasks {
             }
           }
           $isCurrent = $currentText -ceq $wantedText
-          if ($isCurrent -and -not $savedFile) {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Scheduled task '$($definition.Name)' already has the wanted command, but '$RecordDirectory' holds no earlier definition, so its schedule, settings and account were not compared."
+          $schedule = & $readTaskSchedule $before
+          $account = [string]$task.Principal.UserId
+          if (-not $savedFile) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "'$RecordDirectory' holds no earlier definition of scheduled task '$($definition.Name)', so its schedule, settings and account were not compared. Check them: it runs $schedule, as $account."
           }
           @{
-            Definition = $definition; Before = $before; WantedText = $wantedText; IsCurrent = $isCurrent; Enabled = $enabled
+            Definition = $definition; Before = $before; WantedText = $wantedText; IsCurrent = $isCurrent; Enabled = $enabled; Schedule = $schedule; Account = $account
             Status = if (-not $isCurrent) { 'WhatIf' } elseif ($savedFile) { 'AlreadyCurrent' } else { 'CurrentNotCompared' }
           }
         })
@@ -272,7 +290,7 @@ function Install-ProductionDatabaseBackupScheduledTasks {
       $approved = $pending.Count -gt 0 -and $PSCmdlet.ShouldProcess("$taskPath ($($pending.Definition.Name -join ', '))", "Change the module version to: $versionRule")
       if (-not $approved) {
         return $updates | ForEach-Object {
-          [pscustomobject]@{ TaskName = $_.Definition.Name; TaskPath = $taskPath; BackupType = $_.Definition.Type; ModuleVersion = $versionRule; Enabled = $_.Enabled; Status = $_.Status }
+          [pscustomobject]@{ TaskName = $_.Definition.Name; TaskPath = $taskPath; BackupType = $_.Definition.Type; ModuleVersion = $versionRule; Enabled = $_.Enabled; Schedule = $_.Schedule; Account = $_.Account; Status = $_.Status }
         }
       }
     }
@@ -323,7 +341,7 @@ function Install-ProductionDatabaseBackupScheduledTasks {
           $status = 'Updated'
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Updated $name to module version: $versionRule."
         }
-        [pscustomobject]@{ TaskName = $name; TaskPath = $taskPath; BackupType = $update.Definition.Type; ModuleVersion = $versionRule; Enabled = $update.Enabled; Status = $status }
+        [pscustomobject]@{ TaskName = $name; TaskPath = $taskPath; BackupType = $update.Definition.Type; ModuleVersion = $versionRule; Enabled = $update.Enabled; Schedule = $update.Schedule; Account = $update.Account; Status = $status }
       }
       $taskPassword = $null
       $credentialRecord = $null

@@ -702,6 +702,125 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
   }
 
+  Context 'End boundary for the SharedVSCode source worktree' {
+    BeforeAll {
+      $script:fiveRoot = Join-Path $script:gitRoot 'five'
+      $script:fiveNames = 'ATAP.Utilities', 'SharedVSCode', 'ATAP.IAC', '_Planning', 'Ace'
+      $script:sprintSuffix = '-wt-70-Sprint-0017-work-items'
+      function script:Invoke-FixtureGit {
+        $output = & git @args 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git $args failed: $output" }
+      }
+      foreach ($name in $script:fiveNames) {
+        $stable = Join-Path $script:fiveRoot $name
+        $null = New-Item -ItemType Directory -Path $stable -Force
+        Invoke-FixtureGit -C $stable init --quiet --initial-branch=main
+        Invoke-FixtureGit -C $stable -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet --allow-empty -m fixture
+        Invoke-FixtureGit -C $stable worktree add --quiet -b sprint "$stable$script:sprintSuffix"
+      }
+      $script:fiveWorktrees = @($script:fiveNames | ForEach-Object { Join-Path $script:fiveRoot "$_$script:sprintSuffix" })
+      $script:sourceWorktree = $script:fiveWorktrees[1]
+      $script:sourceStable = Join-Path $script:fiveRoot 'SharedVSCode'
+      $script:sourceFile = Join-Path $script:sourceWorktree 'SharedVSCode.code-workspace'
+      $script:endParameters = @{
+        EvidenceRoot             = $script:evidenceRoot
+        Boundary                 = 'End'
+        WorktreePaths            = $script:fiveWorktrees
+        SharedVSCodeWorktreePath = $script:sourceWorktree
+        GitRoot                  = $script:fiveRoot
+        SkipSharedVSCodeSettings = $true
+      }
+    }
+
+    BeforeEach {
+      foreach ($worktree in $script:fiveWorktrees) {
+        $name = (Split-Path $worktree -Leaf) -replace '-wt-.*$', ''
+        $content = [ordered]@{
+          folders  = @([ordered]@{ name = 'Root'; path = '.' })
+          settings = [ordered]@{
+            'powershell.cwd'                = 'Root'
+            'atap.sharedVSCode.repoRoot'    = $script:sourceWorktree
+            'atap.sharedVSCode.templateRef' = Split-Path $script:sourceWorktree -Leaf
+            'atap.sharedVSCode.profile'     = 'sprint-0017'
+          }
+        }
+        $text = ($content | ConvertTo-Json -Depth 5).Replace("`r`n", "`n") + "`n"
+        [IO.File]::WriteAllText((Join-Path $worktree "$name.code-workspace"), $text)
+      }
+    }
+
+    It 'skips only SharedVSCode, sets its three settings to main and records it' {
+      $original = [IO.File]::ReadAllText($script:sourceFile)
+      $result = Set-SprintBoundaryContext @script:endParameters
+
+      $result.Errors | Should -BeNullOrEmpty
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 4 -Exactly -Scope It
+      foreach ($worktree in $script:fiveWorktrees | Where-Object { $_ -ne $script:sourceWorktree }) {
+        Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 1 -Exactly -Scope It `
+          -ParameterFilter { (Split-Path $WorkspaceFiles[0] -Parent) -eq $worktree }
+      }
+
+      $expected = $original.Replace((ConvertTo-Json $script:sourceWorktree), (ConvertTo-Json $script:sourceStable)).
+        Replace('"' + (Split-Path $script:sourceWorktree -Leaf) + '"', '"main"').Replace('"sprint-0017"', '"default"')
+      [IO.File]::ReadAllText($script:sourceFile) | Should -BeExactly $expected
+
+      $skipped = @($result.PerWorktree | Where-Object ContextResetSkipped)
+      $skipped.WorktreePath | Should -Be $script:sourceWorktree
+      $skipped.ContextResetSkipReason | Should -Be 'SharedVSCodeSourceRepository'
+      $skipped.CommitRequired | Should -BeTrue
+      $skipped.SourceWorkspaceSettings[0].Before.'atap.sharedVSCode.repoRoot' | Should -Be $script:sourceWorktree
+      $skipped.SourceWorkspaceSettings[0].After.'atap.sharedVSCode.repoRoot' | Should -Be $script:sourceStable
+      ($result.Concerns | Where-Object Concern -EQ 'DownstreamContexts').Action | Should -Match 'SharedVSCode source: reset skipped'
+    }
+
+    It 'changes nothing on a second run' {
+      $null = Set-SprintBoundaryContext @script:endParameters
+      $hash = (Get-FileHash -LiteralPath $script:sourceFile).Hash
+      $result = Set-SprintBoundaryContext @script:endParameters
+      (Get-FileHash -LiteralPath $script:sourceFile).Hash | Should -Be $hash
+      $entry = $result.PerWorktree | Where-Object ContextResetSkipped
+      $entry.ContextRetargeted | Should -BeTrue
+      $entry.CommitRequired | Should -BeFalse
+    }
+
+    It 'plans the change for all five worktrees under -WhatIf without changing any workspace file' {
+      $files = @($script:fiveWorktrees | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.code-workspace' })
+      $before = @($files | Get-FileHash).Hash
+      $result = Set-SprintBoundaryContext @script:endParameters -WhatIf
+      @($files | Get-FileHash).Hash | Should -Be $before
+      $result.PerWorktree.Count | Should -Be 5
+      $entry = @($result.PerWorktree | Where-Object ContextResetSkipped)
+      $entry.WorktreePath | Should -Be $script:sourceWorktree
+      $entry.SourceWorkspaceSettings[0].ChangeNeeded | Should -BeTrue
+      $entry.SourceWorkspaceSettings[0].Applied | Should -BeFalse
+      $entry.ContextRetargeted | Should -BeFalse
+      $entry.CommitRequired | Should -BeFalse
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 0 -Exactly -Scope It
+    }
+
+    It 'identifies the repository, not the folder name' {
+      # A different repository in a look-alike folder still gets the ordinary reset.
+      $lookAlike = Join-Path $script:fiveRoot 'SharedVSCode-wt-71-Sprint-0017-work-items'
+      $null = New-Item -ItemType Directory -Path $lookAlike -Force
+      Invoke-FixtureGit -C $lookAlike init --quiet
+      Copy-Item -LiteralPath $script:sourceFile -Destination $lookAlike
+      $parameters = $script:endParameters.Clone()
+      $parameters.WorktreePaths = @($lookAlike)
+      $result = Set-SprintBoundaryContext @parameters
+      $result.PerWorktree[0].ContextResetSkipped | Should -BeFalse
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 1 -Exactly -Scope It
+    }
+
+    It 'fails when another SharedVSCode setting still holds a sprint path' {
+      $json = Get-Content -LiteralPath $script:sourceFile -Raw | ConvertFrom-Json
+      $json.settings | Add-Member -NotePropertyName 'atap.sharedVSCode.other' -NotePropertyValue $script:sourceWorktree
+      $json | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:sourceFile
+      $result = Set-SprintBoundaryContext @script:endParameters
+      ($result.Errors -join ' ') | Should -Match 'still holds .* in atap\.sharedVSCode\.other'
+      ($result.Concerns | Where-Object Concern -EQ 'DownstreamContexts').Succeeded | Should -BeFalse
+    }
+  }
+
   Context 'WhatIf' {
     It 'Performs no mutation under -WhatIf' {
       Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `

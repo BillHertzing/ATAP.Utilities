@@ -18,8 +18,15 @@ in `ScopeCreepManagement/ScopeCreep-Process.md` in the `_Planning` repository.
 
 `Add-ScopeCreepIdea`, `Update-ScopeCreepIdea` and `Complete-PlanningSession` share
 one lock, so their changes cannot overwrite each other on one computer. A
-caller waits up to 30 seconds and then fails with an error. The lock does not cover
+caller waits up to 30 seconds and then fails with an error. `Start-PlanningSession`
+takes the same lock while it reads the inbox. The lock does not cover
 hand edits, or changes that arrive from another computer.
+
+**Starting a session from the installed module is not supported yet.**
+`Start-PlanningSession` works on the folder two levels above its own file, which must
+be the `_Planning` repository. If it does not find the scope-creep inbox there, it
+stops with an error that names the folder, before it creates anything.
+`Complete-PlanningSession` looks in the same place for a session file given only by name.
 
 The child requires GitWorktree 0.1.3 or later for
 `Resolve-PlanningWorktreeRoot`. It has no top-level executable code and no

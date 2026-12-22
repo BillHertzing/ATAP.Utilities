@@ -8,7 +8,7 @@
   nobody else changed the file, with its comparison helper `Test-ByteArrayEqual`.
 - `tests/Unit/` owns the scaffold/dependency and public-surface contracts plus
   the functional tests of `Add-ScopeCreepIdea`, `Update-ScopeCreepIdea`,
-  `Complete-PlanningSession` and the inbox lock.
+  `Start-PlanningSession`, `Complete-PlanningSession` and the inbox lock.
 - The module depends on GitWorktree 0.1.3 or later for the public
   `Resolve-PlanningWorktreeRoot` contract.
 - The compatibility parent re-exports the three original PlanningSession commands;

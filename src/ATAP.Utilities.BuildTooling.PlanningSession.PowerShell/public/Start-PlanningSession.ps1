@@ -4,14 +4,18 @@
     generate the session document, and open VS Code — all in one command.
 
 .DESCRIPTION
+    Not supported from the installed module yet. This function works on the folder two
+    levels above its own file, and that must be the _Planning repository. If the
+    scope-creep inbox is not there, it stops with an error and creates nothing.
+
     Full Git-integrated planning session startup. Steps in order:
 
       1. Pull latest main in the _Planning repo
       2. Compute a collision-safe branch name  planning/YYYY-MM-DD[-HHmmss]
-      3. Create a GitHub issue  "Planning Session YYYY-MM-DD" tagged [planning]
-      4. Create a Git worktree at  <repos-parent>\_Planning-ws-YYYYMMDD[-HHmmss]
+      3. Parse pending inbox (and optionally deferred) items
+      4. Create a GitHub issue  "Planning Session YYYY-MM-DD" tagged [planning]
+      5. Create a Git worktree at  <repos-parent>\_Planning-ws-YYYYMMDD[-HHmmss]
          on the new branch — this is where ALL session edits happen
-      5. Parse pending inbox (and optionally deferred) items
       6. Generate the session document inside the worktree's Sessions\ folder
          (the doc header carries BranchName, IssueNumber, WorktreePath so
           Complete-PlanningSession can find everything without extra flags)
@@ -103,6 +107,11 @@ function Start-PlanningSession {
     # Check and populate simple parameter (snippet: CheckAndPopulateSimpleParameter, param: GhRepo)
     $GhRepo = Get-PVal -ParameterName GhRepo -originalPSBoundParameters $PSBoundParameters -dottedPath GhRepo -DefaultValue $GhRepo
 
+    # Source-only fallback; a normal module import has loaded this.
+    if (-not (Get-Command -Name 'Enter-ScopeCreepLock' -ErrorAction SilentlyContinue)) {
+      . (Join-Path -Path $PSScriptRoot -ChildPath '..\private\Enter-ScopeCreepLock.ps1')
+    }
+
     # ── Private helpers ────────────────────────────────────────────────────────
 
     function invokeGit {
@@ -125,7 +134,7 @@ function Start-PlanningSession {
         if ($block -notmatch '(?m)^## SC-(\d{4})') { continue }
         $scId = "SC-$($Matches[1])"
         $Extr = { param([string]$F)
-          if ($block -match "(?m)^\s*- \*\*$F\*\*:\s*(.+)$") { $Matches[1].Trim() } else { '' }
+          if ($block -match "(?m)^\s*- \*\*$F\*\*:[ \t]*(.+)$") { $Matches[1].Trim() } else { '' }
         }
         $status = & $Extr 'Status'
         if ($Statuses -notcontains $status) { continue }
@@ -140,12 +149,28 @@ function Start-PlanningSession {
           Tags          = & $Extr 'Tags'
           Status        = $status
           DeferredReason = & $Extr 'DeferredReason'
-          Description   = if ($block -match '(?ms)- \*\*Description\*\*[^`n]*\n([\s\S]+?)(?=\n## SC-|\z)') {
-            $Matches[1] -replace '(?m)^\s{2}', '' | ForEach-Object { $_.Trim() }
+          Description   = if ($block -match '(?m)^\s*- \*\*Description\*\*[^\n]*\n([\s\S]+?)(?=\n## SC-|\z)') {
+            $Matches[1] -replace '(?m)^[ ]{2}', '' | ForEach-Object { $_.Trim() }
           } else { '' }
         }
       }
       return @($entries)
+    }
+
+    # Runs an action under the shared lock, because the inbox is briefly absent while another call
+    # saves it. An inbox that is absent even then means that this is not the _Planning folder.
+    function useInbox {
+      param([scriptblock]$Action)
+      $lock = Enter-ScopeCreepLock
+      try {
+        if (-not (Test-Path -LiteralPath $inboxPath -PathType Leaf)) {
+          throw "No session was started and nothing was created, because ScopeCreepManagement\ScopeCreep-Inbox.md was not found in the folder '$planningRoot'. Starting a session from the installed module is not supported yet."
+        }
+        & $Action
+      } finally {
+        $lock.ReleaseMutex()
+        $lock.Dispose()
+      }
     }
   }
 
@@ -161,6 +186,12 @@ function Start-PlanningSession {
       $reposParent  = Split-Path $planningRoot -Parent                         # _Planning\ → repos root
 
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Planning repo: $planningRoot"
+
+      $inboxPath    = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Inbox.md'
+      $deferredPath = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Deferred.md'
+
+      # Stop here, before any Git or GitHub step, if this is not the _Planning folder.
+      useInbox {}
 
       if (-not $PlanFile) {
         $found    = Get-ChildItem $planningRoot -Filter 'AceCommander-Weekly-Implementation-Plan*.md' |
@@ -214,7 +245,22 @@ function Start-PlanningSession {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Branch: $branchName  Worktree: $worktreePath"
 
       # ════════════════════════════════════════════════════════════════════════
-      # 4.  Create GitHub issue
+      # 4.  Collect scope-creep items (read from MAIN repo — writes go to worktree)
+      # ════════════════════════════════════════════════════════════════════════
+
+      $statusFilter = if ($IncludeDeferred) { @('Inbox', 'Deferred') } else { @('Inbox') }
+      # Nothing has been created yet, so stopping here leaves nothing behind.
+      $items = @(useInbox {
+          getScopeCreepEntries -FilePath $inboxPath -Statuses $statusFilter
+          if ($IncludeDeferred) { getScopeCreepEntries -FilePath $deferredPath -Statuses @('Deferred') }
+        })
+
+      if ($items.Count -eq 0) {
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "No pending ideas in Inbox$(if ($IncludeDeferred) { ' or Deferred' }). Run Add-ScopeCreepIdea to capture ideas, or the session will be empty. Continuing anyway."
+      }
+
+      # ════════════════════════════════════════════════════════════════════════
+      # 5.  Create GitHub issue
       # ════════════════════════════════════════════════════════════════════════
 
       $issueNumber = 0
@@ -267,7 +313,7 @@ _Do not edit this issue manually._
       }
 
       # ════════════════════════════════════════════════════════════════════════
-      # 5.  Create Git worktree
+      # 6.  Create Git worktree
       # ════════════════════════════════════════════════════════════════════════
 
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Creating worktree on branch $branchName..."
@@ -284,26 +330,6 @@ _Do not edit this issue manually._
         catch {
           throw "Worktree creation failed: $_"
         }
-      }
-
-      # ════════════════════════════════════════════════════════════════════════
-      # 6.  Collect scope-creep items (read from MAIN repo — writes go to worktree)
-      # ════════════════════════════════════════════════════════════════════════
-
-      $inboxPath    = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Inbox.md'
-      $deferredPath = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Deferred.md'
-
-      $statusFilter = if ($IncludeDeferred) { @('Inbox', 'Deferred') } else { @('Inbox') }
-      $items = getScopeCreepEntries -FilePath $inboxPath -Statuses $statusFilter
-
-      if ($IncludeDeferred -and (Test-Path $deferredPath)) {
-        $deferredItems = getScopeCreepEntries -FilePath $deferredPath -Statuses @('Deferred')
-        $items = @($items) + @($deferredItems)
-      }
-      $items = @($items)
-
-      if ($items.Count -eq 0) {
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "No pending ideas in Inbox$(if ($IncludeDeferred) { ' or Deferred' }). Run Add-ScopeCreepIdea to capture ideas, or the session will be empty. Continuing anyway."
       }
 
       # ════════════════════════════════════════════════════════════════════════

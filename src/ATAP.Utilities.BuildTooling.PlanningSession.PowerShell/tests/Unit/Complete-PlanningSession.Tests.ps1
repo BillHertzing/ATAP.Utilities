@@ -87,3 +87,61 @@ Describe 'Complete-PlanningSession reads decisions, not descriptions' -Tag 'Unit
     Get-ChangedId $before (Get-InboxItem $root) | Should -Be @('SC-0002')
   }
 }
+
+Describe 'Complete-PlanningSession blank answers' -Tag 'Unit' {
+  BeforeAll {
+    # The part of the form below the description, as Start-PlanningSession writes it.
+    function New-Form {
+      param([string]$Decision, [string]$Rationale = '', [string]$Reason = '')
+      "### SC-0001 — Idea`n`n> **SuggestedBy**:  | **Date**:  | **Repo**:  | **Size**: `n> **Context**: Area`n>`n> Text`n`n**Decision**: $Decision`n`n**Rationale**:$Rationale`n`n" +
+      "**If Adopted**:`n- InsertAt: _(e.g. Week 9, after Task 9.2)_`n- ImpactWeeks:`n- MilestonesAffected: _(list any ◆ diamonds that shift, or 'none')_`n" +
+      "- NewProjectEnd:`n- TasksAdded: _(brief list of new TASKS.md entries)_`n`n**If Deferred**:`n- DeferredReason:$Reason`n- DeferredUntil: _(e.g. After Week 15, or At Milestone 3)_`n`n---`n"
+    }
+    function Get-ListText {
+      param([string]$Name)
+      [System.IO.File]::ReadAllText((Join-Path $root "ScopeCreepManagement\ScopeCreep-$Name.md")).Replace("`r`n", "`n")
+    }
+  }
+  BeforeEach {
+    $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+    New-PlanningCopy $root ("# Inbox`n`n" + (New-Item3 'SC-0001'))
+  }
+
+  It 'stores nothing for a blank deferral, with <Name> line ends' -ForEach @(@{ Name = 'LF'; NewLine = "`n" }, @{ Name = 'CRLF'; NewLine = "`r`n" }) {
+    Complete-TestSession $root (New-Form 'Defer').Replace("`n", $NewLine)
+    (Get-InboxItem $root)['SC-0001'] | Should -BeExactly (New-Item3 'SC-0001' -Status "- **Status**: Deferred`n").TrimEnd()
+    $log = Get-ListText 'Deferred'
+    foreach ($field in 'SuggestedBy', 'SuggestedDate', 'Repo', 'InitialSize', 'DeferredUntil', 'DeferredReason', 'TriggerCondition') {
+      $log | Should -Match "(?m)^- \*\*$field\*\*: ?$"
+    }
+  }
+
+  It 'stores nothing for a blank adoption, and keeps the previous project end' {
+    Complete-TestSession $root (New-Form 'Adopt')
+    $log = Get-ListText 'Adopted'
+    foreach ($field in 'SuggestedBy', 'Rationale for adoption', 'InsertedAt', 'ImpactWeeks', 'MilestonesAffected') {
+      $log | Should -Match "(?m)^- \*\*$field\*\*: ?$"
+    }
+    $log | Should -Match '(?m)^\| SC-0001 \| Idea \|.*\| Week 23 \|$'
+    $amendments = [System.IO.File]::ReadAllText((Join-Path $root 'ReplanningNotebooks\2026-12-21-Amendments.md'))
+    $amendments | Should -Match '(?m)^\| NewProjectEnd \|\s+\|\r?$'
+    $amendments | Should -Not -Match 'TasksAdded|MilestonesAffected'
+  }
+
+  It 'keeps the rationale "<Text>" written <Case>' -ForEach @(
+    foreach ($text in 'Saves time', '**Must** be done first', '#123 depends on it', '- Cost: too high', '--- see notes', '- saves time') {
+      @{ Text = $text; Case = 'beside its label'; Lead = ' ' }
+      @{ Text = $text; Case = 'below its label'; Lead = "`n`n" }
+    }
+  ) {
+    Complete-TestSession $root (New-Form 'Adopt' -Rationale "$Lead$Text")
+    Get-ListText 'Adopted' | Should -Match "(?m)^- \*\*Rationale for adoption\*\*: $([regex]::Escape($Text))$"
+  }
+
+  It 'keeps answers whole, including a size with a letter n' {
+    $form = (New-Form 'Defer' -Reason ' Not now (later)').Replace('**Size**: ', '**Size**: Unknown')
+    Complete-TestSession $root $form
+    Get-ListText 'Deferred' | Should -Match '(?m)^- \*\*DeferredReason\*\*: Not now \(later\)$'
+    Get-ListText 'Deferred' | Should -Match '(?m)^- \*\*InitialSize\*\*: Unknown$'
+  }
+}

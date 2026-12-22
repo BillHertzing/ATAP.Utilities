@@ -32,7 +32,9 @@
     repo working tree is not touched until the merge lands in step 11.
 
 .PARAMETER SessionFile
-    Filename (looked up in Sessions\) or full path to the completed session doc.
+    Full path to the completed session doc, or its file name. A file name is looked up in
+    ReplanningNotebooks\ two levels above this function's own file, so the installed module
+    does not find it there.
 
 .PARAMETER PlanFile
     Modernization Plan path (AceCommander-Modernization-Plan.md). Used for display/instructions text only.
@@ -281,7 +283,14 @@
             $answers = if ($decisionLines.Count -gt 0) { $block.Substring($decisionLines[-1].Index) } else { '' }
             $decisionText = [regex]::Split($answers, '(?m)^\*\*(?!Decision\*\*:)')[0]
           }
-          $F = { param([string]$P) if ($answers -match $P) { $Matches[1].Trim() } else { '' } }
+          # An answer is on the same line as its label. One left empty, or still showing only the
+          # form's _(hint)_, is blank.
+          $F = { param([string]$Label)
+            $value = if ($answers -match "- ${Label}:[ \t]*([^\r\n]+)") { $Matches[1].Trim() } else { '' }
+            if ($value -match '^_\(.*\)_$') { '' } else { $value }
+          }
+          # A rationale may also start below its label, but the form's next line is not a rationale.
+          $rationale = if ($answers -match '\*\*Rationale\*\*:(?>\s*)(?!\*\*If (?:Adopted|Deferred)\*\*:|- (?:InsertAt|ImpactWeeks|MilestonesAffected|NewProjectEnd|TasksAdded|Context|DeferredReason|DeferredUntil|TriggerCondition):|---[ \t]*(?:\r?\n|\z)|#+[ \t])([^\r\n]+)') { $Matches[1].Trim() } else { '' }
 
           $decision = ''
           if ($decisionText -match '\[x\]\s*Adopt') { $decision = 'Adopt' }
@@ -293,20 +302,20 @@
             ScId               = $scId
             Title              = $title
             Decision           = $decision
-            Rationale          = & $F '\*\*Rationale\*\*:\s*(.+)'
-            InsertAt           = & $F '- InsertAt:\s*(.+)'
-            ImpactWeeks        = & $F '- ImpactWeeks:\s*(.+)'
-            MilestonesAffected = & $F '- MilestonesAffected:\s*(.+)'
-            NewProjectEnd      = & $F '- NewProjectEnd:\s*(.+)'
-            TasksAdded         = & $F '- TasksAdded:\s*(.+)'
-            Context            = & $F '- Context:\s*(.+)'
-            DeferredReason     = & $F '- DeferredReason:\s*(.+)'
-            DeferredUntil      = & $F '- DeferredUntil:\s*(.+)'
-            TriggerCondition   = & $F '- TriggerCondition:\s*(.+)'
-            SuggestedBy        = if ($block -match '\*\*SuggestedBy\*\*:\s*([^|]+)') { $Matches[1].Trim() } else { '' }
-            SuggestedDate      = if ($block -match '\*\*Date\*\*:\s*([^|]+)') { $Matches[1].Trim() } else { '' }
-            Repo               = if ($block -match '\*\*Repo\*\*:\s*([^|]+)') { $Matches[1].Trim() } else { '' }
-            InitialSize        = if ($block -match '\*\*Size\*\*:\s*([^\|`n>]+)') { $Matches[1].Trim() } else { '' }
+            Rationale          = $rationale
+            InsertAt           = & $F 'InsertAt'
+            ImpactWeeks        = & $F 'ImpactWeeks'
+            MilestonesAffected = & $F 'MilestonesAffected'
+            NewProjectEnd      = & $F 'NewProjectEnd'
+            TasksAdded         = & $F 'TasksAdded'
+            Context            = & $F 'Context'
+            DeferredReason     = & $F 'DeferredReason'
+            DeferredUntil      = & $F 'DeferredUntil'
+            TriggerCondition   = & $F 'TriggerCondition'
+            SuggestedBy        = if ($block -match '\*\*SuggestedBy\*\*:[ \t]*([^|\r\n]+)') { $Matches[1].Trim() } else { '' }
+            SuggestedDate      = if ($block -match '\*\*Date\*\*:[ \t]*([^|\r\n]+)') { $Matches[1].Trim() } else { '' }
+            Repo               = if ($block -match '\*\*Repo\*\*:[ \t]*([^|\r\n]+)') { $Matches[1].Trim() } else { '' }
+            InitialSize        = if ($block -match '\*\*Size\*\*:[ \t]*([^|\r\n]+)') { $Matches[1].Trim() } else { '' }
             AdoptedDate        = $sessionDate
             SessionId          = $sessionId
           }

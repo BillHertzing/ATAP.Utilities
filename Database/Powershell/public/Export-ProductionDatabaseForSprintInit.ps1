@@ -223,6 +223,7 @@ function Export-ProductionDatabaseForSprintInit {
           -BackupDirectory $backupDir `
           -BackupFileName  $bakFileName `
           -Type            Full `
+          -CopyOnly `
           -CompressBackup `
           -ErrorAction     Stop
       } catch {

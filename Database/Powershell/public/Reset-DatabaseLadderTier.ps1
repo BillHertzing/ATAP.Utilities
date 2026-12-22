@@ -210,7 +210,7 @@ try {
     $bakName = "${DatabaseName}_Task9.9_PreDrop_${stamp}.bak"
     Write-Step "Backing up $DatabaseName -> $backupDir\$bakName"
     if ($PSCmdlet.ShouldProcess("$serverInstance\$DatabaseName", "Full backup before drop")) {
-      $bk = Backup-DbaDatabase -SqlInstance $serverInstance -Database $DatabaseName -Path $backupDir -FilePath $bakName -Type Full -Verify -EnableException
+      $bk = Backup-DbaDatabase -SqlInstance $serverInstance -Database $DatabaseName -Path $backupDir -FilePath $bakName -Type Full -CopyOnly -Verify -EnableException
       $result.BackupFile = $bk.FullName
       Write-Step "Backup complete: $($bk.FullName)"
     }

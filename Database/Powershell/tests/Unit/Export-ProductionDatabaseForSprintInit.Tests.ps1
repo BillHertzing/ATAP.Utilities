@@ -5,7 +5,7 @@ BeforeAll {
   . (Join-Path $PSScriptRoot '../../public/Export-ProductionDatabaseForSprintInit.ps1')
   function Write-PSFMessage {}
   function Test-DbaConnection { [CmdletBinding()] param($SqlInstance) throw 'Unmocked connection test' }
-  function Backup-DbaDatabase { [CmdletBinding()] param($SqlInstance, $Database, $BackupDirectory, $BackupFileName, $Type, [switch]$CompressBackup) throw 'Unmocked backup' }
+  function Backup-DbaDatabase { [CmdletBinding()] param($SqlInstance, $Database, $BackupDirectory, $BackupFileName, $Type, [switch]$CopyOnly, [switch]$CompressBackup) throw 'Unmocked backup' }
   function Restore-DbaDatabase { [CmdletBinding()] param($SqlInstance, $Database, $Path, [switch]$WithReplace) throw 'Unmocked restore' }
   function Invoke-DbaQuery { [CmdletBinding()] param($SqlInstance, $Database, $Query, [switch]$EnableException) throw 'Unmocked query' }
 }
@@ -40,6 +40,12 @@ Describe 'Export-ProductionDatabaseForSprintInit AUTO_CLOSE' -Tag 'Unit' {
       $Query.Contains('ALTER DATABASE [ATAPUtilities] SET AUTO_CLOSE OFF;') -and
       $Query.Contains("SELECT is_auto_close_on FROM sys.databases WHERE name = N'ATAPUtilities';")
     }
+  }
+
+  It 'takes a copy-only backup, so the nightly differential chain is left alone' {
+    Export-ProductionDatabaseForSprintInit @script:parameters | Out-Null
+
+    Should -Invoke Backup-DbaDatabase -Times 1 -Exactly -ParameterFilter { $CopyOnly -and $Type -eq 'Full' }
   }
 
   It 'stops when AUTO_CLOSE reads back ON for <Instance>' -ForEach @(

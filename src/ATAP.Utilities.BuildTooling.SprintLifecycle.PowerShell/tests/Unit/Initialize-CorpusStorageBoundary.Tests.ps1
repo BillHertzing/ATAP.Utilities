@@ -1,5 +1,12 @@
 #Requires -Version 7.0
 
+# -Skip is evaluated during discovery, before BeforeAll runs, so the value is needed there too.
+BeforeDiscovery {
+  $script:isAdministrator = $IsWindows -and [Security.Principal.WindowsPrincipal]::new(
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+  ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 BeforeAll {
   if (-not (Get-Command Write-PSFMessage -ErrorAction SilentlyContinue)) {
     function global:Write-PSFMessage { param($FunctionName, $ModuleName, $Level, $Message, $Tag) }
@@ -23,6 +30,19 @@ BeforeAll {
     $principal.IsInRole(
       [Security.Principal.WindowsBuiltInRole]::Administrator)
   } else { $false }
+
+  # Clears only the two auto-inherited flags that Set-CorpusFileSystemAcl also ignores. Owner, group,
+  # protection, every entry and the entry order stay in the text, so any such difference still fails.
+  function ConvertTo-ComparableSddl {
+    param([string]$Sddl)
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($Sddl)
+    $ignored = [uint32]([Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInherited -bor
+      [Security.AccessControl.ControlFlags]::SystemAclAutoInherited)
+    $flags = [Security.AccessControl.ControlFlags]([uint32]$descriptor.ControlFlags -band (-bnot $ignored))
+    [Security.AccessControl.RawSecurityDescriptor]::new($flags, $descriptor.Owner, $descriptor.Group,
+      $descriptor.SystemAcl, $descriptor.DiscretionaryAcl).GetSddlForm(
+      [Security.AccessControl.AccessControlSections]::All)
+  }
 
   function New-BoundaryFixture {
     param([string]$Name, [switch]$CreateRoots)
@@ -212,7 +232,8 @@ Describe 'Initialize-CorpusStorageBoundary [public]' -Tag Unit {
       $restored=Set-CorpusFileSystemAcl -Path $fixture.Gather -RestoreSddl $before -Confirm:$false
       $applied.Verified | Should -BeTrue
       $restored.Verified | Should -BeTrue
-      (Get-Acl -LiteralPath $fixture.Gather).Sddl | Should -Be $before
+      ConvertTo-ComparableSddl (Get-Acl -LiteralPath $fixture.Gather).Sddl |
+        Should -BeExactly (ConvertTo-ComparableSddl $before)
     }
 
     It 'restores exact SDDL under StrictMode without reading a nonexistent PSCmdlet property' -Skip:(-not $script:isAdministrator) {
@@ -227,7 +248,23 @@ Describe 'Initialize-CorpusStorageBoundary [public]' -Tag Unit {
       } $fixture.Gather $before
       $restored.Applied | Should -BeTrue
       $restored.Verified | Should -BeTrue
-      (Get-Acl -LiteralPath $fixture.Gather).Sddl | Should -Be $before
+      ConvertTo-ComparableSddl (Get-Acl -LiteralPath $fixture.Gather).Sddl |
+        Should -BeExactly (ConvertTo-ComparableSddl $before)
+    }
+
+    It 'ignores only the auto-inherited flags when comparing restored descriptors' -Skip:(-not $IsWindows) {
+      $base = ConvertTo-ComparableSddl 'O:BAG:SYD:(A;;FA;;;BA)(A;;FR;;;SY)'
+      ConvertTo-ComparableSddl 'O:BAG:SYD:AI(A;;FA;;;BA)(A;;FR;;;SY)' | Should -BeExactly $base
+      foreach ($different in @(
+          'O:SYG:SYD:(A;;FA;;;BA)(A;;FR;;;SY)'            # owner
+          'O:BAG:BAD:(A;;FA;;;BA)(A;;FR;;;SY)'            # group
+          'O:BAG:SYD:P(A;;FA;;;BA)(A;;FR;;;SY)'           # protection
+          'O:BAG:SYD:(A;;FA;;;BA)(A;;FA;;;SY)'            # entry rights
+          'O:BAG:SYD:(A;;FA;;;BA)(A;ID;FR;;;SY)'          # entry inheritance flag
+          'O:BAG:SYD:(A;;FA;;;BA)'                        # missing entry
+          'O:BAG:SYD:(A;;FR;;;SY)(A;;FA;;;BA)')) {        # order
+        ConvertTo-ComparableSddl $different | Should -Not -BeExactly $base -Because $different
+      }
     }
 
     It 'accepts only kernel auto-inherited flag normalization for an inherited child descriptor' -Skip:(-not $IsWindows) {

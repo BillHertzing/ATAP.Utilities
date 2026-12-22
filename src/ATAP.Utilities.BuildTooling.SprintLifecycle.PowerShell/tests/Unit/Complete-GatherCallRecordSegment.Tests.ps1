@@ -8,6 +8,13 @@
   limited to disposable files beneath $TestDrive.
 #>
 
+# -Skip is evaluated during discovery, before BeforeAll runs, so the value is needed there too.
+BeforeDiscovery {
+  $script:isAdministrator = $IsWindows -and [Security.Principal.WindowsPrincipal]::new(
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+  ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 BeforeAll {
   if (-not (Get-Command Write-PSFMessage -ErrorAction SilentlyContinue)) {
     function global:Write-PSFMessage {

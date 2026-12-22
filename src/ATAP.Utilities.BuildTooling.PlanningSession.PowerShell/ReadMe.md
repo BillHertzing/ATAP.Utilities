@@ -4,6 +4,23 @@ This child owns scope-creep capture and the start/complete planning-session
 workflow. `Add-ScopeCreepIdea` remains a global compatibility contract during
 the family migration.
 
+`Update-ScopeCreepIdea` amends one existing item in `ScopeCreep-Inbox.md`:
+
+```powershell
+Update-ScopeCreepIdea -Id SC-0294 -AmendedBy Bill -AddText 'More detail.'
+Update-ScopeCreepIdea -Id SC-0294 -AmendedBy Bill -ReplaceText 'old text' -NewText 'new text'
+Update-ScopeCreepIdea -Id SC-0294 -AmendedBy Bill -RemoveText 'wrong text' -WhatIf
+```
+
+It never prompts, records the previous text in an `Amended` line, and leaves every
+byte outside the item unchanged. Decided items accept `-AddText` only. The rules are
+in `ScopeCreepManagement/ScopeCreep-Process.md` in the `_Planning` repository.
+
+`Add-ScopeCreepIdea`, `Update-ScopeCreepIdea` and `Complete-PlanningSession` share
+one lock, so their changes cannot overwrite each other on one computer. A
+caller waits up to 30 seconds and then fails with an error. The lock does not cover
+hand edits, or changes that arrive from another computer.
+
 The child requires GitWorktree 0.1.3 or later for
 `Resolve-PlanningWorktreeRoot`. It has no top-level executable code and no
 `Write-Host` debt in its frozen Task 13.72.2 scope.

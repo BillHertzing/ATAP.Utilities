@@ -77,6 +77,9 @@ function Add-ScopeCreepIdea {
     if (-not (Get-Command -Name 'Resolve-PlanningWorktreeRoot' -ErrorAction SilentlyContinue)) {
       Import-Module ATAP.Utilities.BuildTooling.GitWorktree.PowerShell -MinimumVersion 0.1.3 -ErrorAction Stop
     }
+    if (-not (Get-Command -Name 'Enter-ScopeCreepLock' -ErrorAction SilentlyContinue)) {
+      . (Join-Path -Path $PSScriptRoot -ChildPath '..\private\Enter-ScopeCreepLock.ps1')
+    }
 
     function Get-ReposRootFromPSScriptRoot {
       [CmdletBinding()]
@@ -150,10 +153,18 @@ function Add-ScopeCreepIdea {
     }
     if ($PSScriptRoot) { $contextPaths += $PSScriptRoot }
 
-    $resolution = Resolve-PlanningWorktreeRoot `
-      -PlanningRoot $PlanningRoot `
-      -ContextPath $contextPaths `
-      -ReposParent (Get-ReposRootFromPSScriptRoot)
+    # The search passes over a folder whose inbox is being saved, so wait for that. The lock is not
+    # kept during the prompts below.
+    $lock = Enter-ScopeCreepLock
+    try {
+      $resolution = Resolve-PlanningWorktreeRoot `
+        -PlanningRoot $PlanningRoot `
+        -ContextPath $contextPaths `
+        -ReposParent (Get-ReposRootFromPSScriptRoot)
+    } finally {
+      $lock.ReleaseMutex()
+      $lock.Dispose()
+    }
     $planningRoot = $resolution.PlanningRoot
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "ScopeCreep target _Planning worktree: $planningRoot (method=$($resolution.Method), sprint=$($resolution.IsSprint))"
 
@@ -161,32 +172,6 @@ function Add-ScopeCreepIdea {
     $inboxPath = Join-Path -Path $scopeCreepPath -ChildPath 'ScopeCreep-Inbox.md'
     $adoptedPath = Join-Path -Path $scopeCreepPath -ChildPath 'ScopeCreep-Adopted.md'
     $deferredPath = Join-Path -Path $scopeCreepPath -ChildPath 'ScopeCreep-Deferred.md'
-
-    if (-not (Test-Path -LiteralPath $inboxPath -PathType Leaf)) {
-      throw "ScopeCreep-Inbox.md not found at: $inboxPath"
-    }
-
-    $trackedPaths = @($inboxPath, $adoptedPath, $deferredPath)
-    $existingIds = [System.Collections.Generic.HashSet[int]]::new()
-    foreach ($trackedPath in $trackedPaths) {
-      if (-not (Test-Path -LiteralPath $trackedPath -PathType Leaf)) {
-        continue
-      }
-
-      $content = Get-Content -LiteralPath $trackedPath -Raw -ErrorAction Stop
-      foreach ($match in [regex]::Matches($content, '(?m)^##\s+SC-(\d{4})\b')) {
-        [void]$existingIds.Add([int]$match.Groups[1].Value)
-      }
-    }
-
-    $existingIdValues = @($existingIds)
-    $nextNum = if ($existingIdValues.Count -gt 0) { ([int](($existingIdValues | Measure-Object -Maximum).Maximum) + 1) } else { 1 }
-    while ($existingIds.Contains([int]$nextNum)) {
-      $nextNum++
-    }
-    $scId = 'SC-{0:D4}' -f $nextNum
-
-    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Adding $scId to ScopeCreep-Inbox.md"
 
     if (-not $Title) { $Title = Prompt-RequiredValue -Field 'Title' -Hint 'short imperative phrase' }
     if (-not $SuggestedBy) {
@@ -230,7 +215,34 @@ function Add-ScopeCreepIdea {
     }
 
     $tagsLine = if ($Tags) { "`n- **Tags**: $Tags" } else { '' }
-    $entry = @"
+
+    # Every prompt is answered, so take the lock again: the number chosen here must still be free when written.
+    $lock = Enter-ScopeCreepLock
+    try {
+      if (-not (Test-Path -LiteralPath $inboxPath -PathType Leaf)) { throw "ScopeCreep-Inbox.md not found at: $inboxPath" }
+      $trackedPaths = @($inboxPath, $adoptedPath, $deferredPath)
+      $existingIds = [System.Collections.Generic.HashSet[int]]::new()
+      foreach ($trackedPath in $trackedPaths) {
+        if (-not (Test-Path -LiteralPath $trackedPath -PathType Leaf)) {
+          continue
+        }
+
+        $content = Get-Content -LiteralPath $trackedPath -Raw -ErrorAction Stop
+        foreach ($match in [regex]::Matches($content, '(?m)^##\s+SC-(\d{4})\b')) {
+          [void]$existingIds.Add([int]$match.Groups[1].Value)
+        }
+      }
+
+      $existingIdValues = @($existingIds)
+      $nextNum = if ($existingIdValues.Count -gt 0) { ([int](($existingIdValues | Measure-Object -Maximum).Maximum) + 1) } else { 1 }
+      while ($existingIds.Contains([int]$nextNum)) {
+        $nextNum++
+      }
+      $scId = 'SC-{0:D4}' -f $nextNum
+
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Adding $scId to ScopeCreep-Inbox.md"
+
+      $entry = @"
 
 
 ## $scId
@@ -245,26 +257,30 @@ function Add-ScopeCreepIdea {
   $descFormatted
 "@
 
-    if ($PSCmdlet.ShouldProcess($inboxPath, "Append $scId")) {
-      Add-Content -LiteralPath $inboxPath -Value $entry -Encoding UTF8 -ErrorAction Stop
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Recorded $scId - $Title"
-    }
-
-    if ($GitCommit) {
-      Push-Location -LiteralPath $planningRoot
-      try {
-        if ($PSCmdlet.ShouldProcess($planningRoot, "Commit $scId")) {
-          $relativeInboxPath = Resolve-Path -LiteralPath $inboxPath -Relative
-          git add $relativeInboxPath
-          git commit -m "chore(inbox): capture $scId - $Title"
-          if ($LASTEXITCODE -ne 0) {
-            throw "git commit failed with exit code $LASTEXITCODE."
-          }
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Committed scope-creep entry to git.'
-        }
-      } finally {
-        Pop-Location
+      if ($PSCmdlet.ShouldProcess($inboxPath, "Append $scId")) {
+        Add-Content -LiteralPath $inboxPath -Value $entry -Encoding UTF8 -ErrorAction Stop
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Recorded $scId - $Title"
       }
+
+      if ($GitCommit) {
+        Push-Location -LiteralPath $planningRoot
+        try {
+          if ($PSCmdlet.ShouldProcess($planningRoot, "Commit $scId")) {
+            $relativeInboxPath = Resolve-Path -LiteralPath $inboxPath -Relative
+            git add $relativeInboxPath
+            git commit -m "chore(inbox): capture $scId - $Title"
+            if ($LASTEXITCODE -ne 0) {
+              throw "git commit failed with exit code $LASTEXITCODE."
+            }
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Committed scope-creep entry to git.'
+          }
+        } finally {
+          Pop-Location
+        }
+      }
+    } finally {
+      $lock.ReleaseMutex()
+      $lock.Dispose()
     }
 
     [PSCustomObject]@{

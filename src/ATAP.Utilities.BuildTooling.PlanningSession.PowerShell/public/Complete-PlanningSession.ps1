@@ -125,28 +125,54 @@
         return $result
       }
 
-      function updateStatusInFile {
+      # Source-only fallback; a normal module import has loaded these.
+      foreach ($helper in @('Test-ByteArrayEqual', 'Save-FileIfUnchanged', 'Enter-ScopeCreepLock', 'Get-ScopeCreepItemLayout')) {
+        if (-not (Get-Command -Name $helper -ErrorAction SilentlyContinue)) {
+          . (Join-Path -Path $PSScriptRoot -ChildPath "..\private\$helper.ps1")
+        }
+      }
+
+      # Set the status of every decided item in one save. Nothing is saved if any item is unclear.
+      function updateStatusesInFile {
         [CmdletBinding(SupportsShouldProcess)]
         param(
           [string] $FilePath,
-          [string] $ScId,
-          [string] $NewStatus,
-          [string] $ExtraField = '',
-          [string] $ExtraValue = ''
+          [object[]] $Updates   # ScId, NewStatus, and optionally ExtraField with ExtraValue
         )
-        $content = Get-Content $FilePath -Raw
-        $pattern = "(?ms)(## $([regex]::Escape($ScId))\r?\n(?:.*?\r?\n)*?)(- \*\*Status\*\*: \w+)"
-        if ($content -match $pattern) {
-          # Add the extra field in the same replacement, so that it reaches this item only.
-          $newLines = "- **Status**: $NewStatus"
-          if ($ExtraField -and $ExtraValue) { $newLines += "`n- **$ExtraField**: $ExtraValue" }
-          $newContent = $content -replace $pattern, "`$1$($newLines.Replace('$', '$$'))"
-          if ($PSCmdlet.ShouldProcess($FilePath, "Update $ScId Status → $NewStatus")) {
-            Set-Content -Path $FilePath -Value $newContent -Encoding UTF8
+
+        $lock = Enter-ScopeCreepLock
+        try {
+          $originalBytes = [System.IO.File]::ReadAllBytes($FilePath)
+          $encoding = [System.Text.UTF8Encoding]::new($false, $true)
+          $text = $encoding.GetString($originalBytes)
+
+          foreach ($update in $Updates) {
+            if ($text -notmatch "(?m)^##\s+$([regex]::Escape($update.ScId))(?![\w-])") {
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "$($update.ScId) is not in $FilePath; its status was not recorded there."
+              continue
+            }
+            $layout = Get-ScopeCreepItemLayout -Text $text -ItemId $update.ScId
+            $statusFields = @($layout.Fields | Where-Object { $_.Name -ceq 'Status' })
+            if ($statusFields.Count -ne 1) {
+              throw "$($update.ScId) has $($statusFields.Count) Status fields in $FilePath; expected one. Nothing was changed."
+            }
+            $field = $statusFields[0]
+            $lines = [regex]::new('^(- \*\*Status\*\*:)[ \t]*\w*').Replace($field.Raw, { param($match) "$($match.Groups[1].Value) $($update.NewStatus)" })
+            if ($update.ExtraField -and $update.ExtraValue) {
+              $newLine = if ($text.IndexOf("`r`n", $field.Start) -eq $text.IndexOf("`n", $field.Start) - 1) { "`r`n" } else { "`n" }
+              $lines += "$newLine- **$($update.ExtraField)**: $($update.ExtraValue)"
+            }
+            $text = $text.Remove($field.Start, $field.Raw.Length).Insert($field.Start, $lines)
           }
-          return $true
+
+          $summary = @($Updates | ForEach-Object { "$($_.ScId) → $($_.NewStatus)" }) -join ', '
+          if ($PSCmdlet.ShouldProcess($FilePath, "Update Status: $summary")) {
+            Save-FileIfUnchanged -Path $FilePath -ExpectedBytes $originalBytes -NewBytes $encoding.GetBytes($text)
+          }
+        } finally {
+          $lock.ReleaseMutex()
+          $lock.Dispose()
         }
-        return $false
       }
     }
 
@@ -222,24 +248,46 @@
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Parsing decisions...'
 
         $blocks = [regex]::Split($sessionContent, '(?m)(?=^### SC-\d{4})')
-        $itemBlocks = $blocks | Where-Object { $_ -match '(?m)^### SC-(\d{4})' }
+
+        # Start-PlanningSession copies each description into the document, so a description can
+        # contain what looks like another item, or a decision. A generated item starts with a
+        # SuggestedBy line and its last section is "If Deferred"; a bare heading before that section
+        # is description text.
+        $generated = '\A### SC-\d{4}[^\n]*\n\s*> \*\*SuggestedBy\*\*'
+        $decisionLine = '(?m)^\*\*Decision\*\*:'
+        $lastSection = '(?m)^\*\*If Deferred\*\*:'
+        $itemBlocks = [System.Collections.Generic.List[string]]::new()
+        foreach ($block in @($blocks | Where-Object { $_ -match '\A### SC-\d{4}' })) {
+          $insideDescription = $itemBlocks.Count -gt 0 -and $itemBlocks[-1] -match $generated -and
+            $itemBlocks[-1] -notmatch $lastSection -and $block -notmatch $generated
+          if ($insideDescription) { $itemBlocks[-1] += $block } else { $itemBlocks.Add($block) }
+        }
 
         if (-not $itemBlocks) {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message 'No SC-NNNN blocks found. If this is a TASKS.md-only session, continue.'
         }
 
         $decisions = foreach ($block in @($itemBlocks)) {
-          if ($block -notmatch '(?m)^### (SC-\d{4}) — (.+?)(?:\s*🔁.*)?$') { continue }
+          if ($block -notmatch '\A### (SC-\d{4}) — ([^\n]+?)(?:\s*🔁[^\n]*)?(?:\n|\z)') { continue }
           $scId = $Matches[1]
           $title = $Matches[2].Trim()
 
-          $F = { param([string]$P) if ($block -match $P) { $Matches[1].Trim() } else { '' } }
+          # In a generated item, read answers only from the last Decision line onwards, which is
+          # after the description, and the decision itself only up to the next heading.
+          $answers = $block
+          $decisionText = $block
+          if ($block -match $generated) {
+            $decisionLines = [regex]::Matches($block, $decisionLine)
+            $answers = if ($decisionLines.Count -gt 0) { $block.Substring($decisionLines[-1].Index) } else { '' }
+            $decisionText = [regex]::Split($answers, '(?m)^\*\*(?!Decision\*\*:)')[0]
+          }
+          $F = { param([string]$P) if ($answers -match $P) { $Matches[1].Trim() } else { '' } }
 
           $decision = ''
-          if ($block -match '\[x\]\s*Adopt' -or $block -match '\[X\]\s*Adopt') { $decision = 'Adopt' }
-          elseif ($block -match '\[x\]\s*Defer' -or $block -match '\[X\]\s*Defer') { $decision = 'Defer' }
-          elseif ($block -match '\[x\]\s*Reject' -or $block -match '\[X\]\s*Reject') { $decision = 'Reject' }
-          elseif ($block -match '\*\*Decision\*\*:\s*`?([A-Za-z]+)') { $decision = $Matches[1] }
+          if ($decisionText -match '\[x\]\s*Adopt') { $decision = 'Adopt' }
+          elseif ($decisionText -match '\[x\]\s*Defer') { $decision = 'Defer' }
+          elseif ($decisionText -match '\[x\]\s*Reject') { $decision = 'Reject' }
+          elseif ($decisionText -match '\*\*Decision\*\*:\s*`?([A-Za-z]+)') { $decision = $Matches[1] }
 
           [PSCustomObject]@{
             ScId               = $scId
@@ -286,12 +334,19 @@
         $adoptedTableRows = [System.Text.StringBuilder]::new()
         $modifiedFiles = [System.Collections.Generic.List[string]]::new()
 
+        # Statuses first: if an item is unclear, stop before anything has been written.
+        $statusUpdates = @(
+          foreach ($item in $adopted) { @{ ScId = $item.ScId; NewStatus = 'Adopted'; ExtraField = ''; ExtraValue = '' } }
+          foreach ($item in $deferred) { @{ ScId = $item.ScId; NewStatus = 'Deferred'; ExtraField = 'DeferredReason'; ExtraValue = $item.DeferredReason } }
+          foreach ($item in $rejected) { @{ ScId = $item.ScId; NewStatus = 'Rejected'; ExtraField = ''; ExtraValue = '' } }
+        )
+        if ($statusUpdates.Count -gt 0) {
+          updateStatusesInFile -FilePath $inboxPath -Updates $statusUpdates
+          $modifiedFiles.Add($inboxPath)
+        }
+
         foreach ($item in $adopted) {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Adopt' -Message "ADOPT  $($item.ScId) — $($item.Title)"
-
-          if (updateStatusInFile -FilePath $inboxPath -ScId $item.ScId -NewStatus 'Adopted') {
-            if ($inboxPath -notin $modifiedFiles) { $modifiedFiles.Add($inboxPath) }
-          }
 
           $adoptedEntry = @"
 
@@ -350,9 +405,6 @@ _(Fill in specific task additions and week shifts after editing the plan body)_
 
         foreach ($item in $deferred) {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Defer' -Message "DEFER  $($item.ScId) — $($item.Title)"
-          updateStatusInFile -FilePath $inboxPath -ScId $item.ScId -NewStatus 'Deferred' `
-            -ExtraField 'DeferredReason' -ExtraValue $item.DeferredReason | Out-Null
-          if ($inboxPath -notin $modifiedFiles) { $modifiedFiles.Add($inboxPath) }
 
           $deferredEntry = @"
 
@@ -378,8 +430,6 @@ _(Fill in specific task additions and week shifts after editing the plan body)_
 
         foreach ($item in $rejected) {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Reject' -Message "REJECT $($item.ScId) — $($item.Title)"
-          updateStatusInFile -FilePath $inboxPath -ScId $item.ScId -NewStatus 'Rejected' | Out-Null
-          if ($inboxPath -notin $modifiedFiles) { $modifiedFiles.Add($inboxPath) }
         }
 
         # ── Update adopted summary table ─────────────────────────────────────────

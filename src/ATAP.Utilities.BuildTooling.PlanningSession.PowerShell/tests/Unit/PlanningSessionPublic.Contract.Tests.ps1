@@ -19,10 +19,11 @@ Describe 'PlanningSession public contracts' -Tag 'Unit' {
     Remove-Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell -Force -ErrorAction SilentlyContinue
   }
 
-  It 'exports exactly the three frozen commands without changing compatibility-parent load state' {
+  It 'exports exactly the four commands without changing compatibility-parent load state' {
     @(Get-Command -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell).Name |
       Sort-Object | Should -Be @(
-        'Add-ScopeCreepIdea', 'Complete-PlanningSession', 'Start-PlanningSession'
+        'Add-ScopeCreepIdea', 'Complete-PlanningSession', 'Start-PlanningSession',
+        'Update-ScopeCreepIdea'
       )
     [bool](Get-Module ATAP.Utilities.BuildTooling.PowerShell) | Should -Be $script:ParentWasLoaded
   }
@@ -39,6 +40,17 @@ Describe 'PlanningSession public contracts' -Tag 'Unit' {
     foreach ($name in @('Title', 'Description', 'PlanningRoot', 'Tags', 'GitCommit')) {
       $command.Parameters.Keys | Should -Contain $name
     }
+  }
+
+  It 'gives Update-ScopeCreepIdea its contract parameters and none for protected fields' {
+    $command = Get-Command Update-ScopeCreepIdea -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell
+    foreach ($name in @('Id', 'AmendedBy', 'AddText', 'ReplaceText', 'NewText', 'RemoveText', 'PlanningRoot', 'GitCommit', 'WhatIf')) {
+      $command.Parameters.Keys | Should -Contain $name
+    }
+    foreach ($name in @('SuggestedBy', 'SuggestedDate', 'Status')) {
+      $command.Parameters.Keys | Should -Not -Contain $name
+    }
+    @($command.Parameters.Values | Where-Object { $_.Attributes.Mandatory -contains $true }).Count | Should -Be 0
   }
 
   It 'preserves the planning-session lifecycle parameters' {

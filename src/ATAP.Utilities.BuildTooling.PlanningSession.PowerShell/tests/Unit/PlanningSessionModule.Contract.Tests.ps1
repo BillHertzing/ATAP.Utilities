@@ -14,9 +14,10 @@ Describe 'PlanningSession child scaffold contract' -Tag 'Unit' {
     @($script:Manifest.CompatiblePSEditions) | Should -Be @('Core')
   }
 
-  It 'exports only the three frozen PlanningSession commands' {
+  It 'exports only the four PlanningSession commands' {
     @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @(
-      'Add-ScopeCreepIdea', 'Complete-PlanningSession', 'Start-PlanningSession'
+      'Add-ScopeCreepIdea', 'Complete-PlanningSession', 'Start-PlanningSession',
+      'Update-ScopeCreepIdea'
     )
     @($script:Manifest.CmdletsToExport).Count | Should -Be 0
     @($script:Manifest.VariablesToExport).Count | Should -Be 0

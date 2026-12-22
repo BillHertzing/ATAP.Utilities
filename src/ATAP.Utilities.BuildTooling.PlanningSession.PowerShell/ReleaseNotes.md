@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.1.5
+
+- Added `Update-ScopeCreepIdea` to amend one inbox item and record the previous
+  text (SC-0294).
+- `Add-ScopeCreepIdea`, `Update-ScopeCreepIdea` and `Complete-PlanningSession`
+  share one lock per computer, so overlapping calls cannot lose a change.
+- `Complete-PlanningSession` writes a deferral reason only into the deferred
+  item, matches item headings only at the start of a line, and keeps blank
+  answers blank.
+- `Start-PlanningSession` copies whole descriptions, and stops before calling
+  `gh` or `git` when it cannot find the inbox.
+- Known limit: the session functions still look for `_Planning` relative to the
+  module folder. From an installed module, `Start-PlanningSession` stops, and
+  the last steps of `Complete-PlanningSession` (updating main and removing the
+  worktree) do not work.
+
 ## 0.1.2
 
 - Made the public contract test honor `ATAP_PROMOTED_MODULE_MANIFEST` so tier

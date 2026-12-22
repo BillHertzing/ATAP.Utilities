@@ -78,6 +78,111 @@ function Assert-BoltOnReleaseCaptureTerms {
   }
 }
 
+function Get-BoltOnReleaseLibraryRule {
+  # The ATAP libraries that a BoltOn package may leave unmarked. The same data as UnmarkedOlderKey and UnmarkedUntil in
+  # Ace Deployment/InstallerReleaseRules.ps1: BoltOnRelease-5Stage.Tests.ps1 compares the two, and Ace's tests compare
+  # that file with the Installer. Change all three together.
+  [ordered]@{
+    # AIProxy still ships these with the older Foundation key. Remove a name when its library is signed again.
+    UnmarkedOlderKey = @(
+      'ATAP.Utilities.ETW.dll', 'ATAP.Utilities.Plugin.Interfaces.dll',
+      'ATAP.Utilities.Secrets.BitwardenSecretsManager.dll', 'ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows.dll',
+      'ATAP.Utilities.Secrets.Enumerations.dll', 'ATAP.Utilities.Secrets.Interfaces.dll',
+      'ATAP.Utilities.Secrets.Model.dll', 'ATAP.Utilities.Secrets.StringConstants.dll')
+    # Signed with the current key, but not marked up to and including these releases.
+    UnmarkedUntil    = [ordered]@{
+      File = 'ATAP.Utilities.Sqlite.MigrationContract.dll'
+      'atap-foundation.ai-proxy' = '0.1.24'
+      'atap-consulting.coordinator-communications' = '0.2.1'
+      'atap-consulting.coordinator-orchestrator' = '0.2.1'
+    }
+  }
+}
+
+function Assert-BoltOnReleaseMarkedLibrary {
+  <#
+  .SYNOPSIS
+    Throws unless every ATAP library of the package sits in app/, is spelled exactly, and is marked as signed.
+  .DESCRIPTION
+    The Installer refuses any other package. A feed version cannot be reused, so the runner refuses it before the
+    upload. A file counts as an ATAP library by its name, in any case. Only the files of Get-BoltOnReleaseLibraryRule
+    may be unmarked. ATAP Foundation signs every ATAP library, so a product of another owner may not sign one itself:
+    it keeps the Foundation file (RetainedSignedFiles), whose signer Prepare and the independent verification check.
+  .PARAMETER Product
+    The product row (Get-BoltOnReleaseProduct).
+  .PARAMETER ReleaseVersion
+    The release version.
+  .PARAMETER PayloadFiles
+    Rows with path and, for a marked file, timestampCertificateSha256, as in the manifest.
+  .EXAMPLE
+    Assert-BoltOnReleaseMarkedLibrary -Product $product -ReleaseVersion '0.1.24' -PayloadFiles $rows
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)]$Product,
+    [Parameter(Mandatory)][string]$ReleaseVersion,
+    [Parameter(Mandatory)][Collections.IDictionary[]]$PayloadFiles
+  )
+  $rule = Get-BoltOnReleaseLibraryRule
+  foreach ($row in $PayloadFiles) {
+    $path = [string]$row['path']
+    $file = [IO.Path]::GetFileName($path)
+    if ($file -notmatch '\AATAP\.(?:.*\.)?dll\z') { continue }
+    $label = "$($Product.ProductCode) ${ReleaseVersion}: $path"
+    if ($path -cnotmatch '\Aapp/ATAP\.(?:[^/]*\.)?dll\z') { throw "$label must be app/ATAP.<name>.dll, spelled exactly so." }
+    if ($row['timestampCertificateSha256']) {
+      if ($Product.Owner -cne 'Foundation' -and @($Product.RetainedSignedFiles) -cnotcontains $path) {
+        throw "$label would be signed by $($Product.Owner). ATAP Foundation signs every ATAP library."
+      }
+      continue
+    }
+    $olderKey = $Product.ProductCode -ceq 'atap-foundation.ai-proxy' -and $file -cin $rule.UnmarkedOlderKey
+    $until = $rule.UnmarkedUntil[[string]$Product.ProductCode]
+    $contract = $file -ceq $rule.UnmarkedUntil.File -and $until -and [version]$ReleaseVersion -le [version]$until
+    if (-not $olderKey -and -not $contract) {
+      throw "$label is not marked as signed. Add it to the product's RetainedSignedFiles, with a file that ATAP Foundation signed."
+    }
+  }
+}
+
+function Assert-BoltOnReleaseLibraryName {
+  <#
+  .SYNOPSIS
+    Throws when a DLL's file name and the assembly name inside it differ, and either one is an ATAP name.
+  .DESCRIPTION
+    The same rule as RequireOwnNames in the Installer (LibraryCompatibility.cs). A DLL that is not a readable PE file is
+    refused too. A native DLL has no assembly name, so it may not have an ATAP file name.
+  .PARAMETER Root
+    The folder that holds the payload.
+  .PARAMETER Paths
+    The payload paths. Only DLLs in app/ are read.
+  .EXAMPLE
+    Assert-BoltOnReleaseLibraryName -Root $unsignedRoot -Paths $inventory.path
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string]$Root,
+    [Parameter(Mandatory)][string[]]$Paths
+  )
+  foreach ($path in $Paths) {
+    if ($path -notmatch '\Aapp/.*\.dll\z') { continue }
+    $expected = [IO.Path]::GetFileNameWithoutExtension($path)
+    $name = $null
+    $pe = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new([IO.File]::ReadAllBytes((Join-Path $Root $path))))
+    try {
+      # As a method: PowerShell hides an error from a property and would take a damaged DLL for a native one.
+      if ($pe.get_HasMetadata()) {
+        $md = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+        if ($md.IsAssembly) { $name = $md.GetString($md.GetAssemblyDefinition().Name) }
+      }
+    } catch { throw "$path is not a readable DLL: $($_.Exception.Message)" }
+    finally { $pe.Dispose() }
+    if (($expected -match '\AATAP(?:\.|\z)' -or $name -match '\AATAP\.') -and -not [string]::Equals($name, $expected, [StringComparison]::Ordinal)) {
+      throw "$path contains the assembly '$($name ?? '(none)')', not '$expected'."
+    }
+  }
+}
+
 function Get-BoltOnReleaseClockOffset {
   <#
   .SYNOPSIS
@@ -392,6 +497,14 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       })
       Assert-Coordinator020ReleaseSection -ProductId $ProductId -Section $Section -Rows $rows
     }
+    function Assert-MarkedInventory($Inventory) {
+      # The approval request's files, marked as New-ReleasePackage will mark them.
+      $marked = @($product.SignedFiles) + @($product.RetainedSignedFiles)
+      $rows = @(foreach ($row in $Inventory) {
+          [ordered]@{ path = $row.path; timestampCertificateSha256 = (($marked -ccontains $row.path) ? $timestampPolicy.ResponderSha256 : $null) }
+        })
+      Assert-BoltOnReleaseMarkedLibrary -Product $product -ReleaseVersion $ReleaseVersion -PayloadFiles $rows
+    }
     $signer = Get-ApplicationReleaseOwnerSigner -Owner $product.Owner
     $timestampPolicy = Get-BoltOnReleaseTimestampPolicy
     $utf8 = [Text.UTF8Encoding]::new($false)
@@ -492,6 +605,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
           if ($stamped -ccontains $path) { $r.timestampCertificateSha256 = $timestampPolicy.ResponderSha256 }
           $r
         })
+      Assert-BoltOnReleaseMarkedLibrary -Product $product -ReleaseVersion $ReleaseVersion -PayloadFiles $rows
       $scripts = @($payload.Keys | Where-Object { $_.StartsWith('templates/', [StringComparison]::Ordinal) })
       $binding = $null
       $streams = [string[]]@(Get-BoltOnReleaseUploadStreams -Product $product)
@@ -657,6 +771,8 @@ function Invoke-BoltOnReleaseBuildMasterStage {
           $class = if ($product.SignedFiles -ccontains $path) { 'OwnedToSign' } elseif ($product.RetainedSignedFiles -ccontains $path) { 'RetainedSigned' } else { 'Payload' }
           [ordered]@{ path = $path; bytes = (Get-Item -LiteralPath $target).Length; sha256 = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; class = $class }
         })
+      Assert-MarkedInventory $inventory
+      Assert-BoltOnReleaseLibraryName -Root $unsignedRoot -Paths @($inventory.path)
       foreach ($owned in $product.SignedFiles) {
         if ([string](Get-AuthenticodeSignature -LiteralPath (Join-Path $unsignedRoot $owned)).Status -cne 'NotSigned') { throw "Owned file '$owned' is already signed in the build output." }
       }
@@ -728,6 +844,8 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     foreach ($row in $request.inventory) {
       if ((Get-FileHash -LiteralPath (Join-Path $unsignedRoot $row.path) -Algorithm SHA256).Hash -cne $row.sha256) { throw "Frozen unsigned file '$($row.path)' changed since Prepare." }
     }
+    Assert-MarkedInventory $request.inventory
+    Assert-BoltOnReleaseLibraryName -Root $unsignedRoot -Paths @($request.inventory.path)
     if ($isCoordinator02x) {
       $section = $request.section | ConvertTo-Json -Depth 14 | ConvertFrom-Json -AsHashtable -DateKind String
       Assert-Coordinator020Inventory $section $request.inventory

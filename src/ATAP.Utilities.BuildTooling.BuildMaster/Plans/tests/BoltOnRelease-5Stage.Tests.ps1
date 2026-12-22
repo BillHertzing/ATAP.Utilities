@@ -1069,6 +1069,39 @@ Describe 'Coordinator breaking 0.2.0 active package policy' {
     else { $f.Section.sharedAssemblies[0].compatibleFrom = '0.1.0' }
     { New-020Manifest $f -Active } | Should -Throw $(if ($Fault -eq 'relay') { '*exports count differs*' } else { '*sharedAssemblies differs at compatibleFrom*' })
   }
+
+  It 'has the runner''s own check refuse the same faults for <Id> <Version>' -ForEach @(
+    foreach ($id in 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator') { foreach ($v in '0.2.0', '0.2.1', '0.2.10') { @{ Id = $id; Version = $v } } }
+  ) {
+    # The function that Prepare and every later stage call, taken from the runner and run as it is.
+    $ast = [Management.Automation.Language.Parser]::ParseFile($script:RunnerPath, [ref]$null, [ref]$null)
+    $source = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-Coordinator020Inventory' }, $true))
+    $source.Count | Should -Be 1
+    . ([scriptblock]::Create($source[0].Extent.Text))
+    $plans = $script:Plans; $ProductId = $Id
+    $isCoordinator02x = Test-BoltOnReleaseCoordinator02x -ProductId $Id -ReleaseVersion $Version
+    $inventory = { param($Fixture) foreach ($row in $Fixture.Rows) { [pscustomobject]@{ path = $row.path; bytes = $row.sizeBytes; sha256 = $row.checksumSha256 } } }
+    $good = New-020Fixture $Id
+    { Assert-Coordinator020Inventory $good.Section @(& $inventory $good) } | Should -Not -Throw
+    $faults = [ordered]@{
+      '*identity, store or consent differs*'     = { param($f) $f.Section.catalogProductId = 'other' }
+      '*0.2.0 migration differs*'                = { param($f) $f.Section.privateData[0].schemaScripts[0].sha256 = 'F' * 64 }
+      '*migration payload hash differs*'         = { param($f) ($f.Rows | Where-Object path -CEQ $f.Policy.scripts[0]).checksumSha256 = 'F' * 64 }
+      '*exact historical migration chain*'       = { param($f) $f.Section.privateData[0].schemaScripts = @($f.Section.privateData[0].schemaScripts[0]) }
+      '*unexpected migration payload*'           = { param($f) $f.Rows += [ordered]@{ path = 'templates/V0009__Extra.sql'; sizeBytes = [long]5; checksumSha256 = 'A' * 64 } }
+      '*requires count differs*'                 = { param($f) $f.Section.requires += @{ productCode = 'other'; range = '[0.2.0,0.3.0)' } }
+      '*sharedAssemblies count differs*'         = { param($f) $f.Section.sharedAssemblies += @{ name = 'other' } }
+      '*exports count differs*'                  = { param($f) $f.Section.exports += @{ name = 'other' } }
+      '*imports count differs*'                  = { param($f) $f.Section.imports += @{ name = 'other' } }
+      '*foreign or copied provider contract*'    = { param($f) $f.Rows += [ordered]@{ path = 'app/Other.Contracts.dll'; sizeBytes = [long]5; checksumSha256 = 'A' * 64 } }
+      '*required exact payload path is missing*' = { param($f) $f.Rows = @($f.Rows | Where-Object path -CNE 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll') }
+    }
+    foreach ($message in $faults.Keys) {
+      $bad = New-020Fixture $Id
+      & $faults[$message] $bad
+      { Assert-Coordinator020Inventory $bad.Section @(& $inventory $bad) } | Should -Throw $message
+    }
+  }
 }
 
 Describe 'BoltOn release version rule (0.2.x for the Coordinator BoltOns only)' {
@@ -1109,6 +1142,165 @@ Describe 'BoltOn release version rule (0.2.x for the Coordinator BoltOns only)' 
     $script:RunnerText.Contains('if ($isCoordinator02x) {') | Should -BeTrue
     $script:RunnerText.Contains('-ActiveCoordinator020:$isCoordinator02x') | Should -BeTrue
     (Get-Content -LiteralPath (Join-Path $script:Plans 'BoltOnPack/BoltOnManifest.ps1') -Raw) | Should -Match 'Test-BoltOnReleaseCoordinator02x'
+  }
+}
+
+Describe 'ATAP libraries: marked, placed and spelled as the Installer requires' {
+  BeforeDiscovery {
+    # Ace of the same sprint beside this worktree, or the stable Ace beside the stable repository.
+    $repository = $PSScriptRoot; foreach ($level in 1..4) { $repository = Split-Path -Parent $repository }
+    $pattern = ((Split-Path -Leaf $repository) -match '-Sprint-([0-9]{4})-') ? "Ace-wt-*-Sprint-$($Matches[1])-*" : 'Ace'
+    $aceTrees = @(Get-ChildItem -LiteralPath (Split-Path -Parent $repository) -Filter $pattern -Directory -ErrorAction Ignore)
+    $aceRules = @($aceTrees | ForEach-Object { Join-Path $_.FullName 'Deployment\InstallerReleaseRules.ps1' })
+    $aceCase = @{ AceRules = ($aceRules | Select-Object -First 1); AceTrees = $aceTrees.Count }
+  }
+  BeforeAll {
+    . $script:RunnerPath
+    # The runner's own step from the approval request to the check, taken from the runner and run as it is.
+    $ast = [Management.Automation.Language.Parser]::ParseFile($script:RunnerPath, [ref]$null, [ref]$null)
+    $script:MarkedInventory = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-MarkedInventory' }, $true))[0].Extent.Text
+    function Invoke-MarkedInventory([string]$ProductId, [string]$ReleaseVersion, [string[]]$Extra = @(), [string[]]$Retained = @()) {
+      . ([scriptblock]::Create($script:MarkedInventory))
+      $product = Get-BoltOnReleaseProduct -ProductId $ProductId
+      $product.RetainedSignedFiles = @($product.RetainedSignedFiles) + $Retained
+      $timestampPolicy = Get-BoltOnReleaseTimestampPolicy
+      Assert-MarkedInventory @(foreach ($path in @($product.AppFiles | ForEach-Object { "app/$_" }) + $Extra) { [pscustomobject]@{ path = $path } })
+    }
+    function New-LibraryRow([string]$Path, [bool]$Marked) {
+      $row = [ordered]@{ path = $Path }
+      if ($Marked) { $row.timestampCertificateSha256 = 'B' * 64 }
+      $row
+    }
+  }
+
+  It 'accepts the files of <ProductId> <Last>, and refuses <Next> until MigrationContract is marked' -ForEach @(
+    @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; Last = '0.1.24'; Next = '0.1.25' }
+    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; Last = '0.2.1'; Next = '0.2.2' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; Last = '0.2.1'; Next = '0.2.2' }
+  ) {
+    { Invoke-MarkedInventory $ProductId $Last } | Should -Not -Throw
+    { Invoke-MarkedInventory $ProductId $Next } | Should -Throw '*app/ATAP.Utilities.Sqlite.MigrationContract.dll is not marked as signed*'
+    { Invoke-MarkedInventory $ProductId $Next -Retained 'app/ATAP.Utilities.Sqlite.MigrationContract.dll' } | Should -Not -Throw
+  }
+
+  It 'refuses <Path> in every product' -ForEach @(
+    @{ Path = 'app/ATAP.Utilities.New.dll'; Message = '*is not marked as signed*' }
+    @{ Path = 'app/ATAP.utilities.ETW.dll'; Message = '*is not marked as signed*' }
+    @{ Path = 'app/sub/ATAP.Utilities.New.dll'; Message = '*spelled exactly so*' }
+    @{ Path = 'app/sub/ATAP.Utilities.Sqlite.MigrationContract.dll'; Message = '*spelled exactly so*' }
+    @{ Path = 'templates/ATAP.Utilities.New.dll'; Message = '*spelled exactly so*' }
+    @{ Path = 'APP/ATAP.Utilities.New.dll'; Message = '*spelled exactly so*' }
+    @{ Path = 'app/atap.Utilities.New.dll'; Message = '*spelled exactly so*' }
+    @{ Path = 'app/ATAP.Utilities.New.DLL'; Message = '*spelled exactly so*' }
+  ) {
+    foreach ($id in 'ATAP.Utilities.BoltOns.AIProxy', 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator') {
+      $version = ($id -ceq 'ATAP.Utilities.BoltOns.AIProxy') ? '0.1.24' : '0.2.1'
+      { Invoke-MarkedInventory $id $version -Extra $Path } | Should -Throw $Message
+    }
+  }
+
+  It 'does not let a mark excuse a wrong spelling' {
+    { Invoke-MarkedInventory 'ATAP.Utilities.BoltOns.AIProxy' '0.1.24' -Extra 'app/ATAP.Utilities.New.DLL' -Retained 'app/ATAP.Utilities.New.DLL' } | Should -Throw '*spelled exactly so*'
+  }
+
+  It 'allows the older-key libraries for AIProxy only' {
+    { Invoke-MarkedInventory 'AceOutpost.BoltOn.Orchestrator' '0.2.1' -Extra 'app/ATAP.Utilities.ETW.dll' } | Should -Throw '*is not marked as signed*'
+  }
+
+  It 'refuses an ATAP library that a Consulting product would sign itself, and accepts it as a kept Foundation file' {
+    $product = Get-BoltOnReleaseProduct -ProductId 'AceOutpost.BoltOn.Orchestrator'
+    $path = 'app/ATAP.Utilities.New.dll'
+    $product.SignedFiles += $path
+    { Assert-BoltOnReleaseMarkedLibrary -Product $product -ReleaseVersion '0.2.1' -PayloadFiles @(New-LibraryRow $path $true) } | Should -Throw '*ATAP Foundation signs every ATAP library*'
+    $product.RetainedSignedFiles += $path
+    { Assert-BoltOnReleaseMarkedLibrary -Product $product -ReleaseVersion '0.2.1' -PayloadFiles @(New-LibraryRow $path $true) } | Should -Not -Throw
+  }
+
+  It 'refuses a DLL whose file name and assembly name differ when either is an ATAP name' {
+    $build = Join-Path $TestDrive 'Names'; $app = Join-Path $build 'app'
+    $null = New-Item -ItemType Directory -Path $app -Force
+    $library = Join-Path $app 'ATAP.Utilities.Probe.dll'
+    $probe = [Reflection.Emit.PersistedAssemblyBuilder]::new([Reflection.AssemblyName]::new('ATAP.Utilities.Probe'), [object].Assembly)
+    $null = $probe.DefineDynamicModule('ATAP.Utilities.Probe')
+    $probe.Save($library)
+    Copy-Item -LiteralPath $library -Destination (Join-Path $app 'Other.dll')
+    Copy-Item -LiteralPath $library -Destination (Join-Path $app 'ATAP.Utilities.ETW.dll')
+    Copy-Item -LiteralPath ([psobject].Assembly.Location) -Destination (Join-Path $app 'Renamed.dll')
+    Copy-Item -LiteralPath "$env:SystemRoot\System32\version.dll" -Destination (Join-Path $app 'Native.dll')
+    Copy-Item -LiteralPath "$env:SystemRoot\System32\version.dll" -Destination (Join-Path $app 'ATAP.Native.dll')
+    [IO.File]::WriteAllBytes((Join-Path $app 'Broken.dll'), [IO.File]::ReadAllBytes([psobject].Assembly.Location)[0..4095])
+    { Assert-BoltOnReleaseLibraryName -Root $build -Paths 'app/ATAP.Utilities.Probe.dll', 'app/Renamed.dll', 'app/Native.dll', 'app/missing.pdb' } | Should -Not -Throw
+    { Assert-BoltOnReleaseLibraryName -Root $build -Paths 'app/Other.dll' } | Should -Throw "*contains the assembly 'ATAP.Utilities.Probe', not 'Other'*"
+    { Assert-BoltOnReleaseLibraryName -Root $build -Paths 'app/ATAP.Utilities.ETW.dll' } | Should -Throw "*not 'ATAP.Utilities.ETW'*"
+    { Assert-BoltOnReleaseLibraryName -Root $build -Paths 'app/ATAP.Native.dll' } | Should -Throw "*contains the assembly '(none)'*"
+    { Assert-BoltOnReleaseLibraryName -Root $build -Paths 'app/Broken.dll' } | Should -Throw '*is not a readable DLL*'
+  }
+
+  It 'has the runner check the names at Prepare and at every later stage, right after the marks' {
+    foreach ($inventory in '$inventory', '$request.inventory') {
+      $script:RunnerText | Should -Match "Assert-MarkedInventory $([regex]::Escape($inventory))\r?\n +Assert-BoltOnReleaseLibraryName -Root \`$unsignedRoot -Paths @\($([regex]::Escape($inventory))\.path\)"
+    }
+  }
+
+  It 'has the runner check at Prepare, before a later stage signs or promotes, and on the final manifest rows' {
+    $prepare = $script:RunnerText.IndexOf('Assert-MarkedInventory $inventory')
+    $prepare | Should -BeGreaterThan $script:RunnerText.IndexOf("if (`$Stage -ceq 'Prepare') {")
+    $prepare | Should -BeLessThan $script:RunnerText.IndexOf('$requestFact = Write-BoltOnReleaseJsonOnce -Path $requestPath')
+    $later = $script:RunnerText.IndexOf('Assert-MarkedInventory $request.inventory')
+    $later | Should -BeGreaterThan $script:RunnerText.IndexOf('$request = Read-ClosedJson -Path $requestPath')
+    $later | Should -BeLessThan $script:RunnerText.IndexOf("if (`$Stage -ceq 'Experimental') {")
+    $final = $script:RunnerText.IndexOf('-PayloadFiles $rows', $script:RunnerText.IndexOf('function New-ReleasePackage {'))
+    $final | Should -BeGreaterThan 0
+    $final | Should -BeLessThan $script:RunnerText.IndexOf('$archive = New-CoordinatorCandidateZip')
+  }
+
+  Context 'the same rule as Ace Deployment/InstallerReleaseRules.ps1' -Skip:($aceTrees.Count -eq 0) {
+    It 'finds exactly one Ace tree, with the rules file' -ForEach $aceCase {
+      # No Ace at all (a build of this repository alone) skips. Two trees or a missing file must not pass unseen.
+      $AceTrees | Should -Be 1
+      $AceRules | Should -Exist
+    }
+
+    It 'has the same fixed list, last unmarked releases, signers and timestamp responder' -ForEach $aceCase {
+      . $AceRules
+      $ace = Get-InstallerReleaseRule
+      $own = Get-BoltOnReleaseLibraryRule
+      ($own.UnmarkedOlderKey | ConvertTo-Json) | Should -BeExactly ($ace.UnmarkedOlderKey | ConvertTo-Json)
+      ($own.UnmarkedUntil | ConvertTo-Json) | Should -BeExactly ($ace.UnmarkedUntil | ConvertTo-Json)
+      foreach ($owner in 'Foundation', 'Consulting') {
+        $signer = Get-ApplicationReleaseOwnerSigner -Owner $owner
+        $chain = $ace["${owner}Chain"]
+        @($signer.LeafSha256, $signer.IssuingCaSha256, $signer.RootSha256) | Should -BeExactly @($chain.leaf, $chain.issuer, $chain.root)
+      }
+      (Get-BoltOnReleaseTimestampPolicy).ResponderSha256 | Should -BeExactly $ace.TimestampAuthority.leaf
+    }
+
+    It 'gives the same answer as Assert-MarkedAtapLibrary for every product, release, place, name and mark' -ForEach $aceCase {
+      # Ace's scripts run without this file's strict mode.
+      Set-StrictMode -Off
+      . $AceRules
+      $names = @((Get-InstallerReleaseRule).UnmarkedOlderKey) + 'ATAP.Utilities.Sqlite.MigrationContract.dll', 'ATAP.Utilities.BoltOnFoundation.Interfaces.dll',
+        'ATAP.Utilities.New.dll', 'ATAP.dll', 'atap.Utilities.ETW.dll', 'ATAP.Utilities.ETW.DLL', 'ATAP.utilities.ETW.dll', 'ATAPX.dll', 'ATAP.Utilities.New.pdb', 'Other.dll'
+      $differences = [Collections.Generic.List[string]]::new(); $accepted = 0; $refused = 0
+      foreach ($product in @(Get-BoltOnReleaseProductRows | Where-Object Status -CEQ 'Admitted')) {
+        foreach ($version in '0.1.23', '0.1.24', '0.1.25', '0.2.0', '0.2.1', '0.2.2', '0.2.10') {
+          foreach ($path in @(foreach ($folder in 'app/', 'APP/', 'app/sub/', 'templates/', '') { foreach ($name in $names) { "$folder$name" } })) {
+            foreach ($marked in $true, $false) {
+              $row = New-LibraryRow $path $marked
+              # Who signs a marked file is the pipeline's own rule (tested above); here every marked file is a kept one.
+              $product.RetainedSignedFiles = @($path)
+              $ours = try { Assert-BoltOnReleaseMarkedLibrary -Product $product -ReleaseVersion $version -PayloadFiles @($row); $true } catch { $false }
+              $theirs = try { Assert-MarkedAtapLibrary $product.ProductCode $version @($row); $true } catch { $false }
+              if ($ours -ne $theirs) { $differences.Add("$($product.ProductCode) $version $path marked=${marked}: pipeline $ours, Ace $theirs") }
+              if ($ours) { $accepted++ } else { $refused++ }
+            }
+          }
+        }
+      }
+      $differences | Should -BeNullOrEmpty
+      $accepted | Should -BeGreaterThan 100
+      $refused | Should -BeGreaterThan 100
+    }
   }
 }
 

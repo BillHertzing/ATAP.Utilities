@@ -786,6 +786,13 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       # workstation: the real cmdlet is exported by a profile-loaded ATAP module and the
       # command lookup falls through to it, so the test would resolve a REAL vault secret and
       # hand it to a child process. Mocking Get-Command keeps this suite entirely offline.
+      # Source-mode helper discovery must remain available while only the vault lookup is absent.
+      . (Join-Path $PSScriptRoot '..\..\private\Test-AceOutpostProxyListener.ps1')
+      . (Join-Path $PSScriptRoot '..\..\private\Set-AceOutpostCodexProviderEnvironment.ps1')
+      Mock Get-Command -ParameterFilter { $Name -in 'Test-AceOutpostProxyListener', 'Set-AceOutpostCodexProviderEnvironment' } -MockWith {
+        [pscustomobject]@{ Name = $Name }
+      }
+      Mock Test-AceOutpostProxyListener { $true }
       Mock Get-Command -ParameterFilter { $Name -eq 'Get-SecretATAP' } -MockWith { $null }
 
       { Invoke-ProbeLaunch -Client Codex } | Should -Throw '*Get-SecretATAP is required*'

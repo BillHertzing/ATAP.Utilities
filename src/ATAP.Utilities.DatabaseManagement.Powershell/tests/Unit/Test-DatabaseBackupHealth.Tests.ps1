@@ -36,6 +36,8 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
     $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
     $script:folder = Join-Path $root 'published' 'hosta' 'ATAPUtilities'
     New-Item -ItemType Directory -Path $script:folder -Force | Out-Null
+    $script:staging = Join-Path $root 'local' 'PRODUCTION' 'Backup' 'ATAPUtilities'
+    New-Item -ItemType Directory -Path $script:staging -Force | Out-Null
     $script:arguments = @{
       ComputerName = 'HostA'; LocalDBsRoot = (Join-Path $root 'local')
       DatabaseBackupPublicationRoot = (Join-Path $root 'published'); Settings = @{}
@@ -50,6 +52,12 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
       $path = Join-Path $script:folder $Name
       Copy-Item -LiteralPath $script:goodFile -Destination $path
       (Get-Item -LiteralPath $path).LastWriteTime = $Time
+    }
+    function Add-StagedFile([string]$Name, [double]$Hours, [int]$Size = 3MB) {
+      $path = Join-Path $script:staging $Name
+      [IO.File]::WriteAllBytes($path, [byte[]]::new($Size))
+      $item = Get-Item -LiteralPath $path -Force
+      $item.CreationTime = $item.LastWriteTime = (Get-Date).AddHours(-$Hours)
     }
     Add-PublishedFile "$script:fullFile.gz.atapenc" $script:full
     Add-PublishedFile "$script:diffFile.gz.atapenc" $script:diff
@@ -130,6 +138,14 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
     $result.SqlBackup.Healthy | Should -BeTrue
   }
 
+  It 'tries an unavailable key only once, so that the check answers quickly' {
+    Mock Get-SecretATAP { throw 'vault refused' }
+    Mock Start-Sleep {}
+    Test-DatabaseBackupHealth @script:arguments | Out-Null
+    Should -Invoke Get-SecretATAP -Times 1 -Exactly
+    Should -Invoke Start-Sleep -Times 0 -Exactly
+  }
+
   It 'reads the key once by SecretName, reveals nothing and writes no file' {
     $before = @(Get-ChildItem -LiteralPath $TestDrive -Recurse -File).FullName
     $script:messages = [Collections.Generic.List[string]]::new()
@@ -181,6 +197,66 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
       $part.Checked | Should -BeFalse
       $part.Healthy | Should -BeFalse
     }
+  }
+
+  It 'reports an unencrypted file left in staging with name, size and age (<Name>)' -ForEach @(
+    @{ Name = 'ATAPUtilities_DIFF_20261124_022006.bak' }
+    @{ Name = 'ATAPUtilities_FULL_20261124_022006.bak.roundtrip' }
+    @{ Name = '.ATAPUtilities_FULL_20261124_022006.bak.roundtrip.0123456789abcdef0123456789abcdef.restoring' }
+  ) {
+    Add-StagedFile $Name 30.5
+    $result = Test-DatabaseBackupHealth @script:arguments
+    $result.Healthy | Should -BeFalse
+    $result.SqlBackup.Healthy | Should -BeTrue
+    $result.BackupFolder.Checked | Should -BeTrue
+    $result.BackupFolder.Findings | Should -HaveCount 1
+    $result.BackupFolder.Findings[0].Check | Should -BeExactly 'UnencryptedStagedBackup'
+    $detail = $result.BackupFolder.Findings[0].Detail
+    foreach ($text in "[$Name]", '3 MB', '30 hours old', 'No encrypted copy') { $detail.Contains($text) | Should -BeTrue -Because "$text should be in: $detail" }
+    Join-Path $script:staging $Name | Should -Exist
+  }
+
+  It 'reports every such file, also when SQL Server cannot be reached' {
+    Add-StagedFile 'ATAPUtilities_DIFF_20261021_022007.bak' 100
+    Add-StagedFile 'ATAPUtilities_DIFF_20261106_022008.bak' 50
+    $script:exitCode = 1
+    $result = Test-DatabaseBackupHealth @script:arguments
+    @($result.Findings | Where-Object Check -eq 'UnencryptedStagedBackup') | Should -HaveCount 2
+  }
+
+  It 'says when an encrypted copy was published after all' {
+    Add-StagedFile $script:fullFile 30
+    (Test-DatabaseBackupHealth @script:arguments).BackupFolder.Findings.Detail | Should -BeLike '*An encrypted copy is in the backup folder.'
+  }
+
+  It 'does not report files of a running backup, encrypted files or logs' {
+    Add-StagedFile 'ATAPUtilities_FULL_20261221_012001.bak' 3.9
+    Add-StagedFile 'ATAPUtilities_FULL_20261221_012001.bak.roundtrip' 0
+    Add-StagedFile 'ATAPUtilities_FULL_20261129_022008.bak.gz.atapenc' 500
+    Add-StagedFile 'weekly-diagnostic.log' 500
+    $result = Test-DatabaseBackupHealth @script:arguments
+    $result.Healthy | Should -BeTrue -Because ($result.Findings.Detail -join '; ')
+  }
+
+  It 'does not report a file that is still being written although it was created long ago' {
+    Add-StagedFile 'ATAPUtilities_FULL_20261221_012001.bak' 30
+    (Get-Item -LiteralPath (Join-Path $script:staging 'ATAPUtilities_FULL_20261221_012001.bak')).LastWriteTime = Get-Date
+    (Test-DatabaseBackupHealth @script:arguments).Healthy | Should -BeTrue
+  }
+
+  It 'is not healthy when the staging folder cannot be read' {
+    Remove-Item -LiteralPath $script:staging
+    $result = Test-DatabaseBackupHealth @script:arguments
+    $result.BackupFolder.Checked | Should -BeFalse
+    $result.BackupFolder.Healthy | Should -BeFalse
+    $result.BackupFolder.Findings.Check | Should -BeExactly 'StagingNotChecked'
+  }
+
+  It 'looks in the folder that Invoke-SqlServerBackup writes to' {
+    $source = Get-Content -LiteralPath (Join-Path $moduleRoot 'public\Invoke-SqlServerBackup.ps1') -Raw
+    $source | Should -Match "Join-Path \(Join-Path \`$LocalDBsRoot \`$Environment\.ToUpperInvariant\(\)\) 'Backup'"
+    $source | Should -Match "\`$tempDir = Join-Path \`$TemporaryDirectory \`$DatabaseName"
+    $source | Should -Match "\[string\] \`$Environment = 'Production'"
   }
 
   It 'asks only for backups that can protect the current database' {

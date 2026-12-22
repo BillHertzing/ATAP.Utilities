@@ -5,6 +5,7 @@ BeforeAll {
   Import-Module dbatools -ErrorAction Stop
   $script:moduleRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
   . (Join-Path $script:moduleRoot 'private\Get-SqlServerDifferentialBase.ps1')
+  . (Join-Path $script:moduleRoot 'private\SqlServerBackupArtifact.Helpers.ps1')
   . (Join-Path $script:moduleRoot 'public\Resolve-DatabaseSqlConnection.ps1')
   . (Join-Path $script:moduleRoot 'public\Invoke-SqlServerBackup.ps1')
   . (Join-Path $script:moduleRoot 'public\Protect-SqlServerBackupArtifact.ps1')
@@ -72,6 +73,7 @@ Describe 'Get-SqlServerDifferentialBase' -Tag 'Unit' {
 
   It 'refuses the base when the key cannot be read' {
     Mock Get-SecretATAP { throw 'vault refused' }
+    Mock Start-Sleep {}
     $result = Get-SqlServerDifferentialBase @script:arguments
     $result.Usable | Should -BeFalse
     $result.Reason | Should -BeLike '*could not be checked*vault refused*'
@@ -81,6 +83,137 @@ Describe 'Get-SqlServerDifferentialBase' -Tag 'Unit' {
     Set-Content -LiteralPath (Join-Path $script:folder "Db1_FULL_20261221_194125.bak$Suffix") -Value 'x'
     $script:arguments.ArtifactSuffix = @('', '.7z')
     (Get-SqlServerDifferentialBase @script:arguments).Usable | Should -BeTrue
+  }
+}
+
+Describe 'Time limit of the key lookup' -Tag 'Unit' {
+  BeforeAll {
+    # A harmless program with the name of the vault program, which runs for about 12 seconds.
+    $script:slowProgram = Join-Path $TestDrive 'bws.exe'
+    Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $script:slowProgram
+  }
+  BeforeEach {
+    $script:key = 'unit-test-only-secret-material'
+    $PSDefaultParameterValues['Get-SqlServerBackupEncryptionPasswordBytes:MaxAttempts'] = 1
+    Mock Get-SecretATAP {
+      & $script:slowProgram -n 13 127.0.0.1 *> $null
+      if ($LASTEXITCODE -ne 0) { throw 'native read failed' }
+      $script:key
+    }
+  }
+
+  AfterEach {
+    foreach ($name in @($PSDefaultParameterValues.Keys -like '*-SqlServerBackup*')) { $PSDefaultParameterValues.Remove($name) }
+  }
+
+  It 'stops a lookup that hangs, then takes the full as for an unavailable key' {
+    $folder = Join-Path $TestDrive 'limit'
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    Copy-Item -LiteralPath $script:goodFile -Destination (Join-Path $folder 'Db1_FULL_20261221_194125.bak.gz.atapenc')
+    Mock Invoke-DbaQuery { [pscustomobject]@{ BaseGuid = [guid]::NewGuid(); BackupType = 'D'; IsCopyOnly = $false; BaseFinished = Get-Date; BaseDevice = 'C:\b\Db1_FULL_20261221_194125.bak' } }
+    $PSDefaultParameterValues['Get-SqlServerBackupEncryptionPasswordBytes:TimeoutSeconds'] = 2
+    $PSDefaultParameterValues['Test-SqlServerBackupArtifact:MaxKeyAttempts'] = 1
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $result = Get-SqlServerDifferentialBase -SqlInstance 'srv' -DatabaseName 'Db1' -BackupDirectory $folder -ArtifactSuffix '.gz.atapenc'
+    $timer.Elapsed.TotalSeconds | Should -BeLessThan 9
+    $result.Usable | Should -BeFalse
+    $result.Reason | Should -BeLike '*could not be checked*longer than 2 seconds*'
+    $result.Reason | Should -Not -Match $script:key
+  }
+
+  It 'leaves a program of the same name that another process started' {
+    $other = Start-Process cmd.exe -ArgumentList '/c', "`"$script:slowProgram`" -n 13 127.0.0.1" -WindowStyle Hidden -PassThru
+    try {
+      { Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x' -TimeoutSeconds 2 } | Should -Throw '*longer than 2 seconds*'
+      $other.HasExited | Should -BeFalse
+    }
+    finally { if (-not $other.HasExited) { $other.Kill($true) } }
+  }
+
+  It 'returns the key when the lookup is in time, and passes other failures on' {
+    Mock Get-SecretATAP { $script:key }
+    [Text.Encoding]::UTF8.GetString((Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x')) | Should -BeExactly $script:key
+    Mock Get-SecretATAP { throw 'vault refused' }
+    Mock Start-Sleep {}
+    { Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x' } | Should -Throw '*vault refused*'
+  }
+}
+
+Describe 'Retry of the key lookup' -Tag 'Unit' {
+  BeforeEach {
+    $script:key = 'unit-test-only-secret-material'
+    $script:calls = 0
+    $script:failures = 0
+    $script:waits = [Collections.Generic.List[int]]::new()
+    $script:messages = [Collections.Generic.List[string]]::new()
+    Mock Start-Sleep { $script:waits.Add($Seconds) }
+    Mock Write-PSFMessage { $script:messages.Add("$Level $Message") }
+    # Like the real command: the code of the failed step is only on the inner error.
+    $script:innerCode = 'ATAP.SecretRead.Bws.NativeRead'
+    function New-LookupError([string]$Code) {
+      [Management.Automation.ErrorRecord]::new([InvalidOperationException]::new("Secret read failed [$Code]."), $Code, 'InvalidOperation', $null)
+    }
+    Mock Get-SecretATAP {
+      $script:calls++
+      if ($script:calls -le $script:failures) {
+        try { throw (New-LookupError $script:innerCode) } catch { throw (New-LookupError 'ATAP.SecretRead.Wrapper.ReadProvider') }
+      }
+      $script:key
+    }
+  }
+
+  It 'keeps the differential when the lookup fails <Count> times and then works' -ForEach @(@{ Count = 1 }, @{ Count = 3 }) {
+    $script:failures = $Count
+    $folder = Join-Path $TestDrive "retry$Count"
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    Copy-Item -LiteralPath $script:goodFile -Destination (Join-Path $folder 'Db1_FULL_20261221_194125.bak.gz.atapenc')
+    Mock Invoke-DbaQuery { [pscustomobject]@{ BaseGuid = [guid]::NewGuid(); BackupType = 'D'; IsCopyOnly = $false; BaseFinished = Get-Date; BaseDevice = 'C:\b\Db1_FULL_20261221_194125.bak' } }
+    (Get-SqlServerDifferentialBase -SqlInstance 'srv' -DatabaseName 'Db1' -BackupDirectory $folder -ArtifactSuffix '.gz.atapenc').Usable | Should -BeTrue
+    $script:waits | Should -Be @(10, 30, 60)[0..($Count - 1)]
+  }
+
+  It 'still encrypts the backup when the first lookup fails' {
+    $script:failures = 1
+    $source = Join-Path $TestDrive 'retry-source.bak'
+    [IO.File]::WriteAllBytes($source, [byte[]](1..200))
+    (Protect-SqlServerBackupArtifact -InputPath $source -IterationCount 100000 -Confirm:$false).Success | Should -BeTrue
+    $script:calls | Should -Be 2
+  }
+
+  It 'gives up after four attempts and logs each one without the key' {
+    $script:failures = 99
+    { Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x' } | Should -Throw '*ReadProvider*'
+    $script:calls | Should -Be 4
+    $script:waits | Should -Be @(10, 30, 60)
+    $attempts = @($script:messages | Where-Object { $_ -like 'Warning Attempt * of 4 *Bws.NativeRead*' })
+    $attempts | Should -HaveCount 4
+    $attempts[3] | Should -BeLike '*No attempts are left.'
+    $script:messages -join '' | Should -Not -Match $script:key
+  }
+
+  It 'gives up at once on <Code>' -ForEach @(
+    'Bws.MatchSecret', 'Bws.DiscoverNative', 'Bws.LoadTokenReader', 'Token.LocateCredential' | ForEach-Object { @{ Code = $_ } }
+  ) {
+    $script:innerCode = "ATAP.SecretRead.$Code"
+    $script:failures = 99
+    { Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x' } | Should -Throw
+    $script:calls | Should -Be 1
+    $script:waits | Should -HaveCount 0
+    $script:messages -join '' | Should -BeLike "*$Code*Another attempt cannot help.*"
+  }
+
+  It 'is not misled by a permanent error from before the lookup' {
+    try { throw (New-LookupError 'ATAP.SecretRead.Bws.MatchSecret') } catch { $null = $_ }
+    $script:failures = 1
+    Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x' | Out-Null
+    $script:calls | Should -Be 2
+  }
+
+  It 'does not start a wait that would pass the total limit' {
+    $script:failures = 99
+    { Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName 'x' -TotalTimeoutSeconds 5 } | Should -Throw
+    $script:calls | Should -Be 1
+    $script:messages -join '' | Should -BeLike '*total limit of 5 seconds*'
   }
 }
 

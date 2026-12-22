@@ -1,5 +1,58 @@
 # Shared by the commands that write, read or check encrypted backup files (.atapenc).
 
+function Invoke-SqlServerBackupKeyLookup {
+  <#
+  .SYNOPSIS
+    Makes one attempt to read the backup encryption secret, with a time limit.
+
+  .DESCRIPTION
+    The lookup reads the vault over the network through the bws program. If bws is still
+    running after TimeoutSeconds, it is stopped and the attempt fails. Only a bws started by
+    this process is stopped.
+  #>
+  [CmdletBinding()]
+  [OutputType([string])]
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string] $EncryptionSecretName,
+    [Parameter(Mandatory)][ValidateRange(1, 3600)][int] $TimeoutSeconds
+  )
+
+  process {
+    $finished = [System.Threading.ManualResetEventSlim]::new($false)
+    $watch = [hashtable]::Synchronized(@{ Stopped = $false })
+    $watcher = [powershell]::Create()
+    $null = $watcher.AddScript({
+        param($finished, $watch, $ownerId, $timeoutSeconds)
+        if ($finished.Wait($timeoutSeconds * 1000)) { return }
+        # Repeat, because a slow lookup may start bws only after the limit.
+        do {
+          foreach ($process in @(Get-Process -Name 'bws' -ErrorAction SilentlyContinue)) {
+            if ($process.Parent.Id -eq $ownerId) {
+              $watch.Stopped = $true
+              try { $process.Kill() } catch { $watch.Problem = $_.Exception.Message }
+            }
+          }
+        } until ($finished.Wait(500))
+      }).AddArgument($finished).AddArgument($watch).AddArgument($PID).AddArgument($TimeoutSeconds)
+    $watching = $watcher.BeginInvoke()
+    try {
+      # Called by name, not through Get-Command, so that a test double is honoured and unit
+      # tests never read the real key.
+      [string](Get-SecretATAP -SecretName $EncryptionSecretName -SecretStoreType 'BitwardenSecretsManager' -ErrorAction Stop)
+    }
+    catch {
+      if ($watch.Stopped) { throw [System.TimeoutException]::new("The lookup of secret '$EncryptionSecretName' was stopped because it took longer than $TimeoutSeconds seconds.") }
+      throw
+    }
+    finally {
+      $finished.Set()
+      $null = $watcher.EndInvoke($watching)
+      $watcher.Dispose()
+      $finished.Dispose()
+    }
+  }
+}
+
 function Get-SqlServerBackupEncryptionPasswordBytes {
   <#
   .SYNOPSIS
@@ -7,21 +60,66 @@ function Get-SqlServerBackupEncryptionPasswordBytes {
 
   .DESCRIPTION
     The caller must clear the returned array when it is finished with it.
+
+    A failed lookup is tried again after 10, 30 and 60 seconds. It is not tried again when
+    TotalTimeoutSeconds would be passed, or when the error cannot go away by itself, for
+    example because the secret, the bws program or the access token file does not exist. Each
+    failed attempt is logged with its error code, never with the key or the token.
   #>
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns a byte array')]
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Only the error history holds the code of the failed step')]
   [CmdletBinding()]
   [OutputType([byte[]])]
-  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string] $EncryptionSecretName)
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string] $EncryptionSecretName,
+    [Parameter()][ValidateRange(1, 4)][int] $MaxAttempts = 4,
+    [Parameter()][ValidateRange(1, 3600)][int] $TimeoutSeconds = 120,
+    [Parameter()][ValidateRange(1, 3600)][int] $TotalTimeoutSeconds = 300
+  )
 
   process {
-    # Called by name, not through Get-Command, so that a test double is honoured and unit
-    # tests never read the real key.
-    $password = [string](Get-SecretATAP -SecretName $EncryptionSecretName -SecretStoreType 'BitwardenSecretsManager' -ErrorAction Stop)
+    $fn = 'Get-SqlServerBackupEncryptionPasswordBytes'
+    $mn = 'ATAP.Utilities.DatabaseManagement.Powershell'
+    $waitSeconds = 10, 30, 60
+    # Failed steps that another attempt cannot repair.
+    $permanentCodes = '^ATAP\.SecretRead\.(Wrapper\.(ResolveStore|LoadProvider|UnsupportedStore)|Bws\.(LoadTokenReader|DiscoverNative|MatchSecret|ExtractValue)|Token\.(ResolvePath|LocateCredential))(,|$)'
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    $password = $null
+    for ($attempt = 1; ; $attempt++) {
+      $newestError = if ($global:Error.Count) { $global:Error[0] }
+      try {
+        $remaining = [math]::Max(1, $TotalTimeoutSeconds - [int]$timer.Elapsed.TotalSeconds)
+        $password = Invoke-SqlServerBackupKeyLookup -EncryptionSecretName $EncryptionSecretName -TimeoutSeconds ([math]::Min($TimeoutSeconds, $remaining))
+        if ($attempt -gt 1) { Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Attempt $attempt to look up secret '$EncryptionSecretName' succeeded." }
+        break
+      }
+      catch {
+        $failure = $_
+        # Get-SecretATAP reports only that its provider failed. The code of the step that
+        # failed is on the earlier errors of the same attempt.
+        $codes = @([string]$failure.FullyQualifiedErrorId)
+        foreach ($record in @($global:Error)) {
+          if ([object]::ReferenceEquals($record, $newestError)) { break }
+          $codes += [string]$record.FullyQualifiedErrorId
+        }
+        $secretCodes = @($codes | Where-Object { $_ -match '^ATAP\.SecretRead\.' } | ForEach-Object { ($_ -split ',')[0] } | Select-Object -Unique)
+        $reason = if ($failure.Exception -is [System.TimeoutException]) { 'time limit' } elseif ($secretCodes) { $secretCodes -join ', ' } else { $failure.Exception.GetType().Name }
+        $permanent = @($codes -match $permanentCodes).Count -gt 0 -or $failure.Exception -is [System.Management.Automation.CommandNotFoundException]
+
+        $wait = if ($attempt -lt $MaxAttempts) { $waitSeconds[$attempt - 1] }
+        $next = if ($permanent) { 'Another attempt cannot help.' }
+        elseif ($null -eq $wait) { 'No attempts are left.' }
+        elseif ($timer.Elapsed.TotalSeconds + $wait -ge $TotalTimeoutSeconds) { "The total limit of $TotalTimeoutSeconds seconds leaves no time for another attempt." }
+        $outcome = if ($next) { $next } else { "Trying again in $wait seconds." }
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Attempt $attempt of $MaxAttempts to look up secret '$EncryptionSecretName' failed ($reason). $outcome"
+        if ($next) { throw $failure }
+        Start-Sleep -Seconds $wait
+      }
+    }
     if ([string]::IsNullOrWhiteSpace($password)) { throw "Secret '$EncryptionSecretName' resolved to an empty value." }
     , [System.Text.Encoding]::UTF8.GetBytes($password)
   }
 }
-
 function Confirm-SqlServerBackupContainer {
   <#
   .SYNOPSIS
@@ -108,14 +206,15 @@ function Test-SqlServerBackupArtifact {
   [OutputType([PSCustomObject])]
   param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string[]] $Path,
-    [Parameter()][ValidateNotNullOrEmpty()][string] $EncryptionSecretName = 'dbEncryption.ATAPUtilities.Production'
+    [Parameter()][ValidateNotNullOrEmpty()][string] $EncryptionSecretName = 'dbEncryption.ATAPUtilities.Production',
+    [Parameter()][ValidateRange(1, 4)][int] $MaxKeyAttempts = 4
   )
 
   process {
     $passwordBytes = $null
     $keyProblem = $null
     try {
-      try { $passwordBytes = Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName $EncryptionSecretName }
+      try { $passwordBytes = Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName $EncryptionSecretName -MaxAttempts $MaxKeyAttempts }
       catch { $keyProblem = "the encryption key '$EncryptionSecretName' could not be read: $($_.Exception.Message)" }
 
       foreach ($file in $Path) {

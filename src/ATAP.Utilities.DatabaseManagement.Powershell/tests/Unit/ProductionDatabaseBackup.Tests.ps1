@@ -155,6 +155,7 @@ Describe 'Production backup differential-chain health' {
     $script:publicationRoot = Join-Path $TestDrive 'published'
     $publishedDatabaseRoot = Join-Path (Join-Path $script:publicationRoot 'utat01') 'ATAPUtilities'
     New-Item -ItemType Directory -Path $publishedDatabaseRoot -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $script:localRoot 'PRODUCTION' 'Backup' 'ATAPUtilities') -Force | Out-Null
     $script:publishedArtifact = Join-Path $publishedDatabaseRoot 'ATAPUtilities.bak.gz.atapenc'
     Mock Get-SecretATAP { 'unit-test-only-secret-material' }
     $plain = Join-Path $TestDrive 'health-source.bak'

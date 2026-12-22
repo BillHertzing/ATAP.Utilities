@@ -35,7 +35,13 @@
     folder; some other file being there is not enough. Each of those files must also pass its
     authentication check, which needs the backup encryption key. A damaged, incomplete or
     differently keyed file is a finding. When the key or a file cannot be read, the folder is
-    reported as not checked, which is not healthy. Nothing is decrypted.
+    reported as not checked, which is not healthy. Nothing is decrypted. Unlike the backup,
+    this check tries the key lookup only once, so that it answers quickly.
+
+    SQL Server first writes an unencrypted file to <LocalDBsRoot>\PRODUCTION\Backup\<Database>.
+    A backup that fails before its encrypted file is published leaves that file behind. Each
+    one older than MaxStagingAgeHours is reported with its name, size and age. The encrypted
+    copies kept in the same folder are normal and are not reported.
 
     The result is also given in two separate parts, so a caller can show one without the
     other: SqlBackup says whether SQL Server took the backups, and BackupFolder says whether
@@ -81,8 +87,8 @@
     full/differential decision.
 
 .PARAMETER MaxStagingAgeHours
-    Artifacts left in instance-local staging longer than this are reported: the publisher ran
-    and did not move them, or died mid-move. Default 6.
+    Unencrypted files left in local staging longer than this are reported. Default 6, which is
+    longer than the 4 hours the backup task may run, so a running backup is never reported.
 
 .OUTPUTS
     [PSCustomObject] with Healthy, FindingCount, CheckedInstanceCount, Findings, and
@@ -184,7 +190,7 @@ function Test-DatabaseBackupHealth {
 
     $findings = [System.Collections.Generic.List[object]]::new()
     $databaseSummaries = [System.Collections.Generic.List[object]]::new()
-    $folderChecks = @('BackupNotPublished', 'DamagedArtifact', 'ArtifactNotChecked', 'ImplausibleArtifactSize', 'UnencryptedPublishedArtifact', 'UnattributedArtifact', 'StaleStaging')
+    $folderChecks = @('BackupNotPublished', 'DamagedArtifact', 'ArtifactNotChecked', 'ImplausibleArtifactSize', 'UnencryptedPublishedArtifact', 'UnattributedArtifact', 'StaleStaging', 'UnencryptedStagedBackup', 'StagingNotChecked')
     if (-not (Get-Command -Name 'Test-SqlServerBackupArtifact' -CommandType Function -ErrorAction SilentlyContinue)) {
       . (Join-Path $PSScriptRoot '..\private\SqlServerBackupArtifact.Helpers.ps1')
     }
@@ -341,7 +347,7 @@ WHERE d.database_id > 4
         }
         $presentRequired = @(foreach ($item in $required) { $published | Where-Object Name -eq "$($item.File).gz.atapenc" })
         if ($presentRequired) {
-          foreach ($check in Test-SqlServerBackupArtifact -Path $presentRequired.FullName) {
+          foreach ($check in Test-SqlServerBackupArtifact -Path $presentRequired.FullName -MaxKeyAttempts 1) {
             $fileName = Split-Path $check.Path -Leaf
             if (-not $check.Checked) {
               $filesNotChecked++
@@ -398,22 +404,13 @@ WHERE d.database_id > 4
         }
       }
 
-      # --- Staging: artifacts stranded where SQL wrote them mean the publisher stalled. ---
-      # BOTH staging roots are checked deliberately. The Task 13.60.b policy root is
-      # <LocalDBsRoot>\<INSTANCE>\Backup, but the Gate B decision of 2026-09-10 has SQL
-      # writing to <FastTempBasePath>\CobianReflectorBackup instead (SC-0421 tracks
-      # restoring the policy root). Checking only one would report healthy staging forever
-      # against an empty directory — which is precisely the silent-success failure this
-      # function exists to catch, and would have missed the 32-byte empty archive stranded
-      # in the temp root since 2026-04-02. Checking both is correct before and after SC-0421.
+      # --- Shared temporary staging. Files left here mean that a publisher stalled. ---
       $fastTempKey = $global:ConfigRootKeys['FastTempBasePathConfigRootKey']
       $fastTempRoot = if ($fastTempKey -and $effectiveSettings -and $effectiveSettings.ContainsKey($fastTempKey)) { $effectiveSettings[$fastTempKey] } else { $null }
-
-      $stagingDirs = @(Join-Path (Join-Path $LocalDBsRoot $instance) 'Backup')
+      $stagingDirs = @()
       if (-not [string]::IsNullOrWhiteSpace($fastTempRoot)) {
         $stagingDirs += (Join-Path $fastTempRoot 'CobianReflectorBackup')
       }
-
       foreach ($stagingDir in ($stagingDirs | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath $stagingDir)) { continue }
         # The temp staging root is shared across instances, not instance-scoped, so without
@@ -428,6 +425,30 @@ WHERE d.database_id > 4
           Add-Finding -Severity 'Warning' -Check 'StaleStaging' -Instance $instance -Database '' `
             -Detail "$($stranded.Count) artifact(s) left in [$stagingDir] beyond $MaxStagingAgeHours hours; oldest [$($oldest.Name)] at $($oldest.LastWriteTime.ToString('yyyy-MM-dd HH:mm')), $($oldest.Length) bytes. The publisher is not draining staging."
         }
+      }
+    }
+
+    # --- Unencrypted files that a failed backup left in the folder SQL Server writes to. ---
+    # The same folder as in Invoke-SqlServerBackup. SQL Server does not need to be reachable.
+    foreach ($db in $ProtectedDatabases) {
+      $stagingDir = Join-Path $LocalDBsRoot 'PRODUCTION' 'Backup' $db
+      try { $staged = @(Get-ChildItem -LiteralPath $stagingDir -File -Force -ErrorAction Stop) }
+      catch {
+        $filesNotChecked++
+        Add-Finding -Severity 'Warning' -Check 'StagingNotChecked' -Instance '' -Database $db `
+          -Detail "The staging folder [$stagingDir] could not be read, so unencrypted files left there would go unnoticed: $($_.Exception.Message)"
+        continue
+      }
+      foreach ($file in $staged) {
+        if ($file.Name -notmatch '\.bak($|\.)' -or $file.Name -like '*.atapenc*') { continue }
+        # A copied file keeps its old write time, so the newer of the two times counts.
+        $lastActivity = if ($file.CreationTime -gt $file.LastWriteTime) { $file.CreationTime } else { $file.LastWriteTime }
+        if ($lastActivity -ge $now.AddHours(-$MaxStagingAgeHours)) { continue }
+        $backupName = $file.Name.TrimStart('.') -replace '\.bak.*$', '.bak'
+        $publishedCopy = Join-Path $publicationRootForHost $db "$backupName.gz.atapenc"
+        $copyText = if (Test-Path -LiteralPath $publishedCopy -PathType Leaf) { 'An encrypted copy is in the backup folder.' } else { 'No encrypted copy is in the backup folder.' }
+        Add-Finding -Severity 'Warning' -Check 'UnencryptedStagedBackup' -Instance '' -Database $db `
+          -Detail "Unencrypted backup [$($file.Name)], $([math]::Round($file.Length / 1MB, 1)) MB, $([math]::Floor(($now - $lastActivity).TotalHours)) hours old, was left in [$stagingDir]. $copyText"
       }
     }
 

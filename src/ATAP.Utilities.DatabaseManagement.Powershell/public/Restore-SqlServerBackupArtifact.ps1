@@ -38,13 +38,12 @@ function Restore-SqlServerBackupArtifact {
   begin {
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.DatabaseManagement.Powershell'
-    $headerPrefixLength = 44
-    $headerLength = 76
     $passwordBytes = $null
-    $derivedKeyMaterial = $null
     $encryptionKey = $null
-    $authenticationKey = $null
     $temporaryOutputPath = $null
+    if (-not (Get-Command -Name 'Test-SqlServerBackupArtifact' -CommandType Function -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\SqlServerBackupArtifact.Helpers.ps1')
+    }
 
     $InputPath = [System.IO.Path]::GetFullPath($InputPath)
     $OutputPath = [System.IO.Path]::GetFullPath($OutputPath)
@@ -61,45 +60,16 @@ function Restore-SqlServerBackupArtifact {
     }
 
     try {
-      $getSecretCommand = Get-Command -Name 'Get-SecretATAP' -CommandType Function, Cmdlet -ErrorAction SilentlyContinue | Select-Object -First 1
-      if (-not $getSecretCommand) { throw 'Get-SecretATAP is required for database-backup restore but could not be autoloaded.' }
-      $password = [string](& $getSecretCommand -SecretName $EncryptionSecretName -SecretStoreType 'BitwardenSecretsManager' -ErrorAction Stop)
-      if ([string]::IsNullOrWhiteSpace($password)) { throw "Secret '$EncryptionSecretName' resolved to an empty value." }
-      $passwordBytes = [System.Text.Encoding]::UTF8.GetBytes($password)
-      $password = $null
+      $passwordBytes = Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName $EncryptionSecretName
 
       $containerStream = [System.IO.File]::Open($InputPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
       try {
-        if ($containerStream.Length -le $headerLength) { throw 'Encrypted backup container is incomplete.' }
-        $prefix = [byte[]]::new($headerPrefixLength)
-        if ($containerStream.Read($prefix, 0, $prefix.Length) -ne $prefix.Length) { throw 'Encrypted backup header is incomplete.' }
-        if ([System.Text.Encoding]::ASCII.GetString($prefix, 0, 8) -ne 'ATAPDB01') { throw 'Encrypted backup container magic or version is unsupported.' }
-        $iterationCount = [System.BitConverter]::ToInt32($prefix, 8)
-        if ($iterationCount -lt 100000 -or $iterationCount -gt 2000000) { throw 'Encrypted backup PBKDF2 iteration count is outside the accepted range.' }
-        $salt = [byte[]]$prefix[12..27]
-        $iv = [byte[]]$prefix[28..43]
-        $storedTag = [byte[]]::new(32)
-        if ($containerStream.Read($storedTag, 0, $storedTag.Length) -ne $storedTag.Length) { throw 'Encrypted backup authentication tag is incomplete.' }
+        # The same open stream is authenticated and then decrypted, so the file cannot change in between.
+        $container = Confirm-SqlServerBackupContainer -Stream $containerStream -PasswordBytes $passwordBytes
+        $encryptionKey = $container.EncryptionKey
+        $iv = $container.InitializationVector
 
-        $derive = [System.Security.Cryptography.Rfc2898DeriveBytes]::new($passwordBytes, $salt, $iterationCount, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
-        try { $derivedKeyMaterial = $derive.GetBytes(64) } finally { $derive.Dispose() }
-        $encryptionKey = [byte[]]$derivedKeyMaterial[0..31]
-        $authenticationKey = [byte[]]$derivedKeyMaterial[32..63]
-
-        $hmac = [System.Security.Cryptography.HMACSHA256]::new($authenticationKey)
-        try {
-          [void]$hmac.TransformBlock($prefix, 0, $prefix.Length, $null, 0)
-          $containerStream.Position = $headerLength
-          $buffer = [byte[]]::new(1MB)
-          while (($read = $containerStream.Read($buffer, 0, $buffer.Length)) -gt 0) { [void]$hmac.TransformBlock($buffer, 0, $read, $null, 0) }
-          [void]$hmac.TransformFinalBlock([byte[]]::new(0), 0, 0)
-          if (-not [System.Security.Cryptography.CryptographicOperations]::FixedTimeEquals($storedTag, $hmac.Hash)) {
-            throw 'Encrypted backup authentication failed. The artifact is corrupt, tampered, or the wrong secret was supplied.'
-          }
-        }
-        finally { $hmac.Dispose() }
-
-        $containerStream.Position = $headerLength
+        $containerStream.Position = $container.ContentOffset
         $aes = [System.Security.Cryptography.Aes]::Create()
         $cryptoStream = $null
         $gzipStream = $null
@@ -147,7 +117,7 @@ function Restore-SqlServerBackupArtifact {
       throw
     }
     finally {
-      foreach ($sensitiveBytes in @($passwordBytes, $derivedKeyMaterial, $encryptionKey, $authenticationKey)) {
+      foreach ($sensitiveBytes in @($passwordBytes, $encryptionKey)) {
         if ($null -ne $sensitiveBytes) { [System.Array]::Clear($sensitiveBytes, 0, $sensitiveBytes.Length) }
       }
     }

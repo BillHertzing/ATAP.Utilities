@@ -10,8 +10,10 @@ function Get-SqlServerDifferentialBase {
 
       - the database has a differential base (a newly created database has none);
       - msdb knows the base, and it is a full backup that is not copy-only;
-      - Invoke-SqlServerBackup wrote it (<DatabaseName>_FULL_yyyyMMdd_HHmmss.bak); and
-      - its finished file is in the backup folder and is not empty.
+      - Invoke-SqlServerBackup wrote it (<DatabaseName>_FULL_yyyyMMdd_HHmmss.bak);
+      - its finished file is in the backup folder and is not empty; and
+      - an encrypted file (.atapenc) passes its authentication check, so a damaged,
+        incomplete or differently keyed file is refused. Plain and 7-Zip files are not checked.
 
     A full backup taken by anything else, such as a deployment snapshot or a manual backup,
     therefore makes the base unusable. Read-only.
@@ -29,6 +31,9 @@ function Get-SqlServerDifferentialBase {
     Accepted endings after the .bak name, for example '.gz.atapenc'. An empty string accepts
     the plain .bak file.
 
+  .PARAMETER EncryptionSecretName
+    SecretName of the key that encrypted files were made with.
+
   .OUTPUTS
     PSCustomObject with Usable, Reason, BaseFile and BaseFinished.
   #>
@@ -38,8 +43,15 @@ function Get-SqlServerDifferentialBase {
     [Parameter(Mandatory)][ValidateNotNull()][object] $SqlInstance,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string] $DatabaseName,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string] $BackupDirectory,
-    [Parameter(Mandatory)][AllowEmptyString()][string[]] $ArtifactSuffix
+    [Parameter(Mandatory)][AllowEmptyString()][string[]] $ArtifactSuffix,
+    [Parameter()][ValidateNotNullOrEmpty()][string] $EncryptionSecretName = 'dbEncryption.ATAPUtilities.Production'
   )
+
+  begin {
+    if (-not (Get-Command -Name 'Test-SqlServerBackupArtifact' -CommandType Function -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\SqlServerBackupArtifact.Helpers.ps1')
+    }
+  }
 
   process {
     $query = @"
@@ -82,16 +94,23 @@ ORDER BY CASE WHEN f.differential_base_guid IS NULL THEN 0 ELSE 1 END, f.[file_i
         $result.Reason = "the base full backup [$leaf] was not made by Invoke-SqlServerBackup"
       }
       else {
-        $published = foreach ($suffix in $ArtifactSuffix) {
-          Get-Item -LiteralPath (Join-Path $BackupDirectory "$leaf$suffix") -Force -ErrorAction SilentlyContinue |
-            Where-Object { -not $_.PSIsContainer -and $_.Length -gt 0 }
-        }
-        if ($published) {
+        $published = @(foreach ($suffix in $ArtifactSuffix) {
+            Get-Item -LiteralPath (Join-Path $BackupDirectory "$leaf$suffix") -Force -ErrorAction SilentlyContinue |
+              Where-Object { -not $_.PSIsContainer -and $_.Length -gt 0 }
+          })
+        $result.Reason = "the base full backup [$leaf] is not in the backup folder"
+        foreach ($file in $published) {
+          if ($file.Extension -eq '.atapenc') {
+            $check = Test-SqlServerBackupArtifact -Path $file.FullName -EncryptionSecretName $EncryptionSecretName
+            if (-not $check.Authentic) {
+              $outcome = if ($check.Checked) { 'failed its check' } else { 'could not be checked' }
+              $result.Reason = "the file of the base full backup [$($file.Name)] $outcome`: $($check.Reason)"
+              continue
+            }
+          }
           $result.Usable = $true
           $result.Reason = "the base full backup [$leaf] is in the backup folder"
-        }
-        else {
-          $result.Reason = "the base full backup [$leaf] is not in the backup folder"
+          break
         }
       }
     }

@@ -7,6 +7,15 @@ BeforeAll {
   . (Join-Path $script:moduleRoot 'private\Get-SqlServerDifferentialBase.ps1')
   . (Join-Path $script:moduleRoot 'public\Resolve-DatabaseSqlConnection.ps1')
   . (Join-Path $script:moduleRoot 'public\Invoke-SqlServerBackup.ps1')
+  . (Join-Path $script:moduleRoot 'public\Protect-SqlServerBackupArtifact.ps1')
+  # One properly encrypted file, copied wherever a test needs a good backup.
+  $script:key = 'unit-test-only-secret-material'
+  Mock Get-SecretATAP { $script:key }
+  $plain = Join-Path $TestDrive 'plain.bak'
+  $content = [byte[]]::new(8192)
+  [Random]::new(1).NextBytes($content)
+  [IO.File]::WriteAllBytes($plain, $content)
+  $script:goodFile = (Protect-SqlServerBackupArtifact -InputPath $plain -IterationCount 100000 -Confirm:$false).OutputPath
 }
 
 Describe 'Get-SqlServerDifferentialBase' -Tag 'Unit' {
@@ -19,7 +28,10 @@ Describe 'Get-SqlServerDifferentialBase' -Tag 'Unit' {
     }
     Mock Invoke-DbaQuery { $script:row }
     $script:arguments = @{ SqlInstance = 'srv'; DatabaseName = 'Db1'; BackupDirectory = $script:folder; ArtifactSuffix = @('.gz.atapenc') }
-    Set-Content -LiteralPath (Join-Path $script:folder 'Db1_FULL_20261221_194125.bak.gz.atapenc') -Value 'x'
+    $script:key = 'unit-test-only-secret-material'
+    Mock Get-SecretATAP { $script:key }
+    $script:baseFile = Join-Path $script:folder 'Db1_FULL_20261221_194125.bak.gz.atapenc'
+    Copy-Item -LiteralPath $script:goodFile -Destination $script:baseFile
   }
 
   It 'accepts a normal full made by this command whose file is in the backup folder' {
@@ -44,6 +56,25 @@ Describe 'Get-SqlServerDifferentialBase' -Tag 'Unit' {
     $result = Get-SqlServerDifferentialBase @script:arguments
     $result.Usable | Should -BeFalse
     $result.Reason | Should -BeLike $Reason
+  }
+
+  It 'refuses a base file that <Label>' -ForEach @(
+    @{ Label = 'is overwritten with junk'; Damage = { param($f) [IO.File]::WriteAllBytes($f, [byte[]](1..9000 | ForEach-Object { $_ % 251 })) } }
+    @{ Label = 'has one changed byte'; Damage = { param($f) $b = [IO.File]::ReadAllBytes($f); $b[$b.Length - 1] = $b[$b.Length - 1] -bxor 1; [IO.File]::WriteAllBytes($f, $b) } }
+    @{ Label = 'is cut short'; Damage = { param($f) $b = [IO.File]::ReadAllBytes($f); [IO.File]::WriteAllBytes($f, $b[0..($b.Length - 17)]) } }
+    @{ Label = 'was made with another key'; Damage = { $script:key = 'another-made-up-key' } }
+  ) {
+    & $Damage $script:baseFile
+    $result = Get-SqlServerDifferentialBase @script:arguments
+    $result.Usable | Should -BeFalse
+    $result.Reason | Should -BeLike '*failed its check*'
+  }
+
+  It 'refuses the base when the key cannot be read' {
+    Mock Get-SecretATAP { throw 'vault refused' }
+    $result = Get-SqlServerDifferentialBase @script:arguments
+    $result.Usable | Should -BeFalse
+    $result.Reason | Should -BeLike '*could not be checked*vault refused*'
   }
 
   It 'accepts a plain or 7-Zip file when the caller does (<Suffix>)' -ForEach @(@{ Suffix = '' }, @{ Suffix = '.7z' }) {
@@ -100,6 +131,24 @@ Describe 'Invoke-SqlServerBackup differential fallback' -Tag 'Unit' {
     $script:taken[0].CopyOnly | Should -BeFalse -Because 'the next differential must be able to use it'
     Split-Path $result.BackupFile -Leaf | Should -Match '^Db1_FULL_\d{8}_\d{6}\.bak$'
     Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like '*the test says so*' }
+  }
+
+  It 'takes a full and logs why when the real base file is damaged' {
+    Mock Get-SecretATAP { $script:key }
+    $published = Join-Path $TestDrive 'published' 'hosta' 'Db1'
+    New-Item -ItemType Directory -Path $published -Force | Out-Null
+    $file = Join-Path $published 'Db1_FULL_20261221_194125.bak'
+    Copy-Item -LiteralPath $script:goodFile -Destination "$file.gz.atapenc"
+    Mock Invoke-DbaQuery { [pscustomobject]@{ BaseGuid = [guid]::NewGuid(); BackupType = 'D'; IsCopyOnly = $false; BaseFinished = Get-Date; BaseDevice = 'C:\b\Db1_FULL_20261221_194125.bak' } }
+    $script:realCheck = Get-Command Get-SqlServerDifferentialBase -CommandType Function
+    # Unprotected test databases accept plain files, so ask for the encrypted one here.
+    Mock Get-SqlServerDifferentialBase { & $script:realCheck -SqlInstance $SqlInstance -DatabaseName $DatabaseName -BackupDirectory $BackupDirectory -ArtifactSuffix '.gz.atapenc' -EncryptionSecretName $EncryptionSecretName }
+    Mock Write-PSFMessage {}
+    (Invoke-SqlServerBackup @script:backup -BackupType Differential).BackupType | Should -BeExactly 'Differential'
+
+    [IO.File]::WriteAllBytes("$file.gz.atapenc", [byte[]]::new(9000))
+    (Invoke-SqlServerBackup @script:backup -BackupType Differential).BackupType | Should -BeExactly 'Full'
+    Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like '*failed its check*' }
   }
 
   It 'takes a full when the base cannot be checked' {

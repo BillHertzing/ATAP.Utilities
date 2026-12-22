@@ -67,6 +67,9 @@ function Protect-SqlServerBackupArtifact {
     $authenticationKey = $null
     $temporaryOutputPath = $null
     $outputCreatedByFunction = $false
+    if (-not (Get-Command -Name 'Test-SqlServerBackupArtifact' -CommandType Function -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\SqlServerBackupArtifact.Helpers.ps1')
+    }
 
     if (-not (Test-Path -LiteralPath $InputPath -PathType Leaf)) {
       throw "Input backup does not exist as a file: $InputPath"
@@ -106,17 +109,7 @@ function Protect-SqlServerBackupArtifact {
     }
 
     try {
-      $getSecretCommand = Get-Command -Name 'Get-SecretATAP' -CommandType Function, Cmdlet -ErrorAction SilentlyContinue | Select-Object -First 1
-      if (-not $getSecretCommand) {
-        throw 'Get-SecretATAP is required for database-backup encryption but could not be autoloaded.'
-      }
-
-      $password = [string](& $getSecretCommand -SecretName $EncryptionSecretName -SecretStoreType 'BitwardenSecretsManager' -ErrorAction Stop)
-      if ([string]::IsNullOrWhiteSpace($password)) {
-        throw "Secret '$EncryptionSecretName' resolved to an empty value."
-      }
-      $passwordBytes = [System.Text.Encoding]::UTF8.GetBytes($password)
-      $password = $null
+      $passwordBytes = Get-SqlServerBackupEncryptionPasswordBytes -EncryptionSecretName $EncryptionSecretName
 
       $salt = [byte[]]::new(16)
       $iv = [byte[]]::new(16)

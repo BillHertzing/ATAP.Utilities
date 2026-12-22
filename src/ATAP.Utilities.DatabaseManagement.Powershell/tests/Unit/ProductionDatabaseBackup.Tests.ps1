@@ -29,12 +29,20 @@ Describe 'Production backup artifact protection' {
     $protected.EncryptionVerified | Should -BeTrue
     $result.AuthenticationVerified | Should -BeTrue
     (Get-FileHash $restored).Hash | Should -Be (Get-FileHash $input).Hash
-    foreach ($sourcePath in @($protectPath, $restorePath)) {
-      $source = Get-Content -LiteralPath $sourcePath -Raw
-      $source | Should -Match 'Get-SecretATAP'
-      $source | Should -Match 'dbEncryption\.ATAPUtilities\.Production'
-      $source | Should -Match 'BitwardenSecretsManager'
+    # Both calls must reach the mock: unit tests must never read the real key.
+    Should -Invoke Get-SecretATAP -Times 2 -Exactly -ParameterFilter {
+      $SecretName -eq 'dbEncryption.ATAPUtilities.Production' -and $SecretStoreType -eq 'BitwardenSecretsManager'
     }
+  }
+
+  It 'refuses to restore with another key, before writing plaintext' {
+    $sourceFile = Join-Path $TestDrive 'key-source.bak'
+    $output = Join-Path $TestDrive 'key-output.bak'
+    [IO.File]::WriteAllBytes($sourceFile, [Text.Encoding]::UTF8.GetBytes('key test'))
+    Protect-SqlServerBackupArtifact -InputPath $sourceFile -Confirm:$false | Out-Null
+    Mock Get-SecretATAP { 'another-made-up-key' }
+    { Restore-SqlServerBackupArtifact -InputPath "$sourceFile.gz.atapenc" -OutputPath $output -Confirm:$false } | Should -Throw '*authentication failed*'
+    Test-Path -LiteralPath $output | Should -BeFalse
   }
 
   It 'rejects tampering before writing plaintext' {
@@ -148,7 +156,13 @@ Describe 'Production backup differential-chain health' {
     $publishedDatabaseRoot = Join-Path (Join-Path $script:publicationRoot 'utat01') 'ATAPUtilities'
     New-Item -ItemType Directory -Path $publishedDatabaseRoot -Force | Out-Null
     $script:publishedArtifact = Join-Path $publishedDatabaseRoot 'ATAPUtilities.bak.gz.atapenc'
-    [IO.File]::WriteAllBytes($script:publishedArtifact, [byte[]]::new(4096))
+    Mock Get-SecretATAP { 'unit-test-only-secret-material' }
+    $plain = Join-Path $TestDrive 'health-source.bak'
+    $content = [byte[]]::new(8192)
+    [Random]::new(1).NextBytes($content)
+    [IO.File]::WriteAllBytes($plain, $content)
+    Remove-Item -LiteralPath $script:publishedArtifact -ErrorAction SilentlyContinue
+    Protect-SqlServerBackupArtifact -InputPath $plain -OutputPath $script:publishedArtifact -IterationCount 100000 -Confirm:$false | Out-Null
   }
 
   It 'treats a differential older than a newer valid full as an obsolete prior chain' {

@@ -28,9 +28,9 @@
 .PARAMETER BackupType
     The type of backup to perform. Must be 'Full' or 'Differential'. Default: 'Full'.
     Before a Differential, the function checks that the full backup it depends on was made
-    by this function and is in the backup folder. If it is not, or if that cannot be
-    established, a Full backup is taken instead, so a differential that nobody could restore
-    is never the only new backup.
+    by this function and is in the backup folder, and that an encrypted file is undamaged.
+    If not, or if that cannot be established, a Full backup is taken instead, so a
+    differential that nobody could restore is never the only new backup.
 
 .PARAMETER SqlInstance
     The SQL Server instance to connect to. Default: 'localhost\Production'.
@@ -467,7 +467,7 @@ process {
         if ($BackupType -eq 'Differential') {
             $artifactSuffix = if ($ProtectAndPublish.IsPresent) { @('.gz.atapenc') } else { @('', '.7z') }
             try {
-                $differentialBase = Get-SqlServerDifferentialBase -SqlInstance $backupSqlInstance -DatabaseName $DatabaseName -BackupDirectory $backupDir -ArtifactSuffix $artifactSuffix
+                $differentialBase = Get-SqlServerDifferentialBase -SqlInstance $backupSqlInstance -DatabaseName $DatabaseName -BackupDirectory $backupDir -ArtifactSuffix $artifactSuffix -EncryptionSecretName $EncryptionSecretName
                 $baseUsable = [bool]$differentialBase.Usable
                 $baseReason = $differentialBase.Reason
             } catch {

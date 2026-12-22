@@ -32,7 +32,10 @@
     snapshots) and backups older than the database's creation date, which belong to an
     earlier database of the same name, are ignored. The newest full, and the newest
     differential that depends on it, must each have their own encrypted file in the backup
-    folder; some other file being there is not enough.
+    folder; some other file being there is not enough. Each of those files must also pass its
+    authentication check, which needs the backup encryption key. A damaged, incomplete or
+    differently keyed file is a finding. When the key or a file cannot be read, the folder is
+    reported as not checked, which is not healthy. Nothing is decrypted.
 
     The result is also given in two separate parts, so a caller can show one without the
     other: SqlBackup says whether SQL Server took the backups, and BackupFolder says whether
@@ -90,6 +93,9 @@
     Findings. Checked is false when the comparison could not be made, and Healthy is then
     also false: not checked never means healthy. SqlBackup.Databases lists LastFull,
     LastDifferential and LatestCoverage (server local time) for each protected database.
+
+    SqlBackup.Healthy alone does not mean the database is backed up: it only says that SQL
+    Server took the backups, not that a usable file still exists.
 
 .NOTES
     AI assisted using Powershell.instructions.md as guidelines.
@@ -178,7 +184,10 @@ function Test-DatabaseBackupHealth {
 
     $findings = [System.Collections.Generic.List[object]]::new()
     $databaseSummaries = [System.Collections.Generic.List[object]]::new()
-    $folderChecks = @('BackupNotPublished', 'ImplausibleArtifactSize', 'UnencryptedPublishedArtifact', 'UnattributedArtifact', 'StaleStaging')
+    $folderChecks = @('BackupNotPublished', 'DamagedArtifact', 'ArtifactNotChecked', 'ImplausibleArtifactSize', 'UnencryptedPublishedArtifact', 'UnattributedArtifact', 'StaleStaging')
+    if (-not (Get-Command -Name 'Test-SqlServerBackupArtifact' -CommandType Function -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\SqlServerBackupArtifact.Helpers.ps1')
+    }
     function Add-Finding {
       param([string]$Severity, [string]$Check, [string]$Instance, [string]$Database, [string]$Detail)
       $findings.Add([PSCustomObject]@{
@@ -196,6 +205,7 @@ function Test-DatabaseBackupHealth {
     $now = Get-Date
     $checkedInstances = 0
     $foldersCompared = 0
+    $filesNotChecked = 0
     $reportedStagingDirs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
     foreach ($instance in $SqlInstances) {
@@ -329,6 +339,21 @@ WHERE d.database_id > 4
             $required += @{ Kind = 'differential'; Finished = $lastDiff; File = $diffFile }
           }
         }
+        $presentRequired = @(foreach ($item in $required) { $published | Where-Object Name -eq "$($item.File).gz.atapenc" })
+        if ($presentRequired) {
+          foreach ($check in Test-SqlServerBackupArtifact -Path $presentRequired.FullName) {
+            $fileName = Split-Path $check.Path -Leaf
+            if (-not $check.Checked) {
+              $filesNotChecked++
+              Add-Finding -Severity 'Critical' -Check 'ArtifactNotChecked' -Instance $instance -Database $db `
+                -Detail "[$fileName] could not be checked, so it does not count as a backup: $($check.Reason)"
+            }
+            elseif (-not $check.Authentic) {
+              Add-Finding -Severity 'Critical' -Check 'DamagedArtifact' -Instance $instance -Database $db `
+                -Detail "[$fileName] failed its check and cannot be restored: $($check.Reason)"
+            }
+          }
+        }
         foreach ($item in $required) {
           $expectedFile = "$($item.File).gz.atapenc"
           if ($published.Name -notcontains $expectedFile) {
@@ -416,7 +441,7 @@ WHERE d.database_id > 4
     $folderFindings = @($findings | Where-Object { $_.Scope -eq 'BackupFolder' })
     $sqlChecked = $checkedInstances -eq @($SqlInstances).Count
     # Without a full backup on record there is nothing to compare the folder with.
-    $folderChecked = $foldersCompared -eq (@($SqlInstances).Count * @($ProtectedDatabases).Count)
+    $folderChecked = $filesNotChecked -eq 0 -and $foldersCompared -eq (@($SqlInstances).Count * @($ProtectedDatabases).Count)
 
     [PSCustomObject]@{
       GeneratedUtc         = (Get-Date).ToUniversalTime()

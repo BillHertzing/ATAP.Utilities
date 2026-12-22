@@ -4,6 +4,15 @@
 BeforeAll {
   $moduleRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
   . (Join-Path $moduleRoot 'public\Test-DatabaseBackupHealth.ps1')
+  . (Join-Path $moduleRoot 'public\Protect-SqlServerBackupArtifact.ps1')
+  # One properly encrypted file, copied wherever a test needs a good backup.
+  $script:key = 'unit-test-only-secret-material'
+  Mock Get-SecretATAP { $script:key }
+  $plain = Join-Path $TestDrive 'plain.bak'
+  $content = [byte[]]::new(8192)
+  [Random]::new(1).NextBytes($content)
+  [IO.File]::WriteAllBytes($plain, $content)
+  $script:goodFile = (Protect-SqlServerBackupArtifact -InputPath $plain -IterationCount 100000 -Confirm:$false).OutputPath
 }
 
 Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
@@ -14,6 +23,8 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
       FastTempBasePathConfigRootKey              = 'FastTempBasePath'
     }
     Mock Get-PVal { if ($originalPSBoundParameters.ContainsKey($ParameterName)) { $originalPSBoundParameters[$ParameterName] } else { $DefaultValue } }
+    $script:key = 'unit-test-only-secret-material'
+    Mock Get-SecretATAP { $script:key }
     $script:exitCode = 0
     $script:query = $null
     Mock sqlcmd {
@@ -37,7 +48,7 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
     $script:sqlRow = "ATAPUtilities|SIMPLE|$($script:full.ToString('s'))|$($script:diff.ToString('s'))|NULL|100|100|C:\b\$script:fullFile|C:\b\$script:diffFile"
     function Add-PublishedFile([string]$Name, [datetime]$Time) {
       $path = Join-Path $script:folder $Name
-      [IO.File]::WriteAllBytes($path, [byte[]]::new(8192))
+      Copy-Item -LiteralPath $script:goodFile -Destination $path
       (Get-Item -LiteralPath $path).LastWriteTime = $Time
     }
     Add-PublishedFile "$script:fullFile.gz.atapenc" $script:full
@@ -66,6 +77,68 @@ Describe 'Test-DatabaseBackupHealth' -Tag 'Unit' {
     $result.BackupFolder.CriticalCount | Should -Be 1
     $result.BackupFolder.Findings[0].Check | Should -BeExactly 'BackupNotPublished'
     $result.BackupFolder.Findings[0].Detail | Should -BeLike "*newest $Kind backup*$file.gz.atapenc*"
+  }
+
+  It 'reports a <Kind> file that <Label>, although name, date and size look right' -ForEach @(
+    foreach ($kind in 'full', 'differential') {
+      foreach ($case in @(
+          @{ Label = 'is overwritten with junk'; Damage = { param($f) [IO.File]::WriteAllBytes($f, [byte[]](1..9000 | ForEach-Object { $_ % 251 })) } }
+          @{ Label = 'has one changed byte'; Damage = { param($f) $b = [IO.File]::ReadAllBytes($f); $b[$b.Length - 1] = $b[$b.Length - 1] -bxor 1; [IO.File]::WriteAllBytes($f, $b) } }
+          @{ Label = 'is cut short'; Damage = { param($f) $b = [IO.File]::ReadAllBytes($f); [IO.File]::WriteAllBytes($f, $b[0..($b.Length - 17)]) } }
+        )) { @{ Kind = $kind; Label = $case.Label; Damage = $case.Damage } }
+    }
+  ) {
+    $name = "$($Kind -eq 'full' ? $script:fullFile : $script:diffFile).gz.atapenc"
+    $path = Join-Path $script:folder $name
+    $time = (Get-Item -LiteralPath $path).LastWriteTime
+    & $Damage $path
+    (Get-Item -LiteralPath $path).LastWriteTime = $time
+    (Get-Item -LiteralPath $path).Length | Should -BeGreaterThan 4096
+
+    $result = Test-DatabaseBackupHealth @script:arguments
+    $result.Healthy | Should -BeFalse
+    $result.SqlBackup.Healthy | Should -BeTrue
+    $result.BackupFolder.Checked | Should -BeTrue
+    $result.BackupFolder.Healthy | Should -BeFalse
+    $result.BackupFolder.Findings | Should -HaveCount 1
+    $result.BackupFolder.Findings[0].Check | Should -BeExactly 'DamagedArtifact'
+    $result.BackupFolder.Findings[0].Detail | Should -BeLike "*$name*"
+  }
+
+  It 'reports files made with another key' {
+    $script:key = 'another-made-up-key'
+    $result = Test-DatabaseBackupHealth @script:arguments
+    $result.BackupFolder.Healthy | Should -BeFalse
+    $result.BackupFolder.Findings.Check | Should -Be @('DamagedArtifact', 'DamagedArtifact')
+  }
+
+  It 'reports not checked, never healthy, when <Label>' -ForEach @(
+    @{ Label = 'the key cannot be read'; Setup = { Mock Get-SecretATAP { throw 'vault refused' } }; Files = 2 }
+    @{ Label = 'the key is empty'; Setup = { $script:key = '' }; Files = 2 }
+    @{ Label = 'a file is locked'; Setup = { $script:lock = [IO.File]::Open((Join-Path $script:folder "$script:fullFile.gz.atapenc"), 'Open', 'ReadWrite', 'None') }; Files = 1 }
+  ) {
+    $script:lock = $null
+    try {
+      . $Setup
+      $result = Test-DatabaseBackupHealth @script:arguments
+    }
+    finally { if ($script:lock) { $script:lock.Dispose() } }
+    $result.Healthy | Should -BeFalse
+    $result.BackupFolder.Checked | Should -BeFalse
+    $result.BackupFolder.Healthy | Should -BeFalse
+    @($result.BackupFolder.Findings.Check) | Should -Be (@('ArtifactNotChecked') * $Files)
+    $result.SqlBackup.Healthy | Should -BeTrue
+  }
+
+  It 'reads the key once by SecretName, reveals nothing and writes no file' {
+    $before = @(Get-ChildItem -LiteralPath $TestDrive -Recurse -File).FullName
+    $script:messages = [Collections.Generic.List[string]]::new()
+    Mock Write-PSFMessage { $script:messages.Add([string]$Message) }
+    $script:key = 'another-made-up-key'
+    $result = Test-DatabaseBackupHealth @script:arguments
+    Should -Invoke Get-SecretATAP -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'dbEncryption.ATAPUtilities.Production' -and $SecretStoreType -eq 'BitwardenSecretsManager' }
+    ($result | ConvertTo-Json -Depth 6) + ($script:messages -join '') | Should -Not -Match 'another-made-up-key'
+    @(Get-ChildItem -LiteralPath $TestDrive -Recurse -File).FullName | Should -Be $before
   }
 
   It 'does not accept an unencrypted copy as the published file' {

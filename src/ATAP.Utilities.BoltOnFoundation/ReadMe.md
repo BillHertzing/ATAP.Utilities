@@ -92,9 +92,9 @@ itself.
   version and terms hash equal this release's declaration. A release that
   changes a consent's version or terms therefore reads as not accepted until a
   person accepts the new terms.
-- The host reads the consents when the BoltOn starts. A change takes effect
-  when the BoltOn next starts; the host restarts it when a change alters its
-  effective consent.
+- A person can give or withdraw a consent while the BoltOn runs. A BoltOn asks
+  each time the answer matters and does not keep it. A host that reads its
+  record only when the BoltOn starts reports a change after the next start.
 - `IsAccepted` throws `ArgumentException` for an ID the descriptor does not
   declare, which catches a mistyped ID.
 

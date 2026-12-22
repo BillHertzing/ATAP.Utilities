@@ -60,9 +60,9 @@ public interface IBoltOnContext
   IBoltOnSecrets Secrets { get; }
 
   /// <summary>
-  /// Gets the consents a person accepted for this BoltOn at the running tier level, read from the host's own record when
-  /// the BoltOn starts. Only the declarations in <see cref="IBoltOnDescriptor.Consents"/> can be asked about. Added in
-  /// Interfaces 0.1.2.
+  /// Gets the consents a person accepted for this BoltOn at the running tier level, answered from the host's own record.
+  /// An answer can change while the BoltOn runs; see <see cref="IBoltOnConsents"/>. Only the declarations in
+  /// <see cref="IBoltOnDescriptor.Consents"/> can be asked about. Added in Interfaces 0.1.2.
   /// </summary>
   IBoltOnConsents Consents { get; }
 }

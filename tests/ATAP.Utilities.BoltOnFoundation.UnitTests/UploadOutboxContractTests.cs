@@ -190,7 +190,7 @@ public class UploadOutboxContractTests
   /// not used, because Nerdbank writes it at minor precision (0.1.0.0).
   /// </summary>
   [Fact]
-  public void InterfacesAssembly_InformationalVersion_StartsWith012()
+  public void InterfacesAssembly_InformationalVersion_StartsWithMajorMinorPatch()
   {
     // Arrange
     var informational = Interfaces.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
@@ -199,6 +199,8 @@ public class UploadOutboxContractTests
     var parts = informational.Split('+')[0].Split('.', '-');
 
     // Assert
-    parts.Take(3).Should().Equal("0", "1", "2");
+    // The patch number is not pinned, so a patch release does not need a change here.
+    parts.Take(2).Should().Equal("0", "1");
+    parts.ElementAtOrDefault(2).Should().MatchRegex("^[0-9]+$");
   }
 }

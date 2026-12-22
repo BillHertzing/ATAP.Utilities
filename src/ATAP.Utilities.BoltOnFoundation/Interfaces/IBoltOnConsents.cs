@@ -1,9 +1,10 @@
 namespace ATAP.Utilities.BoltOnFoundation;
 
 /// <summary>
-/// The consents a person has accepted for this BoltOn at the running tier level. The host reads them from its own
-/// record when the BoltOn starts; a change takes effect at the next service start. A BoltOn never writes this record.
-/// Added in Interfaces 0.1.2.
+/// The consents a person has accepted for this BoltOn at the running tier level, answered from the host's own record. A
+/// person can give or withdraw a consent while the BoltOn runs, so ask each time the answer matters and do not keep it.
+/// A host that reads its record only when the BoltOn starts reports a change after the next start. A BoltOn never writes
+/// this record. Added in Interfaces 0.1.2.
 /// </summary>
 public interface IBoltOnConsents
 {

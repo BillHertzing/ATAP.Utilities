@@ -1,31 +1,38 @@
 <#
 .SYNOPSIS
-    Begin a planning session: pull main, create a GitHub issue, open a worktree branch,
+    Begin a planning session: create a GitHub issue, open a worktree on a new branch,
     generate the session document, and open VS Code — all in one command.
 
 .DESCRIPTION
-    Not supported from the installed module yet. This function works on the folder two
-    levels above its own file, and that must be the _Planning repository. If the
-    scope-creep inbox is not there, it stops with an error and creates nothing.
+    A session starts from the sprint _Planning worktree and the branch checked out there.
+    Complete-PlanningSession merges it back into that branch. The function changes nothing in
+    the sprint worktree: it checks out, pulls, commits and stashes nothing there.
 
-    Full Git-integrated planning session startup. Steps in order:
+    It stops with an error and creates nothing if:
+      - no sprint _Planning worktree is found, or -PlanningRoot names a folder that is not one;
+      - no branch, or the main branch, is checked out there;
+      - the scope-creep inbox is missing or empty;
+      - the inbox, adopted or deferred list has uncommitted changes. The session branch would
+        not contain them, and the session could not be merged over them.
 
-      1. Pull latest main in the _Planning repo
+    Steps in order:
+
+      1. Find the sprint _Planning worktree and its current branch
       2. Compute a collision-safe branch name  planning/YYYY-MM-DD[-HHmmss]
       3. Parse pending inbox (and optionally deferred) items
       4. Create a GitHub issue  "Planning Session YYYY-MM-DD" tagged [planning]
       5. Create a Git worktree at  <repos-parent>\_Planning-ws-YYYYMMDD[-HHmmss]
          on the new branch — this is where ALL session edits happen
-      6. Generate the session document inside the worktree's Sessions\ folder
-         (the doc header carries BranchName, IssueNumber, WorktreePath so
+      6. Generate the session document inside the worktree's ReplanningNotebooks\ folder
+         (the doc header carries BranchName, IssueNumber, WorktreePath, and the
+          _Planning folder and branch the session started from, so
           Complete-PlanningSession can find everything without extra flags)
       7. Open VS Code with the worktree as the workspace root
       8. Print Claude upload instructions and the suggested opening prompt
-
     The planning branch is the ONLY approved way to modify TASKS.md and the
     sprint task HTML set (`TASKS.html`, `Tasks.Accomplished.html`,
     `Tasks.ProceduralDetails.html`).
-    Complete-PlanningSession commits, pushes, opens a PR, squash-merges,
+    Complete-PlanningSession commits, merges into the sprint branch on this computer,
     and removes the worktree — targeting < 1 hour total elapsed time.
 
 .PARAMETER IncludeDeferred
@@ -46,6 +53,9 @@
 
 .PARAMETER GhRepo
     GitHub repo in owner/name format. Defaults to auto-detection via gh repo view.
+
+.PARAMETER PlanningRoot
+    Explicit sprint _Planning worktree to start from. Overrides the automatic search.
 
 .OUTPUTS
     [void]
@@ -89,7 +99,10 @@ function Start-PlanningSession {
     [switch] $SkipGitHub,
 
     [Parameter(Mandatory = $false)]
-    [string] $GhRepo = ''
+    [string] $GhRepo = '',
+
+    [Parameter(Mandatory = $false)]
+    [string] $PlanningRoot
   )
 
   begin {
@@ -107,9 +120,14 @@ function Start-PlanningSession {
     # Check and populate simple parameter (snippet: CheckAndPopulateSimpleParameter, param: GhRepo)
     $GhRepo = Get-PVal -ParameterName GhRepo -originalPSBoundParameters $PSBoundParameters -dottedPath GhRepo -DefaultValue $GhRepo
 
-    # Source-only fallback; a normal module import has loaded this.
-    if (-not (Get-Command -Name 'Enter-ScopeCreepLock' -ErrorAction SilentlyContinue)) {
-      . (Join-Path -Path $PSScriptRoot -ChildPath '..\private\Enter-ScopeCreepLock.ps1')
+    # Source-only fallbacks; a normal module import has loaded these.
+    if (-not (Get-Command -Name 'Resolve-PlanningWorktreeRoot' -ErrorAction SilentlyContinue)) {
+      Import-Module ATAP.Utilities.BuildTooling.GitWorktree.PowerShell -MinimumVersion 0.1.3 -ErrorAction Stop
+    }
+    foreach ($helper in @('Enter-ScopeCreepLock', 'Resolve-SessionPlanningRoot')) {
+      if (-not (Get-Command -Name $helper -ErrorAction SilentlyContinue)) {
+        . (Join-Path -Path $PSScriptRoot -ChildPath "..\private\$helper.ps1")
+      }
     }
 
     # ── Private helpers ────────────────────────────────────────────────────────
@@ -128,7 +146,7 @@ function Start-PlanningSession {
     function getScopeCreepEntries {
       param([string]$FilePath, [string[]]$Statuses)
       if (-not (Test-Path $FilePath)) { return @() }
-      $content = Get-Content $FilePath -Raw
+      $content = [string](Get-Content $FilePath -Raw)   # nothing is returned for a zero-byte file
       $blocks  = [regex]::Split($content, '(?m)(?=^## SC-\d{4})')
       $entries = foreach ($block in $blocks) {
         if ($block -notmatch '(?m)^## SC-(\d{4})') { continue }
@@ -158,13 +176,16 @@ function Start-PlanningSession {
     }
 
     # Runs an action under the shared lock, because the inbox is briefly absent while another call
-    # saves it. An inbox that is absent even then means that this is not the _Planning folder.
+    # saves it. An inbox that is absent or empty even then is damaged, so the session must not start.
     function useInbox {
       param([scriptblock]$Action)
       $lock = Enter-ScopeCreepLock
       try {
         if (-not (Test-Path -LiteralPath $inboxPath -PathType Leaf)) {
-          throw "No session was started and nothing was created, because ScopeCreepManagement\ScopeCreep-Inbox.md was not found in the folder '$planningRoot'. Starting a session from the installed module is not supported yet."
+          throw "No session was started and nothing was created, because ScopeCreepManagement\ScopeCreep-Inbox.md was not found in the folder '$planningRoot'."
+        }
+        if ([string]::IsNullOrWhiteSpace([System.IO.File]::ReadAllText($inboxPath))) {
+          throw "No session was started and nothing was created, because '$inboxPath' is empty. Restore it, for example from Git, and start again."
         }
         & $Action
       } finally {
@@ -182,15 +203,21 @@ function Start-PlanningSession {
       # 1.  Locate the _Planning repo and plan file
       # ════════════════════════════════════════════════════════════════════════
 
-      $planningRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # Powershell\Public\ → _Planning\
+      $resolution   = Resolve-SessionPlanningRoot -PlanningRoot $PlanningRoot -ScriptRoot $PSScriptRoot
+      $planningRoot = $resolution.PlanningRoot
       $reposParent  = Split-Path $planningRoot -Parent                         # _Planning\ → repos root
 
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Planning repo: $planningRoot"
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Planning repo: $planningRoot (method=$($resolution.Method), sprint=$($resolution.IsSprint))"
+
+      if (-not $resolution.IsSprint) {
+        throw "No session was started and nothing was created, because no sprint _Planning worktree was found, only '$planningRoot'. A session is merged into a sprint branch, never into main. Create the sprint _Planning worktree first, or pass -PlanningRoot with it."
+      }
 
       $inboxPath    = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Inbox.md'
       $deferredPath = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Deferred.md'
+      $adoptedPath  = Join-Path $planningRoot 'ScopeCreepManagement' 'ScopeCreep-Adopted.md'
 
-      # Stop here, before any Git or GitHub step, if this is not the _Planning folder.
+      # Stop here, before any Git or GitHub step, if the inbox cannot be used.
       useInbox {}
 
       if (-not $PlanFile) {
@@ -200,24 +227,18 @@ function Start-PlanningSession {
       }
 
       # ════════════════════════════════════════════════════════════════════════
-      # 2.  Pull latest main
+      # 2.  Find the branch to start from and merge back into
       # ════════════════════════════════════════════════════════════════════════
 
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Fetching and pulling main...'
-      try {
-        $defaultBranch = (invokeGit $planningRoot @('symbolic-ref', 'refs/remotes/origin/HEAD')) `
-          -replace 'refs/remotes/origin/', ''
-        if (-not $defaultBranch) { $defaultBranch = 'main' }
-
-        invokeGit $planningRoot @('checkout', $defaultBranch) | Out-Null
-        invokeGit $planningRoot @('pull', 'origin', $defaultBranch) | Out-Null
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Up to date with origin/$defaultBranch"
+      $startBranch = "$(& git -C $planningRoot branch --show-current 2>$null)".Trim()
+      if (-not $startBranch) {
+        throw "No session was started and nothing was created, because Git reports no current branch in '$planningRoot'."
       }
-      catch {
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "Could not pull: $_ — continuing on current HEAD; ensure you are on main before merging."
-        $defaultBranch = 'main'
+      $defaultBranch = "$(& git -C $planningRoot symbolic-ref refs/remotes/origin/HEAD 2>$null)" -replace '^refs/remotes/origin/', ''
+      if ($startBranch -in @('main', 'master', $defaultBranch)) {
+        throw "No session was started and nothing was created, because '$planningRoot' is on '$startBranch'. A session is merged into a sprint branch, never into main."
       }
-
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Starting from branch $startBranch"
       # ════════════════════════════════════════════════════════════════════════
       # 3.  Determine collision-safe branch name and worktree path
       # ════════════════════════════════════════════════════════════════════════
@@ -227,14 +248,16 @@ function Start-PlanningSession {
       $baseBranch = "planning/$SessionDate"
       $datePart   = $SessionDate -replace '-', ''
 
+      # A finished session of the same day can have left only its document.
+      $dayDocument = Join-Path $planningRoot 'ReplanningNotebooks' "$SessionDate-Session.md"
       $existingBranches  = & git -C $planningRoot branch --list "planning/$SessionDate*" 2>$null
       $existingBranches += & git -C $planningRoot branch -r --list "origin/planning/$SessionDate*" 2>$null
 
-      if ($existingBranches | Where-Object { $_ -match "planning/$([regex]::Escape($SessionDate))$" }) {
+      if ((Test-Path -LiteralPath $dayDocument) -or ($existingBranches | Where-Object { $_ -match "planning/$([regex]::Escape($SessionDate))$" })) {
         $timeSuffix = Get-Date -Format 'HHmmss'
         $branchName = "planning/$SessionDate-$timeSuffix"
         $wsSuffix   = "$datePart-$timeSuffix"
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "Branch $baseBranch already exists — using $branchName"
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "A session of $SessionDate already exists — using $branchName"
       } else {
         $branchName = $baseBranch
         $wsSuffix   = $datePart
@@ -245,13 +268,19 @@ function Start-PlanningSession {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Branch: $branchName  Worktree: $worktreePath"
 
       # ════════════════════════════════════════════════════════════════════════
-      # 4.  Collect scope-creep items (read from MAIN repo — writes go to worktree)
+      # 4.  Collect scope-creep items (read from the sprint worktree — writes go to the session worktree)
       # ════════════════════════════════════════════════════════════════════════
 
       $statusFilter = if ($IncludeDeferred) { @('Inbox', 'Deferred') } else { @('Inbox') }
       # Nothing has been created yet, so stopping here leaves nothing behind.
       $items = @(useInbox {
           getScopeCreepEntries -FilePath $inboxPath -Statuses $statusFilter
+          # The session branch is made from the last commit, so it would not contain these changes.
+          $changed = @(& git -c core.quotepath=false -C $planningRoot status --porcelain --untracked-files=all -- @($inboxPath, $adoptedPath, $deferredPath) 2>&1)
+          if ($LASTEXITCODE -ne 0) { throw "No session was started and nothing was created, because git status failed in '$planningRoot': $changed" }
+          if ($changed) {
+            throw "No session was started and nothing was created, because the scope-creep lists have uncommitted changes in '$planningRoot': $(($changed | ForEach-Object { "$_".Substring(3) }) -join ', '). Commit them, or ask the chat that made them to, and start again."
+          }
           if ($IncludeDeferred) { getScopeCreepEntries -FilePath $deferredPath -Statuses @('Deferred') }
         })
 
@@ -269,7 +298,10 @@ function Start-PlanningSession {
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Creating GitHub issue...'
         try {
           if (-not $GhRepo) {
-            $GhRepo = (& gh repo view --json nameWithOwner -q '.nameWithOwner' 2>$null)
+            # gh looks at the repository of the current folder.
+            Push-Location -LiteralPath $planningRoot
+            try { $GhRepo = (& gh repo view --json nameWithOwner -q '.nameWithOwner' 2>$null) } finally { Pop-Location }
+            if (-not $GhRepo) { throw "gh could not name the GitHub repository of '$planningRoot'; pass -GhRepo." }
           }
 
           $issueTitle = "Planning Session $SessionDate"
@@ -280,7 +312,7 @@ function Start-PlanningSession {
 **Session date**: $SessionDate
 **Type**: $(if ($IncludeDeferred) { 'Full review (inbox + deferred)' } else { 'Standard (inbox items only)' })
 
-This issue is opened automatically by ``Start-PlanningSession`` and closed by ``Complete-PlanningSession`` via PR merge.
+This issue is opened automatically by ``Start-PlanningSession`` and closed by ``Complete-PlanningSession`` when the session is merged into the sprint branch.
 
 ### Scope
 - Triage all inbox scope-creep ideas
@@ -337,9 +369,7 @@ _Do not edit this issue manually._
       # ════════════════════════════════════════════════════════════════════════
 
       $sessionsDirMain = Join-Path $planningRoot 'ReplanningNotebooks'
-      if (-not (Test-Path $sessionsDirMain)) { New-Item -ItemType Directory -Path $sessionsDirMain | Out-Null }
-
-      $existingSessions = Get-ChildItem $sessionsDirMain -Filter '*-Session.md' -ErrorAction SilentlyContinue
+      $existingSessions = @(Get-ChildItem $sessionsDirMain -Filter '*-Session.md' -ErrorAction SilentlyContinue)
       $sessionNum       = 'SESSION-{0:D4}' -f ($existingSessions.Count + 1)
 
       $sessionsDirWt = Join-Path $worktreePath 'ReplanningNotebooks'
@@ -371,6 +401,8 @@ _Do not edit this issue manually._
       $null = $sb.AppendLine("| **BranchName** | $branchName |")
       $null = $sb.AppendLine("| **IssueNumber** | $issueNumber |")
       $null = $sb.AppendLine("| **WorktreePath** | $worktreePath |")
+      $null = $sb.AppendLine("| **PlanningRoot** | $planningRoot |")
+      $null = $sb.AppendLine("| **StartBranch** | $startBranch |")
       $null = $sb.AppendLine("| **ItemsInbox** | $(($items | Where-Object Status -EQ 'Inbox').Count) |")
       if ($IncludeDeferred) {
         $null = $sb.AppendLine("| **ItemsDeferred** | $(($items | Where-Object Status -EQ 'Deferred').Count) |")
@@ -521,8 +553,8 @@ _Do not edit this issue manually._
       # ════════════════════════════════════════════════════════════════════════
 
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'NEXT STEPS'
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Working branch: $branchName  |  Worktree: $worktreePath$(if ($issueNumber -gt 0) { "  |  Issue: #$issueNumber (closed by PR merge)" })"
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'ALL edits during this session go in the worktree, not in main. Use the sprint task artifact set there: active board (`TASKS.html` or highest `TASKS_V*.html`), `Tasks.Accomplished.html`, and `Tasks.ProceduralDetails.html`.'
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Working branch: $branchName  |  Worktree: $worktreePath$(if ($issueNumber -gt 0) { "  |  Issue: #$issueNumber (closed by Complete-PlanningSession)" })"
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'ALL edits during this session go in the session worktree, not in the sprint worktree. Use the sprint task artifact set there: active board (`TASKS.html` or highest `TASKS_V*.html`), `Tasks.Accomplished.html`, and `Tasks.ProceduralDetails.html`.'
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Keep `TASKS.md` synchronized with the active HTML board until downstream automation stops reading `TASKS.md`.'
 
       $claudeFiles = "1. $sessionFileName"
@@ -532,7 +564,7 @@ _Do not edit this issue manually._
 
       $claudePrompt = '"Here is today''s scope-creep triage session. For each idea: 1. Recommend Adopt, Defer, or Reject with a brief rationale. 2. For Adopted ideas: InsertAt, ImpactWeeks, milestone shifts, NewProjectEnd, TASKS.md entries, and any required updates to the active sprint task board plus its Accomplished/ProceduralDetails companions. 3. Check ScopeCreep-Adopted.md for near-duplicates before adopting. 4. Produce a completed session document. 5. Produce the updated TASKS.md and task-board sections for any adopted ideas."'
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Suggested Claude opening prompt: $claudePrompt"
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "When done, run: Complete-PlanningSession -SessionFile '$sessionFileName'"
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "When done, run: Complete-PlanningSession -SessionFile '$sessionFile'"
     }
     catch {
       $errorMessage = "Start-PlanningSession failed. Exception: $($_.Exception.Message)"

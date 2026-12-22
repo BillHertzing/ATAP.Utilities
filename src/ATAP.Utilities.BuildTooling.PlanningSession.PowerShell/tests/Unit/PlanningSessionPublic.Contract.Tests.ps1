@@ -56,10 +56,10 @@ Describe 'PlanningSession public contracts' -Tag 'Unit' {
   It 'preserves the planning-session lifecycle parameters' {
     $start = Get-Command Start-PlanningSession -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell
     $complete = Get-Command Complete-PlanningSession -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell
-    foreach ($name in @('IncludeDeferred', 'SessionDate', 'SkipGitHub', 'SkipVSCode')) {
+    foreach ($name in @('IncludeDeferred', 'SessionDate', 'SkipGitHub', 'SkipVSCode', 'PlanningRoot')) {
       $start.Parameters.Keys | Should -Contain $name
     }
-    foreach ($name in @('SessionFile', 'SkipGitHub', 'SkipWorktreeRemove', 'SkipLockFileGuard')) {
+    foreach ($name in @('SessionFile', 'SkipGitHub', 'SkipWorktreeRemove', 'SkipLockFileGuard', 'PlanningRoot')) {
       $complete.Parameters.Keys | Should -Contain $name
     }
   }

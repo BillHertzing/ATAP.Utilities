@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Finalize a planning session: update status files, generate amendments, commit,
-    push, open a PR, squash-merge, pull main, and remove the worktree.
+    merge into the sprint branch on this computer, and remove the worktree.
 
 .DESCRIPTION
     Reads a completed planning session notebook (Decision fields filled in),
@@ -12,7 +12,8 @@
     Conversation Bookmark) is performed by the facilitator. This cmdlet
     handles the mechanical file updates and Git operations afterward:
 
-      1. Reads Session, BranchName, IssueNumber, WorktreePath from the notebook header
+      1. Reads Session, BranchName, IssueNumber, WorktreePath, PlanningRoot and StartBranch
+         from the notebook header
       2. Updates Status in ScopeCreep-Inbox.md for every decided idea
       3. Appends adopted ideas to ScopeCreep-Adopted.md (table row + full entry)
       4. Appends deferred ideas to ScopeCreep-Deferred.md (with TriggerCondition)
@@ -20,34 +21,44 @@
       6. Discovers all planning artifacts (Modernization Plan, TASKS.md, the
          sprint task HTML set, Sprint-Duration-Log.md, AI Conversation Analysis,
          Conversation Bookmark, README.md) and includes them in the commit
-      7. Stages and commits ALL changes in the worktree
-      8. Pushes the branch to origin
-      9. Opens a PR (gh pr create) with "Closes #N" in the body
-     10. Squash-merges the PR (gh pr merge --squash --delete-branch)
-     11. Pulls main in the _Planning repo to get the merged changes
-     12. Removes the worktree
-     13. Prints next-step instructions
+      7. Stages and commits ALL changes in the session worktree
+      8. Merges the session branch into the branch the session started from, in the
+         sprint _Planning worktree. Nothing is pushed, and no pull request is made
+      9. Closes the session's GitHub issue
+     10. Removes the session worktree, if it holds no changed or new files. Its branch is kept.
+         Files that Git ignores are deleted with it
+     11. Prints next-step instructions
 
-    All edits target the WORKTREE paths read from the session doc — the main
-    repo working tree is not touched until the merge lands in step 11.
-
+    All edits target the session worktree. The sprint _Planning worktree is not touched until
+    the merge, and the merge changes only the files that the session changed. It never
+    stashes, resets or commits other work there. The function stops before the merge, changes
+    nothing in the sprint worktree and keeps the session worktree if:
+      - a file that the merge would change has uncommitted changes there, is read-only, or is
+        open in another program;
+      - the sprint branch has new commits that conflict with the session;
+      - the merged scope-creep lists would hold an SC number twice, or lack one or a decision;
+      - another branch is checked out there, or it moves to another commit during the merge.
+    The error names the files. When the cause is solved, run the same command again: decisions
+    are recorded only once, and the second run continues with the commit and merge.
 .PARAMETER SessionFile
-    Full path to the completed session doc, or its file name. A file name is looked up in
-    ReplanningNotebooks\ two levels above this function's own file, so the installed module
-    does not find it there.
+    Full path to the completed session doc, or its file name. A file name is looked up in the
+    current folder, in the session's own worktree beside the _Planning folder, and then in the
+    _Planning folder.
+
+.PARAMETER PlanningRoot
+    Explicit _Planning folder. By default the function uses the one recorded in the session doc.
+    Needed for a session doc written before that was recorded.
 
 .PARAMETER PlanFile
     Modernization Plan path (AceCommander-Modernization-Plan.md). Used for display/instructions text only.
 
 .PARAMETER SkipGitHub
-    Skip gh pr create / merge. Use when gh CLI is unavailable.
-    Changes are still committed and pushed; you merge the PR manually.
+    Do not close the session's GitHub issue. Nothing else uses GitHub.
 
 .PARAMETER SkipWorktreeRemove
-    Leave the worktree in place after the PR merges (useful for post-session review).
-
+    Leave the worktree in place after the merge (useful for post-session review).
 .PARAMETER SkipLockFileGuard
-    Explicitly bypasses Assert-LockFilesClean before commit/PR creation. Use
+    Explicitly bypasses Assert-LockFilesClean before the commit. Use
     only when packages.lock.json drift has been separately reviewed and the
     bypass reason is recorded in the session notes.
 
@@ -59,11 +70,11 @@
 
 .EXAMPLE
     Complete-PlanningSession -SessionFile 2026-03-16-Session.md
-    # Full run: commit → push → PR → merge → cleanup.
+    # Full run: commit → local merge → close the issue → cleanup.
 
 .EXAMPLE
     Complete-PlanningSession -SessionFile 2026-03-16-Session.md -SkipGitHub
-    # Commit and push only; merge PR manually in GitHub.
+    # The same, but the GitHub issue is left open.
 
 .EXAMPLE
     Complete-PlanningSession -SessionFile 2026-03-16-Session.md -WhatIf
@@ -96,7 +107,10 @@
       [switch] $SkipLockFileGuard,
 
       [Parameter(Mandatory = $false)]
-      [string] $GhRepo = ''
+      [string] $GhRepo = '',
+
+      [Parameter(Mandatory = $false)]
+      [string] $PlanningRoot
     )
 
     begin {
@@ -127,8 +141,152 @@
         return $result
       }
 
-      # Source-only fallback; a normal module import has loaded these.
-      foreach ($helper in @('Test-ByteArrayEqual', 'Save-FileIfUnchanged', 'Enter-ScopeCreepLock', 'Get-ScopeCreepItemLayout')) {
+      # Runs gh in the _Planning folder, because gh looks at the repository of the current folder.
+      function invokeGh {
+        param([string[]]$GhArgs)
+        Push-Location -LiteralPath $planningRoot
+        try { $result = & gh @GhArgs 2>&1 } finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { throw "gh $($GhArgs[0..1] -join ' ') failed`n$result" }
+        return $result
+      }
+
+      # The SC numbers in the headings of each scope-creep list in a commit.
+      function getListIds {
+        param([string]$Commit)
+        $ids = @{ Inbox = @(); Adopted = @(); Deferred = @() }
+        $lines = & git -C $planningRoot grep --no-line-number --no-column --no-color -E '^#+[[:space:]]+SC-[0-9]+' $Commit -- ScopeCreepManagement 2>&1
+        if ($LASTEXITCODE -gt 1) { throw "git grep failed`n$lines" }
+        foreach ($line in $lines) {
+          if ("$line" -match '/ScopeCreep-(Inbox|Adopted|Deferred)\.md:#+\s+(SC-\d+\S*)') { $ids[$Matches[1]] += $Matches[2] }
+        }
+        return $ids
+      }
+
+      # A merge without a text conflict can still spoil the lists: the same number added on both sides,
+      # or an item that one side moved and the other changed. Throws if the result has such a fault.
+      function assertListsMerged {
+        param([string]$StartHead, [string]$SessionHead, [string]$Target)
+        $base = "$(invokeGit $planningRoot @('merge-base', $StartHead, $SessionHead))".Trim()
+        $before, $start, $session, $result = $base, $StartHead, $SessionHead, $Target | ForEach-Object { getListIds $_ }
+        $faults = @(
+          foreach ($list in 'Inbox', 'Adopted', 'Deferred') {
+            foreach ($group in @($result[$list] | Group-Object -CaseSensitive | Where-Object Count -GT 1)) {
+              # Older lists hold some numbers twice, and a session can defer an item again. A session adds nothing to the inbox.
+              $known = @($start[$list] -ceq $group.Name).Count
+              if ($list -ne 'Inbox') { $known = [Math]::Max($known, @($session[$list] -ceq $group.Name).Count) }
+              if ($group.Count -gt [Math]::Max(1, $known)) { "$($group.Name) is $($group.Count) times in ScopeCreep-$list.md" }
+            }
+            foreach ($id in @($start[$list] | Select-Object -Unique)) {
+              if ($id -cnotin $result[$list]) { "$id is missing from ScopeCreep-$list.md" }
+            }
+            # The sprint branch may have moved an item to another list.
+            foreach ($id in @($session[$list] | Select-Object -Unique)) {
+              if ($id -cnotin $start[$list] -and $id -cnotin @($result.Values | ForEach-Object { $_ })) { "$id is missing from the lists" }
+            }
+          }
+          $old = @($before.Values | ForEach-Object { $_ })
+          $sessionIds = @($session.Values | ForEach-Object { $_ })
+          foreach ($id in @($start.Values | ForEach-Object { $_ } | Select-Object -Unique)) {
+            if ($id -cnotin $old -and $id -cin $sessionIds) { "$id was added on both sides" }
+          }
+          # Every decision must be in the merged inbox. It is not if the sprint branch gave the item
+          # another number, or if it was ticked after the decisions were recorded.
+          $statuses = @{}
+          $current = ''
+          foreach ($line in @(invokeGit $planningRoot @('show', "${Target}:ScopeCreepManagement/ScopeCreep-Inbox.md"))) {
+            if ("$line" -match '^#+\s+(SC-\d+\S*)') { $current = $Matches[1] }
+            elseif ($current -and "$line" -match '^- \*\*Status\*\*:\s*(\w+)') { $statuses[$current] = @($statuses[$current]) + $Matches[1] }
+          }
+          $names = @{ Adopt = 'Adopted'; Defer = 'Deferred'; Reject = 'Rejected' }
+          foreach ($item in $decided) {
+            $wanted = $names[$item.Decision]
+            if ($wanted -notin $statuses[$item.ScId]) { "$($item.ScId) is $wanted in the session document but not in ScopeCreep-Inbox.md" }
+          }
+        )
+        if ($faults) {
+          throw "The merged scope-creep lists would be wrong: $(($faults | Select-Object -Unique) -join '; '). To solve that, run: git -C '$workDir' merge '$startBranch', correct the lists or the session document there, and commit."
+        }
+      }
+
+      # Merges the session branch into the start branch, in the sprint worktree. The result is made
+      # first, without touching any folder. The folder is then only moved forward to it, which leaves
+      # every other file, staged or not, as it is. Throws, with that folder unchanged, if it cannot.
+      function mergeSession {
+        $current = "$(invokeGit $planningRoot @('branch', '--show-current'))".Trim()
+        if ($current -cne $startBranch) { throw "'$planningRoot' is on branch '$current', not on '$startBranch'." }
+        $startHead = "$(invokeGit $planningRoot @('rev-parse', 'HEAD'))".Trim()
+        $sessionHead = "$(invokeGit $workDir @('rev-parse', 'HEAD'))".Trim()
+        $target = $sessionHead
+
+        & git -C $planningRoot merge-base --is-ancestor $target $startHead 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }   # merged by an earlier run
+
+        & git -C $planningRoot merge-base --is-ancestor $startHead $target 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+          # The start branch has new commits since the session began.
+          $merged = @(& git -c core.quotepath=false -C $planningRoot merge-tree --write-tree --name-only --no-messages $startHead $target 2>$null)
+          if ($LASTEXITCODE -eq 1) {
+            throw "These files have conflicting changes in '$startBranch': $(($merged | Select-Object -Skip 1) -join ', '). To solve that, run: git -C '$workDir' merge '$startBranch', edit the files, and commit there."
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Git could not combine the session with '$startBranch' (git merge-tree, exit code $LASTEXITCODE)." }
+          $target = "$(invokeGit $planningRoot @('commit-tree', $merged[0], '-p', $startHead, '-p', $target, '-m', "plan($sessionId): merge $branchName into $startBranch"))".Trim()
+        }
+
+        assertListsMerged -StartHead $startHead -SessionHead $sessionHead -Target $target
+        $files = @(invokeGit $planningRoot @('-c', 'core.quotepath=false', 'diff', '--name-only', '--no-renames', $startHead, $target))
+        if ($files.Count -eq 0) { return }
+        $status = @('-c', 'core.quotepath=false', '--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--ignored', '--') + $files
+        # A save in progress must not fall between the check and the merge.
+        $lock = Enter-ScopeCreepLock
+        try {
+          $uncommitted = @(invokeGit $planningRoot $status)
+          if ($uncommitted) {
+            throw "These files have uncommitted changes in '$planningRoot': $(($uncommitted | ForEach-Object { "$_".Substring(3) }) -join ', '). Commit them, or ask the chat that made them to."
+          }
+          # Git replaces the files one by one, and stops half way if another program holds one of them.
+          $inUse = @(foreach ($file in $files) {
+              $path = Join-Path $planningRoot $file
+              if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try { [System.IO.File]::Open($path, 'Open', 'ReadWrite', 'None').Dispose() } catch { $file }
+              }
+            })
+          if ($inUse) { throw "These files in '$planningRoot' are read-only or open in another program: $($inUse -join ', ')." }
+          # The result fits only the commit and the branch that it was made for. Git itself refuses
+          # if a commit is added after this check.
+          $nowBranch = "$(invokeGit $planningRoot @('branch', '--show-current'))".Trim()
+          $nowHead = "$(invokeGit $planningRoot @('rev-parse', 'HEAD'))".Trim()
+          if ($nowBranch -cne $startBranch -or $nowHead -cne $startHead) {
+            throw "'$planningRoot' changed to another commit or branch during the merge; now it is on '$nowBranch' at $nowHead."
+          }
+          try {
+            invokeGit $planningRoot @('merge', '--ff-only', '--no-autostash', $target) | Out-Null
+          } catch {
+            $partial = @(invokeGit $planningRoot $status)
+            throw "Git refused the last step: $_$(if ($partial) { "`nThese files in '$planningRoot' now differ from the last commit: $(($partial | ForEach-Object { "$_".Substring(3) }) -join ', '). If they hold only this session's changes, Git stopped half way: undo or commit those changes. Otherwise another chat changed them." })"
+          }
+          # Another branch can have been checked out just before the last step.
+          & git -C $planningRoot merge-base --is-ancestor $target "refs/heads/$startBranch" 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "The last step changed branch '$("$(invokeGit $planningRoot @('branch', '--show-current'))".Trim())' instead, because it was checked out in '$planningRoot' at that moment."
+          }
+        } finally {
+          $lock.ReleaseMutex()
+          $lock.Dispose()
+        }
+      }
+
+      # Stops after the decisions are recorded but before they are merged.
+      function stopBeforeMerge {
+        param([string]$Problem)
+        throw ("The decisions are recorded in '$workDir', but they are not merged into '$startBranch'. $Problem`n" +
+          'The session worktree was kept. When this is solved, run the same command again; the decisions will not be recorded twice.')
+      }
+
+      # Source-only fallbacks; a normal module import has loaded these.
+      if (-not (Get-Command -Name 'Resolve-PlanningWorktreeRoot' -ErrorAction SilentlyContinue)) {
+        Import-Module ATAP.Utilities.BuildTooling.GitWorktree.PowerShell -MinimumVersion 0.1.3 -ErrorAction Stop
+      }
+      foreach ($helper in @('Test-ByteArrayEqual', 'Save-FileIfUnchanged', 'Enter-ScopeCreepLock', 'Get-ScopeCreepItemLayout', 'Resolve-SessionPlanningRoot')) {
         if (-not (Get-Command -Name $helper -ErrorAction SilentlyContinue)) {
           . (Join-Path -Path $PSScriptRoot -ChildPath "..\private\$helper.ps1")
         }
@@ -159,12 +317,24 @@
               throw "$($update.ScId) has $($statusFields.Count) Status fields in $FilePath; expected one. Nothing was changed."
             }
             $field = $statusFields[0]
+            $extraFields = @($layout.Fields | Where-Object { $update.ExtraField -and $_.Name -ceq $update.ExtraField })
+            if ($extraFields.Count -gt 1) {
+              throw "$($update.ScId) has $($extraFields.Count) $($update.ExtraField) fields in $FilePath; expected at most one. Nothing was changed."
+            }
             $lines = [regex]::new('^(- \*\*Status\*\*:)[ \t]*\w*').Replace($field.Raw, { param($match) "$($match.Groups[1].Value) $($update.NewStatus)" })
-            if ($update.ExtraField -and $update.ExtraValue) {
+            if ($extraFields.Count -eq 0 -and $update.ExtraField -and $update.ExtraValue) {
               $newLine = if ($text.IndexOf("`r`n", $field.Start) -eq $text.IndexOf("`n", $field.Start) - 1) { "`r`n" } else { "`n" }
               $lines += "$newLine- **$($update.ExtraField)**: $($update.ExtraValue)"
             }
-            $text = $text.Remove($field.Start, $field.Raw.Length).Insert($field.Start, $lines)
+            $edits = @([pscustomobject]@{ Start = $field.Start; Length = $field.Raw.Length; Text = $lines })
+            if ($extraFields.Count -eq 1 -and $update.ExtraValue) {
+              # An earlier session's answer: replace it, with its indented lines. A blank new answer leaves it.
+              $old = [regex]::Match($extraFields[0].Raw, '\A[^\r\n]*(?:\r?\n[ \t]+[^\s][^\r\n]*)*')
+              $edits += [pscustomobject]@{ Start = $extraFields[0].Start; Length = $old.Length; Text = "- **$($update.ExtraField)**: $($update.ExtraValue)" }
+            }
+            foreach ($edit in @($edits | Sort-Object Start -Descending)) {
+              $text = $text.Remove($edit.Start, $edit.Length).Insert($edit.Start, $edit.Text)
+            }
           }
 
           $summary = @($Updates | ForEach-Object { "$($_.ScId) → $($_.NewStatus)" }) -join ', '
@@ -186,25 +356,27 @@
         # 1.  Locate the _Planning repo and resolve the session file
         # ════════════════════════════════════════════════════════════════════════
 
-        $planningRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-        $sessionsDir = Join-Path $planningRoot 'ReplanningNotebooks'
-
-        if (-not [System.IO.Path]::IsPathRooted($SessionFile)) {
-          foreach ($candidate in @(
-              (Join-Path $sessionsDir $SessionFile),
-              (Join-Path $planningRoot $SessionFile),
-              $SessionFile
-            )) {
-            if (Test-Path $candidate) { $SessionFile = $candidate; break }
-          }
+        if (-not (Test-Path -LiteralPath $SessionFile -PathType Leaf) -and -not [System.IO.Path]::IsPathRooted($SessionFile)) {
+          $searchRoot = (Resolve-SessionPlanningRoot -PlanningRoot $PlanningRoot -ScriptRoot $PSScriptRoot).PlanningRoot
+          # Start-PlanningSession gives the document and the session's worktree the same date and time.
+          $suffix = if ((Split-Path $SessionFile -Leaf) -match '^(\d{4})-(\d{2})-(\d{2})(-\d{6})?-Session\.md$') { "$($Matches[1])$($Matches[2])$($Matches[3])$($Matches[4])" }
+          $folders = @(
+            if ($suffix) { Join-Path (Split-Path $searchRoot -Parent) "_Planning-ws-$suffix" 'ReplanningNotebooks' }
+            Join-Path $searchRoot 'ReplanningNotebooks'
+            $searchRoot
+          )
+          $found = $folders | ForEach-Object { Join-Path $_ $SessionFile } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $found) { throw "Session file not found: $SessionFile. Looked in the current folder and in: $($folders -join '; '). Give its full path." }
+          $SessionFile = $found
         }
 
-        if (-not (Test-Path $SessionFile)) {
+        if (-not (Test-Path -LiteralPath $SessionFile -PathType Leaf)) {
           throw "Session file not found: $SessionFile"
         }
+        $SessionFile = (Resolve-Path -LiteralPath $SessionFile).ProviderPath
 
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Session file: $SessionFile"
-        $sessionContent = Get-Content $SessionFile -Raw
+        $sessionContent = Get-Content -LiteralPath $SessionFile -Raw -ErrorAction Stop
 
         # ── Extract Git metadata from session doc header ────────────────────────
         function getHeaderField([string]$Field) {
@@ -228,8 +400,54 @@
 
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "SessionId=$sessionId  Branch=$(if ($branchName) { $branchName } else { '(not set)' })  Issue=$(if ($issueNumber -gt 0) { "#$issueNumber" } else { 'none' })  Worktree=$(if ($worktreePath) { $worktreePath } else { '(not set)' })"
 
-        # ── Resolve paths — prefer worktree when available ────────────────────────
-        $workDir = if ($worktreePath -and (Test-Path $worktreePath)) { $worktreePath } else { $planningRoot }
+        # ── Resolve paths ─────────────────────────────────────────────────────────
+        if (-not $PlanningRoot) { $PlanningRoot = getHeaderField 'PlanningRoot' }
+        if (-not $PlanningRoot) {
+          throw "'$SessionFile' does not record its _Planning folder. Nothing was changed. Pass -PlanningRoot with the folder that the session was started from."
+        }
+        $planningRoot = (Resolve-SessionPlanningRoot -PlanningRoot $PlanningRoot -ScriptRoot $PSScriptRoot).PlanningRoot
+        $recordedRoot = getHeaderField 'PlanningRoot'
+        if ($recordedRoot -and [System.IO.Path]::GetFullPath("$recordedRoot\") -ne [System.IO.Path]::GetFullPath("$planningRoot\")) {
+          throw "The session was started from '$recordedRoot', not from '$planningRoot'. Nothing was changed."
+        }
+
+        $startBranch = getHeaderField 'StartBranch'
+        if (-not $startBranch) {
+          throw "'$SessionFile' does not record the branch that the session started from. Nothing was changed."
+        }
+
+        # Without its worktree there is nowhere safe to work: the _Planning folder itself can hold other work.
+        if (-not $worktreePath -or -not (Test-Path -LiteralPath $worktreePath -PathType Container)) {
+          throw "The session worktree '$worktreePath' named in '$SessionFile' was not found. Nothing was changed."
+        }
+        $workDir = $worktreePath
+        $documentName = [System.IO.Path]::GetRelativePath($workDir, $SessionFile).Replace('\', '/')
+        if ([System.IO.Path]::IsPathRooted($documentName) -or $documentName.StartsWith('../')) {
+          throw "'$SessionFile' is not in its session worktree '$workDir'. Nothing was changed. Use the document in that worktree."
+        }
+        if ($branchName) {
+          $workBranch = "$(& git -C $workDir branch --show-current 2>$null)".Trim()
+          if ($workBranch -cne $branchName) {
+            throw "The session worktree '$workDir' is on branch '$workBranch', not on '$branchName'. Nothing was changed."
+          }
+          $currentBranch = "$(& git -C $planningRoot branch --show-current 2>$null)".Trim()
+          if ($currentBranch -cne $startBranch) {
+            throw "'$planningRoot' is on branch '$currentBranch', not on '$startBranch', where the session started. Nothing was changed."
+          }
+          $unsolved = @(& git -c core.quotepath=false -C $workDir diff --name-only --diff-filter=U 2>$null)
+          if ($unsolved) {
+            throw "The session worktree '$workDir' has unsolved merge conflicts: $($unsolved -join ', '). Nothing was changed. Solve and commit them, and run the same command again."
+          }
+        }
+
+        # An earlier run may have recorded the decisions, and may even have merged them. The document
+        # reaches the start branch only with the merge.
+        $alreadyRecorded = [bool](getHeaderField 'DecisionsRecorded')
+        $alreadyMerged = $false
+        if ($alreadyRecorded -and $branchName) {
+          & git -C $planningRoot cat-file -e "refs/heads/${startBranch}:$documentName" 2>&1 | Out-Null
+          $alreadyMerged = $LASTEXITCODE -eq 0
+        }
 
         $inboxPath = Join-Path $workDir 'ScopeCreepManagement' 'ScopeCreep-Inbox.md'
         $adoptedPath = Join-Path $workDir 'ScopeCreepManagement' 'ScopeCreep-Adopted.md'
@@ -333,6 +551,13 @@
 
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Adopted: $($adopted.Count)  Deferred: $($deferred.Count)  Rejected: $($rejected.Count)  Skipped: $($undecided.Count)"
 
+        # Before anything is written, so that a failure here changes nothing.
+        if (-not $SkipLockFileGuard) {
+          Assert-LockFilesClean -RepoPath $workDir -ThrowOnFailure | Out-Null
+        } else {
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message 'Skipping Assert-LockFilesClean before planning commit by explicit caller request.'
+        }
+
         # ════════════════════════════════════════════════════════════════════════
         # 3.  Apply decisions to files in the worktree
         # ════════════════════════════════════════════════════════════════════════
@@ -343,21 +568,45 @@
         $adoptedTableRows = [System.Text.StringBuilder]::new()
         $modifiedFiles = [System.Collections.Generic.List[string]]::new()
 
-        # Statuses first: if an item is unclear, stop before anything has been written.
-        $statusUpdates = @(
-          foreach ($item in $adopted) { @{ ScId = $item.ScId; NewStatus = 'Adopted'; ExtraField = ''; ExtraValue = '' } }
-          foreach ($item in $deferred) { @{ ScId = $item.ScId; NewStatus = 'Deferred'; ExtraField = 'DeferredReason'; ExtraValue = $item.DeferredReason } }
-          foreach ($item in $rejected) { @{ ScId = $item.ScId; NewStatus = 'Rejected'; ExtraField = ''; ExtraValue = '' } }
-        )
-        if ($statusUpdates.Count -gt 0) {
-          updateStatusesInFile -FilePath $inboxPath -Updates $statusUpdates
-          $modifiedFiles.Add($inboxPath)
+        $newlyAdopted, $newlyDeferred, $newlyRejected = $adopted, $deferred, $rejected
+        if ($alreadyRecorded) {
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'An earlier run recorded the decisions; they are not recorded again.'
+          $newlyAdopted, $newlyDeferred, $newlyRejected = @(), @(), @()
         }
 
-        foreach ($item in $adopted) {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Adopt' -Message "ADOPT  $($item.ScId) — $($item.Title)"
+        # A second session of the same day has the time in its document name, and so in this one.
+        $amendmentsPrefix = if ((Split-Path $SessionFile -Leaf) -match '^(\d{4}-\d{2}-\d{2}(?:-\d{6})?)-Session\.md$') { $Matches[1] } else { $sessionDate }
+        $amendmentsFile = Join-Path $sessionsDirWt "$amendmentsPrefix-Amendments.md"
 
-          $adoptedEntry = @"
+        # All or nothing: if one of these files cannot be written, the others are put back as they were.
+        $lock = Enter-ScopeCreepLock
+        $originals = @{}
+        try {
+          foreach ($file in @($inboxPath, $adoptedPath, $deferredPath, $amendmentsFile, $SessionFile)) {
+            # Null means that the file did not exist, and it is deleted again after a failure. A file that
+            # exists but cannot be read must therefore get no entry at all.
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+              $originals[$file] = [System.IO.File]::ReadAllBytes($file)
+            } else {
+              $originals[$file] = $null
+            }
+          }
+
+          # Statuses first: if an item is unclear, stop before anything has been written.
+          $statusUpdates = @(
+            foreach ($item in $newlyAdopted) { @{ ScId = $item.ScId; NewStatus = 'Adopted'; ExtraField = ''; ExtraValue = '' } }
+            foreach ($item in $newlyDeferred) { @{ ScId = $item.ScId; NewStatus = 'Deferred'; ExtraField = 'DeferredReason'; ExtraValue = $item.DeferredReason } }
+            foreach ($item in $newlyRejected) { @{ ScId = $item.ScId; NewStatus = 'Rejected'; ExtraField = ''; ExtraValue = '' } }
+          )
+          if ($statusUpdates.Count -gt 0) {
+            updateStatusesInFile -FilePath $inboxPath -Updates $statusUpdates
+            $modifiedFiles.Add($inboxPath)
+          }
+
+          foreach ($item in $newlyAdopted) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Adopt' -Message "ADOPT  $($item.ScId) — $($item.Title)"
+
+            $adoptedEntry = @"
 
 ### $($item.ScId) — $($item.Title)
 
@@ -370,24 +619,24 @@
 
 ---
 "@
-          if ($PSCmdlet.ShouldProcess($adoptedPath, "Append $($item.ScId)")) {
-            Add-Content -Path $adoptedPath -Value $adoptedEntry -Encoding UTF8
-          }
-          if ($adoptedPath -notin $modifiedFiles) { $modifiedFiles.Add($adoptedPath) }
+            if ($PSCmdlet.ShouldProcess($adoptedPath, "Append $($item.ScId)")) {
+              Add-Content -LiteralPath $adoptedPath -Value $adoptedEntry -Encoding UTF8 -ErrorAction Stop
+            }
+            if ($adoptedPath -notin $modifiedFiles) { $modifiedFiles.Add($adoptedPath) }
 
-          $projectEnd = if ($item.NewProjectEnd) { $item.NewProjectEnd } else { $prevEnd }
-          $null = $adoptedTableRows.AppendLine(
-            "| $($item.ScId) | $($item.Title) | $($item.SuggestedBy) | $($item.SuggestedDate) | " +
-            "$($item.AdoptedDate) | $($item.SessionId) | $($item.InsertAt) | $($item.ImpactWeeks) | $projectEnd |")
+            $projectEnd = if ($item.NewProjectEnd) { $item.NewProjectEnd } else { $prevEnd }
+            $null = $adoptedTableRows.AppendLine(
+              "| $($item.ScId) | $($item.Title) | $($item.SuggestedBy) | $($item.SuggestedDate) | " +
+              "$($item.AdoptedDate) | $($item.SessionId) | $($item.InsertAt) | $($item.ImpactWeeks) | $projectEnd |")
 
-          $milestoneLine = if ($item.MilestonesAffected -and $item.MilestonesAffected -notmatch '^\(') {
-            "| MilestonesAffected | $($item.MilestonesAffected) |"
-          } else { '' }
-          $tasksAddedLine = if ($item.TasksAdded -and $item.TasksAdded -notmatch '^\(') {
-            "| TasksAdded | $($item.TasksAdded) |"
-          } else { '' }
+            $milestoneLine = if ($item.MilestonesAffected -and $item.MilestonesAffected -notmatch '^\(') {
+              "| MilestonesAffected | $($item.MilestonesAffected) |"
+            } else { '' }
+            $tasksAddedLine = if ($item.TasksAdded -and $item.TasksAdded -notmatch '^\(') {
+              "| TasksAdded | $($item.TasksAdded) |"
+            } else { '' }
 
-          $null = $amendmentBlocks.AppendLine(@"
+            $null = $amendmentBlocks.AppendLine(@"
 
 ### ◈ $($item.ScId) — $($item.Title)
 
@@ -410,12 +659,12 @@ _(Fill in specific task additions and week shifts after editing the plan body)_
 
 ---
 "@)
-        }
+          }
 
-        foreach ($item in $deferred) {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Defer' -Message "DEFER  $($item.ScId) — $($item.Title)"
+          foreach ($item in $newlyDeferred) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Defer' -Message "DEFER  $($item.ScId) — $($item.Title)"
 
-          $deferredEntry = @"
+            $deferredEntry = @"
 
 ### $($item.ScId) — $($item.Title)
 
@@ -431,31 +680,30 @@ _(Fill in specific task additions and week shifts after editing the plan body)_
 
 ---
 "@
-          if ($PSCmdlet.ShouldProcess($deferredPath, "Append $($item.ScId)")) {
-            Add-Content -Path $deferredPath -Value $deferredEntry -Encoding UTF8
+            if ($PSCmdlet.ShouldProcess($deferredPath, "Append $($item.ScId)")) {
+              Add-Content -LiteralPath $deferredPath -Value $deferredEntry -Encoding UTF8 -ErrorAction Stop
+            }
+            if ($deferredPath -notin $modifiedFiles) { $modifiedFiles.Add($deferredPath) }
           }
-          if ($deferredPath -notin $modifiedFiles) { $modifiedFiles.Add($deferredPath) }
-        }
 
-        foreach ($item in $rejected) {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Reject' -Message "REJECT $($item.ScId) — $($item.Title)"
-        }
+          foreach ($item in $newlyRejected) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Reject' -Message "REJECT $($item.ScId) — $($item.Title)"
+          }
 
-        # ── Update adopted summary table ─────────────────────────────────────────
-        if ($adopted.Count -gt 0 -and $adoptedTableRows.Length -gt 0 -and $PSCmdlet.ShouldProcess($adoptedPath, 'Update adopted summary table')) {
-          $rows = $adoptedTableRows.ToString().TrimEnd()
-          $current = Get-Content $adoptedPath -Raw
-          $newContent = $current -replace '\|\s*_\(none yet\)_\s*\|[^\n]*\n', ''
-          $newContent = $newContent -replace '(<!-- Full entries appended)', "$rows`n`$1"
-          Set-Content -Path $adoptedPath -Value $newContent -Encoding UTF8
-        }
+          # ── Update adopted summary table ─────────────────────────────────────────
+          if ($newlyAdopted.Count -gt 0 -and $adoptedTableRows.Length -gt 0 -and $PSCmdlet.ShouldProcess($adoptedPath, 'Update adopted summary table')) {
+            $rows = $adoptedTableRows.ToString().TrimEnd()
+            $current = Get-Content -LiteralPath $adoptedPath -Raw -ErrorAction Stop
+            $newContent = $current -replace '\|\s*_\(none yet\)_\s*\|[^\n]*\n', ''
+            $newContent = $newContent -replace '(<!-- Full entries appended)', "$rows`n`$1"
+            Set-Content -LiteralPath $adoptedPath -Value $newContent -Encoding UTF8 -ErrorAction Stop
+          }
 
-        # ── Write amendments file ────────────────────────────────────────────────
-        $amendmentsFile = Join-Path $sessionsDirWt "$sessionDate-Amendments.md"
+          # ── Write amendments file ────────────────────────────────────────────────
 
-        if ($adopted.Count -gt 0) {
-          $planLeaf = if ($PlanFile) { Split-Path $PlanFile -Leaf } else { 'AceCommander-Modernization-Plan.md' }
-          $amendHeader = @"
+          if ($newlyAdopted.Count -gt 0) {
+            $planLeaf = if ($PlanFile) { Split-Path $PlanFile -Leaf } else { 'AceCommander-Modernization-Plan.md' }
+            $amendHeader = @"
 # Plan Amendments — $sessionDate ($sessionId)
 
 Paste the blocks below into the ``## Scope-Creep Amendments`` section at the end of:
@@ -466,18 +714,40 @@ specific task additions and sprint-number shifts you made in the plan body.
 
 ---
 "@
-          $fullAmendments = $amendHeader + $amendmentBlocks.ToString()
-          if ($PSCmdlet.ShouldProcess($amendmentsFile, 'Write amendments file')) {
-            Set-Content -Path $amendmentsFile -Value $fullAmendments -Encoding UTF8
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Amendments file: $amendmentsFile"
+            $fullAmendments = $amendHeader + $amendmentBlocks.ToString()
+            if ($PSCmdlet.ShouldProcess($amendmentsFile, 'Write amendments file')) {
+              Set-Content -LiteralPath $amendmentsFile -Value $fullAmendments -Encoding UTF8 -ErrorAction Stop
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Amendments file: $amendmentsFile"
+            }
+            $modifiedFiles.Add($amendmentsFile)
           }
-          $modifiedFiles.Add($amendmentsFile)
-        }
 
-        # ── Mark session Complete ────────────────────────────────────────────────
-        $updatedSession = $sessionContent -replace '(\| \*\*Status\*\* \| )In-Progress', '${1}Complete'
-        if ($PSCmdlet.ShouldProcess($SessionFile, 'Mark session Complete')) {
-          Set-Content -Path $SessionFile -Value $updatedSession -Encoding UTF8
+          # ── Mark session Complete ────────────────────────────────────────────────
+          $updatedSession = $sessionContent -replace '(\| \*\*Status\*\* \| )In-Progress', '${1}Complete'
+          if (-not $alreadyRecorded) {
+            $updatedSession = [regex]::new('(?m)^(\| \*\*StartBranch\*\* \|[^\n]*\n)').Replace($updatedSession, "`$1| **DecisionsRecorded** | $(Get-Date -Format 'yyyy-MM-dd HH:mm') |`n", 1)
+          }
+          if (-not $alreadyRecorded -and $PSCmdlet.ShouldProcess($SessionFile, 'Mark session Complete')) {
+            Set-Content -LiteralPath $SessionFile -Value $updatedSession -Encoding UTF8 -ErrorAction Stop
+          }
+        } catch {
+          $cause = $_
+          $notRestored = @(foreach ($file in $originals.Keys) {
+              try {
+                if ($null -eq $originals[$file]) {
+                  if (Test-Path -LiteralPath $file) { [System.IO.File]::Delete($file) }
+                } elseif (-not (Test-ByteArrayEqual $originals[$file] ([System.IO.File]::ReadAllBytes($file)))) {
+                  [System.IO.File]::WriteAllBytes($file, $originals[$file])
+                }
+              } catch { $file }
+            })
+          if ($notRestored) {
+            throw "The decisions could not be recorded: $cause`nThese files are only partly updated: $($notRestored -join ', '). Restore them with Git in '$workDir' before you run this command again. Nothing was merged."
+          }
+          throw "The decisions could not be recorded, and every file was put back as it was: $cause`nNothing was merged. When this is solved, run the same command again."
+        } finally {
+          $lock.ReleaseMutex()
+          $lock.Dispose()
         }
         if ($SessionFile -notin $modifiedFiles) { $modifiedFiles.Add($SessionFile) }
 
@@ -523,117 +793,58 @@ specific task additions and sprint-number shifts you made in the plan body.
         $adoptedIds = ($adopted | ForEach-Object { $_.ScId }) -join ', '
         $commitTitle = "plan($sessionId): adopt $($adopted.Count), defer $($deferred.Count), reject $($rejected.Count)"
         $commitBody = if ($adoptedIds) { "Adopted: $adoptedIds" } else { 'No ideas adopted this session.' }
-        if ($issueNumber -gt 0) { $commitBody += "`n`nCloses #$issueNumber" }
+        if ($issueNumber -gt 0) { $commitBody += "`n`nPlanning issue: #$issueNumber" }
 
         try {
-          if (-not $SkipLockFileGuard) {
-            Assert-LockFilesClean -RepoPath $workDir -ThrowOnFailure | Out-Null
+          if ($alreadyMerged) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'An earlier run merged the decisions; changes made in the worktree since then are not committed.'
           } else {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message 'Skipping Assert-LockFilesClean before planning commit/PR by explicit caller request.'
+            # A save by another caller uses a temporary file that Git must not pick up.
+            $lock = Enter-ScopeCreepLock
+            try { invokeGit $workDir @('add', '-A') | Out-Null } finally {
+              $lock.ReleaseMutex()
+              $lock.Dispose()
+            }
+            if (invokeGit $workDir @('diff', '--cached', '--name-only')) {
+              invokeGit $workDir @('commit', '-m', $commitTitle, '-m', $commitBody) | Out-Null
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Committed: $commitTitle"
+            } else {
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Nothing to commit.'
+            }
           }
-          invokeGit $workDir @('add', '-A')
-          invokeGit $workDir @('commit', '-m', $commitTitle, '-m', $commitBody)
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Committed: $commitTitle"
         } catch {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "Commit failed (nothing to commit?): $_"
+          stopBeforeMerge "The commit failed: $_"
         }
 
         # ════════════════════════════════════════════════════════════════════════
-        # 5.  Push the branch
+        # 5.  Merge into the start branch, on this computer
         # ════════════════════════════════════════════════════════════════════════
 
-        if ($branchName) {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Pushing $branchName to origin..."
-          try {
-            invokeGit $workDir @('push', '-u', 'origin', $branchName)
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Pushed origin/$branchName"
-          } catch {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "Push failed: $_ — push manually: git -C '$workDir' push -u origin $branchName"
-          }
+        # The session branch is not pushed: the merge is local, and its commits reach GitHub with
+        # the start branch. A pushed copy would only have to be deleted again.
+        # Steps after the merge that did not work are reported as an error at the end.
+        $unfinished = [System.Collections.Generic.List[string]]::new()
+        $merged = $false
+
+        if (-not $branchName) {
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message 'The session document names no session branch, so nothing is merged and the worktree is kept.'
+        } elseif ($PSCmdlet.ShouldProcess($planningRoot, "Merge $branchName into $startBranch")) {
+          try { mergeSession } catch { stopBeforeMerge "$_" }
+          $merged = $true
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Merged $branchName into $startBranch in $planningRoot. Nothing was pushed."
         }
 
         # ════════════════════════════════════════════════════════════════════════
-        # 6.  Create and merge the PR
+        # 6.  Close the GitHub issue
         # ════════════════════════════════════════════════════════════════════════
 
-        if (-not $SkipGitHub -and $branchName) {
-          if (-not $GhRepo) {
-            $GhRepo = (& gh repo view --json nameWithOwner -q '.nameWithOwner' 2>$null)
-          }
-
-          $defaultBranch = (& git -C $planningRoot symbolic-ref refs/remotes/origin/HEAD 2>$null) `
-            -replace 'refs/remotes/origin/', ''
-          if (-not $defaultBranch) { $defaultBranch = 'main' }
-
-          # ── Create PR ──────────────────────────────────────────────────────────
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Creating pull request...'
-
-          $adoptedSummary = if ($adopted.Count -gt 0) {
-            ($adopted | ForEach-Object { "- ◈ $($_.ScId): $($_.Title)" }) -join "`n"
-          } else { '_(none)_' }
-
-          $prBody = @"
-## Planning Session $sessionId — $sessionDate
-
-$(if ($issueNumber -gt 0) { "Closes #$issueNumber`n" })
-### Decisions
-
-| Result | Count | IDs |
-|--------|-------|-----|
-| Adopted | $($adopted.Count) | $(($adopted | ForEach-Object { $_.ScId }) -join ', ') |
-| Deferred | $($deferred.Count) | $(($deferred | ForEach-Object { $_.ScId }) -join ', ') |
-| Rejected | $($rejected.Count) | $(($rejected | ForEach-Object { $_.ScId }) -join ', ') |
-
-### Adopted Ideas
-$adoptedSummary
-
-### Files Changed
-$(($modifiedFiles | ForEach-Object { "- $(Split-Path $_ -Leaf)" }) -join "`n")
-
-_Generated by Complete-PlanningSession_
-"@
-
+        if ($merged -and $issueNumber -gt 0 -and -not $SkipGitHub -and $PSCmdlet.ShouldProcess("#$issueNumber", 'Close GitHub issue')) {
           try {
-            if ($PSCmdlet.ShouldProcess("$GhRepo $branchName", 'Create pull request')) {
-              $prUrl = & gh pr create `
-                --title "Planning Session $sessionId ($sessionDate)" `
-                --body $prBody `
-                --base $defaultBranch `
-                --head $branchName `
-                --repo $GhRepo 2>&1
-
-              if ($LASTEXITCODE -eq 0) {
-                Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "PR created: $prUrl"
-              } else {
-                Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "gh pr create returned: $prUrl"
-              }
-            }
+            if (-not $GhRepo) { $GhRepo = invokeGh @('repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner') }
+            invokeGh @('issue', 'close', "$issueNumber", '--repo', "$GhRepo") | Out-Null
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Issue #$issueNumber closed"
           } catch {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "PR creation failed: $_"
-          }
-
-          # ── Merge PR ────────────────────────────────────────────────────────────
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Squash-merging PR...'
-          try {
-            if ($PSCmdlet.ShouldProcess("$GhRepo $branchName", 'Squash-merge PR and delete branch')) {
-              & gh pr merge $branchName `
-                --squash `
-                --delete-branch `
-                --repo $GhRepo 2>&1 | Out-Null
-              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'PR squash-merged and branch deleted on origin'
-            }
-          } catch {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "PR merge failed: $_ — merge manually in GitHub."
-          }
-
-          # ── Pull main to get the squash commit ──────────────────────────────────
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Pulling main in _Planning repo...'
-          try {
-            invokeGit $planningRoot @('checkout', $defaultBranch)
-            invokeGit $planningRoot @('pull', 'origin', $defaultBranch)
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'main is up to date'
-          } catch {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "Could not pull main: $_"
+            $unfinished.Add("GitHub issue #$issueNumber was not closed. Close it by hand. $_")
           }
         }
 
@@ -641,15 +852,24 @@ _Generated by Complete-PlanningSession_
         # 7.  Remove the worktree
         # ════════════════════════════════════════════════════════════════════════
 
-        if ($worktreePath -and (Test-Path $worktreePath) -and -not $SkipWorktreeRemove) {
+        if ($merged -and -not $SkipWorktreeRemove) {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Removing worktree...'
           try {
             if ($PSCmdlet.ShouldProcess($worktreePath, 'Remove worktree')) {
-              & git -C $planningRoot worktree remove $worktreePath --force 2>&1 | Out-Null
+              $lastCommit = "$(invokeGit $workDir @('rev-parse', 'HEAD'))".Trim()
+              & git -C $planningRoot merge-base --is-ancestor $lastCommit "refs/heads/$startBranch" 2>&1 | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "Its last commit $lastCommit is not in '$startBranch'." }
+              # A folder that is the current folder of this process or of git cannot be deleted.
+              $inWorktree = [regex]::Escape([System.IO.Path]::GetFullPath("$worktreePath\"))
+              if ("$((Get-Location -PSProvider FileSystem).ProviderPath)\" -match "^$inWorktree") { Set-Location -LiteralPath $planningRoot }
+              if ("$([Environment]::CurrentDirectory)\" -match "^$inWorktree") { [Environment]::CurrentDirectory = $planningRoot }
+              # Without --force, Git refuses if the worktree holds changed or new files.
+              invokeGit $planningRoot @('worktree', 'remove', $worktreePath) | Out-Null
+              if (Test-Path -LiteralPath $worktreePath) { throw 'Git removed the worktree, but its folder is still there.' }
               Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Worktree removed: $worktreePath"
             }
           } catch {
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "Could not remove worktree: $_ — remove manually: git -C '$planningRoot' worktree remove '$worktreePath' --force"
+            $unfinished.Add("The worktree was not removed. Close programs that use it, check it for work you want to keep, then run: git -C '$planningRoot' worktree remove '$worktreePath'. If Git says that it is not a working tree, delete the remaining folder by hand. $_")
           }
         }
 
@@ -660,16 +880,19 @@ _Generated by Complete-PlanningSession_
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'NEXT STEPS'
 
         if ($adopted.Count -gt 0) {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "1. Paste amendments into the plan document: $amendmentsFile — open the plan, go to '## Scope-Creep Amendments', paste each ◈ block and fill in 'What Changed in the Plan'."
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "1. Paste amendments into the plan document: $(if ($merged) { Join-Path $planningRoot 'ReplanningNotebooks' "$amendmentsPrefix-Amendments.md" } else { $amendmentsFile }) — open the plan, go to '## Scope-Creep Amendments', paste each ◈ block and fill in 'What Changed in the Plan'."
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message '2. Review the active sprint board (`TASKS.html` or highest `TASKS_V*.html`) and confirm it matches `TASKS.md`.'
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message '3. Verify `Tasks.Accomplished.html` and `Tasks.ProceduralDetails.html` were created or updated as needed for the adopted work.'
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message '4. Verify Conversation Bookmark was generated: AceCommander_Project_State_Conversation_Bookmark_NNN.md'
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message '5. Commit all planning artifacts and create PR from the sprint branch.'
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message '5. Commit later edits to the planning artifacts in the sprint worktree.'
         } else {
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'No ideas were adopted. Check TASKS.md, the active task board, and the companion task HTML files for any manual edits before creating the planning PR.'
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'No ideas were adopted. Check TASKS.md, the active task board, and the companion task HTML files for any manual edits.'
         }
 
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Planning session $sessionId complete."
+        if ($unfinished.Count -gt 0) {
+          throw "The decisions of planning session $sessionId are merged into '$startBranch', but not every later step worked.`n$($unfinished -join "`n")"
+        }
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Planning session $sessionId $(if ($merged) { 'complete.' } else { 'is not merged.' })"
       } catch {
         $errorMessage = "Complete-PlanningSession failed. Exception: $($_.Exception.Message)"
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage

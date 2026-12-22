@@ -2129,6 +2129,9 @@ This script should be treated as a temporary bootstrap script until it is conver
 module cmdlet. Review its resolved target list before execution. It is not authorization to
 build or seed Production, and it must not collapse the five roles into "two instances total."
 
+Rebuilding a database removes Cobian's permission to back it up. After any rebuild on a host
+that has the jobs from Step 10.1, run the grant command in that step again.
+
 ## Step 9: Install and Configure ProGet and BuildMaster
 
 Group all tooling setup under this section. ProGet and BuildMaster both use the local
@@ -3372,6 +3375,77 @@ Operational guidance:
    reconstruct outcomes from Git, packages, and reviewed configuration.
 6. Retention, recovery objectives, monitoring, and rehearsal remain gated by Task 13.60.
 
+### 10.1 Back up the four lower tiers
+
+Do this on the development host that has the `ATAPUtilities` database on the
+`EXPWHERTZING`, `DEVWHERTZING`, `INTEGRATION` and `QA` instances (UTAT022). The instance
+names are fixed in both scripts. These jobs never touch Production. Finish Step 8 first,
+and use an elevated PowerShell 7 shell.
+
+1. Create the folders and install the two scripts. Only SYSTEM and Administrators may change
+   the scripts, because Cobian runs them as SYSTEM:
+
+   ```powershell
+   $source  = 'C:\Dropbox\whertzing\GitHub\ATAP.IAC\Windows\CobianBackups'
+   $install = 'C:\Program Files\ATAP\CobianBackups'
+   $backups = 'D:\ATAPBackups'
+   $tiers   = 'Experimental', 'Development', 'Integration', 'QA'
+   $folders = @($install, "$backups\NonProduction\Logs") + ($tiers | ForEach-Object { "$backups\NonProduction\$_" })
+   New-Item -ItemType Directory -Path $folders -Force | Out-Null
+
+   # Well-known SIDs: S-1-5-18 is SYSTEM, S-1-5-32-544 is Administrators.
+   foreach ($folder in $install, $backups) {
+       icacls $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+   }
+   # The SQL Server service account writes the backup files.
+   foreach ($tier in $tiers) {
+       icacls "$backups\NonProduction\$tier" /grant "${env:COMPUTERNAME}\SvcSQLServer:(OI)(CI)M"
+   }
+   Copy-Item "$source\Backup-NonProductionDatabase.ps1", "$source\Grant-SystemBackup.ps1" -Destination $install
+   ```
+
+2. Give SYSTEM permission to back up each tier. It gets `BACKUP DATABASE` and `CONNECT` on
+   `ATAPUtilities`, and no role:
+
+   ```powershell
+   & 'C:\Program Files\ATAP\CobianBackups\Grant-SystemBackup.ps1' -Apply
+   ```
+
+   Every tier must report `Right` or `Granted`. If one reports `Refused`, find out why it has
+   other access before you change anything.
+
+3. In Cobian's window, turn on **Analyze exit codes for Execute and wait events**. Without it,
+   Cobian shows a failed backup as a success. The setting applies to every job.
+
+4. In Cobian's window, add four jobs of type **Dummy**. Do not edit Cobian's job list by hand.
+
+   | Job | Daily at | `-Tier` |
+   | --- | --- | --- |
+   | SQL - ATAPUtilities Experimental - Full | 02:35 | `Experimental` |
+   | SQL - ATAPUtilities Development - Full | 02:40 | `Development` |
+   | SQL - ATAPUtilities Integration - Full | 02:45 | `Integration` |
+   | SQL - ATAPUtilities QA - Full | 02:50 | `QA` |
+
+   Give each job one pre-backup event, **Execute and wait**, and turn on **Cancel if
+   pre-backup events fail**. Change only the tier in the parameters:
+
+   ```text
+   Program:    C:\Program Files\PowerShell\7\pwsh.exe
+   Parameters: -NonInteractive -File "C:\Program Files\ATAP\CobianBackups\Backup-NonProductionDatabase.ps1" -Tier Experimental
+   ```
+
+5. Close Cobian's window and let each job run once from its schedule. With the window open,
+   the jobs run as the signed-in user, which hides a missing SYSTEM permission. Each
+   `D:\ATAPBackups\NonProduction\Logs\<Tier>.log` must end with an `exit 0` line. Check each
+   new file with `RESTORE VERIFYONLY`.
+
+**Run step 2 again after a tier's database is rebuilt,** or restored from a backup made before
+the permission was granted. Sprint start rebuilds Development and Experimental, and its
+instructions include this step.
+
+- The files are not encrypted. Never put them in Dropbox. They have no cloud copy.
+- Files are kept for 14 days, and always at least the newest seven.
+- Nobody is told about a failed backup. It is one line in the tier's log and one in Cobian's log.
 ## Phase 3: Validate the Development Environment
 
 ## Step 11: Validate Stable-Branch Builds and Tests

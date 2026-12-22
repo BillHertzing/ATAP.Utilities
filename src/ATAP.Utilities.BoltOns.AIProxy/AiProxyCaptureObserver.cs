@@ -20,9 +20,13 @@ internal sealed record ProxyObservedBody(string Status, long ObservedBytes, IRea
 internal sealed record ProxyObservedConversation(
     string Harness, ProxyRouteMatch Route, string Protocol, int StatusCode, string? ResponseId,
     ProxyObservedBody Request, ProxyObservedBody Response, ProxyUsageObservation? Usage,
-    DateTimeOffset StartedAtUtc = default, DateTimeOffset CompletedAtUtc = default);
+    DateTimeOffset StartedAtUtc = default, DateTimeOffset CompletedAtUtc = default, long ConsentNumber = 0);
 
-/// <summary>Bounded, optional observations of traffic already admitted by the runtime.</summary>
+/// <summary>
+/// Bounded, optional observations of traffic already admitted by the runtime. Consent is asked at every step; a
+/// conversation that sees a "no" is dropped without a count, and its traffic is not touched. Lock order: this gate first,
+/// then the lock in <see cref="AiProxyCaptureConsent"/>.
+/// </summary>
 internal sealed class AiProxyCaptureObserver
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -30,20 +34,24 @@ internal sealed class AiProxyCaptureObserver
     private readonly Dictionary<SessionEventArgs, Observation> sessions = new();
     private readonly Channel<ProxyObservedConversation> completed;
     private readonly Func<string, ProxyRouteMatch, bool> allows;
+    private readonly AiProxyCaptureConsent consent;
     private readonly int maximumBytes;
     private readonly int maximumSessions;
     private readonly AiProxyCaptureDiagnostics? diagnostics;
     private bool stopped;
 
     internal AiProxyCaptureObserver(int maximumBytes, int maximumSessions, int queueCapacity,
-        Func<string, ProxyRouteMatch, bool> allows, AiProxyCaptureDiagnostics? diagnostics = null)
+        Func<string, ProxyRouteMatch, bool> allows, AiProxyCaptureConsent consent,
+        AiProxyCaptureDiagnostics? diagnostics = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSessions);
         ArgumentNullException.ThrowIfNull(allows);
+        ArgumentNullException.ThrowIfNull(consent);
         this.maximumBytes = maximumBytes;
         this.maximumSessions = maximumSessions;
         this.allows = allows;
+        this.consent = consent;
         this.diagnostics = diagnostics;
         completed = Channel.CreateBounded<ProxyObservedConversation>(new BoundedChannelOptions(queueCapacity)
         {
@@ -60,7 +68,8 @@ internal sealed class AiProxyCaptureObserver
     {
         lock (gate)
         {
-            if (stopped || sessions.ContainsKey(session))
+            // Consent comes before any count, so no counter runs while capture is off.
+            if (stopped || sessions.ContainsKey(session) || !consent.Ask(out long consentNumber))
             {
                 return false;
             }
@@ -86,7 +95,7 @@ internal sealed class AiProxyCaptureObserver
                     return false;
                 }
 
-                var state = new Observation(harness, route, protocol, websocket, maximumBytes);
+                var state = new Observation(harness, route, protocol, websocket, maximumBytes, consentNumber);
                 sessions.Add(session, state);
                 diagnostics?.Record(route, protocol, AiProxyCaptureEvent.Admitted);
                 return true;
@@ -101,11 +110,27 @@ internal sealed class AiProxyCaptureObserver
         }
     }
 
+    /// <summary>Asks once, also without open conversations, and drops every conversation a "no" has reached.</summary>
+    internal void DropWithdrawn()
+    {
+        lock (gate)
+        {
+            bool accepted = consent.Ask(out long number);
+            foreach (var (session, state) in sessions.ToArray())
+            {
+                if (!accepted || state.ConsentNumber != number)
+                {
+                    Remove(session);
+                }
+            }
+        }
+    }
+
     internal void RecordExtensionOfferDeclined(SessionEventArgs session)
     {
         lock (gate)
         {
-            if (sessions.TryGetValue(session, out var state))
+            if (sessions.TryGetValue(session, out var state) && !DropIfWithdrawn(session, state))
             {
                 Record(state, AiProxyCaptureEvent.ExtensionOfferDeclined);
             }
@@ -116,7 +141,8 @@ internal sealed class AiProxyCaptureObserver
     {
         lock (gate)
         {
-            if (!sessions.TryGetValue(session, out var state) || !state.WebSocket || state.Sent is not null)
+            if (!sessions.TryGetValue(session, out var state) || !state.WebSocket || state.Sent is not null ||
+                DropIfWithdrawn(session, state))
             {
                 return;
             }
@@ -164,7 +190,8 @@ internal sealed class AiProxyCaptureObserver
     {
         lock (gate)
         {
-            if (!sessions.TryGetValue(args.Session, out var state) || state.WebSocket)
+            if (!sessions.TryGetValue(args.Session, out var state) || state.WebSocket ||
+                DropIfWithdrawn(args.Session, state))
             {
                 return;
             }
@@ -177,7 +204,7 @@ internal sealed class AiProxyCaptureObserver
     {
         lock (gate)
         {
-            if (!sessions.TryGetValue(session, out var state))
+            if (!sessions.TryGetValue(session, out var state) || DropIfWithdrawn(session, state))
             {
                 return;
             }
@@ -225,7 +252,7 @@ internal sealed class AiProxyCaptureObserver
                     ? Parse(state.Route.Provider, format, received.Messages)
                     : null;
                 Publish(new(state.Harness, state.Route, state.Protocol, response.StatusCode, null, sent, received, usage,
-                    state.StartedAtUtc, DateTimeOffset.UtcNow));
+                    state.StartedAtUtc, DateTimeOffset.UtcNow, state.ConsentNumber));
             }
             catch (Exception)
             {
@@ -242,7 +269,7 @@ internal sealed class AiProxyCaptureObserver
             stopped = true;
             foreach (var (session, state) in sessions.ToArray())
             {
-                if (!state.WebSocket || state.Exchange.Pending)
+                if (consent.StillCovers(state.ConsentNumber) && (!state.WebSocket || state.Exchange.Pending))
                 {
                     Record(state, AiProxyCaptureEvent.StopPending);
                     Dropped++;
@@ -259,7 +286,7 @@ internal sealed class AiProxyCaptureObserver
     {
         lock (gate)
         {
-            if (!sessions.TryGetValue(session, out var state))
+            if (!sessions.TryGetValue(session, out var state) || DropIfWithdrawn(session, state))
             {
                 return;
             }
@@ -332,7 +359,10 @@ internal sealed class AiProxyCaptureObserver
         {
             try
             {
-                Publish(CreateSocketObservation(state.Harness, state.Route, state.Protocol, statusCode, completion, now));
+                Publish(CreateSocketObservation(state.Harness, state.Route, state.Protocol, statusCode, completion, now) with
+                {
+                    ConsentNumber = state.ConsentNumber,
+                });
             }
             catch (Exception)
             {
@@ -386,6 +416,11 @@ internal sealed class AiProxyCaptureObserver
 
     private void Publish(ProxyObservedConversation observation)
     {
+        if (!consent.StillCovers(observation.ConsentNumber))
+        {
+            return;
+        }
+
         diagnostics?.Record(observation.Route, observation.Protocol, AiProxyCaptureEvent.ObservationCompleted);
         if (!completed.Writer.TryWrite(observation))
         {
@@ -396,6 +431,17 @@ internal sealed class AiProxyCaptureObserver
 
     private void Record(Observation state, AiProxyCaptureEvent outcome) =>
         diagnostics?.Record(state.Route, state.Protocol, outcome);
+
+    private bool DropIfWithdrawn(SessionEventArgs session, Observation state)
+    {
+        if (consent.StillCovers(state.ConsentNumber))
+        {
+            return false;
+        }
+
+        Remove(session);
+        return true;
+    }
 
     private void Drop(SessionEventArgs session, Observation state, AiProxyCaptureEvent outcome)
     {
@@ -413,8 +459,10 @@ internal sealed class AiProxyCaptureObserver
         }
     }
 
-    private sealed class Observation(string harness, ProxyRouteMatch route, string protocol, bool websocket, int maximum)
+    private sealed class Observation(string harness, ProxyRouteMatch route, string protocol, bool websocket, int maximum,
+        long consentNumber)
     {
+        internal long ConsentNumber { get; } = consentNumber;
         internal string Harness { get; } = harness;
         internal ProxyRouteMatch Route { get; } = route;
         internal string Protocol { get; } = protocol;

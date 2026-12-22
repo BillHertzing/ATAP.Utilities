@@ -50,9 +50,9 @@
                       LogicalName="ATAP.Utilities.BoltOns.AIProxy.V0006__AiProxy_ProductionPort.sql" />
     <EmbeddedResource Include="SanitizerV1.patterns.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.SanitizerV1.patterns.json" />
     <EmbeddedResource Include="HistoricalProxyPolicy.json" LogicalName="ATAP.Utilities.BoltOns.AIProxy.HistoricalProxyPolicy.json" />
-    <None Update="consents/capture.AIProxyCapture.v2.md" Pack="true" PackagePath="consents/"
+    <None Update="consents/capture.AIProxyCapture.v3.md" Pack="true" PackagePath="consents/"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <EmbeddedResource Include="consents/capture.AIProxyCapture.v2.md" LogicalName="ATAP.Utilities.BoltOns.AIProxy.capture.v2.md" />
+    <EmbeddedResource Include="consents/capture.AIProxyCapture.v3.md" LogicalName="ATAP.Utilities.BoltOns.AIProxy.capture.v3.md" />
     <AssemblyMetadata Include="AceOutpost.BoltOnReleaseVersion" Value="$(Version)" />
     <AssemblyMetadata Include="AceOutpost.BoltOnCatalogProductId" Value="78c470a2-663a-45a9-848a-2fc8ffaa9038" />
   </ItemGroup>

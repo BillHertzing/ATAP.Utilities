@@ -165,7 +165,7 @@ public sealed class AiProxyWebSocketExchangeTests
         var completed = Complete(exchange, "fixture1");
         var route = new ProxyRouteMatch("openai-chatgpt-websocket", "/backend-api/codex/responses", "Conversation");
         var observed = AiProxyCaptureObserver.CreateSocketObservation("codex", route, "WebSocketHttp2", 200, completed, Now);
-        var settings = new AiProxyCaptureSettings(true, AiProxyCaptureSettings.CurrentConsentVersion, Guid.NewGuid(), true);
+        var settings = new AiProxyCaptureSettings(Guid.NewGuid());
         var capture = AiProxyCaptureMapper.Map(observed, settings, Now);
         Assert.Equal("synthetic marker", capture.Prompt!.SanitizedPrompt);
         Assert.Equal(3L, capture.Usage.ResponseTokens);

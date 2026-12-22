@@ -112,7 +112,7 @@ public sealed class AdmissionLifecycleTests
     private static AiProxyAdmissionLifecycle NewLifecycle(IAceOutpostProxyTrustAdmission admission,
         IBoltOnHostFileConnectionFactory factory, CaptureLogger logger, int port) =>
         new(admission, factory, new AceOutpostProxyOptions(port: port), AceOutpostProxyRoutePolicy.LoadEmbedded(), logger, FixtureReleaseVersion, new("development", 50057, DevActivationFixture.DevelopmentSid),
-            AiProxyCaptureSettings.Disabled, null, TimeProvider.System);
+            AiProxyCaptureSettings.Disabled, TestConsent.No, null, TimeProvider.System);
 
     private static async Task ExpectSanitizedStartFailureAsync(AiProxyAdmissionLifecycle lifecycle, CancellationToken token)
     {

@@ -914,7 +914,7 @@ Describe 'AIProxy package consent contract' {
   }
   BeforeEach {
     $terms = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.13'
-    $source = Join-Path $script:Plans '../../ATAP.Utilities.BoltOns.AIProxy/consents/capture.AIProxyCapture.v2.md'
+    $source = Join-Path $script:Plans 'tests/fixtures/capture.AIProxyCapture.v2.md'
     $payload = @{ 'consents/capture.AIProxyCapture.v2.md' = [IO.File]::ReadAllBytes($source) }
     $declared = [pscustomobject]@{ ConsentId = 'capture'; Version = 'AIProxyCapture.v2'
       TermsPackagePath = 'consents/capture.AIProxyCapture.v2.md'; TermsSha256 = (Get-FileHash -LiteralPath $source).Hash }
@@ -927,13 +927,31 @@ Describe 'AIProxy package consent contract' {
     { Assert-BoltOnReleaseCaptureTerms $null $probe $payload } | Should -Throw
     { Assert-BoltOnReleaseCaptureTerms $null @{ Consents = @() } @{} } | Should -Not -Throw
   }
-  It 'pins the same capture terms for the exact AIProxy <_> release' -ForEach @('0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18', '0.1.19', '0.1.20', '0.1.21', '0.1.22', '0.1.23', '0.1.24') {
+  It 'pins the same capture terms for the exact AIProxy <_> release' -ForEach @('0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18', '0.1.19', '0.1.20', '0.1.21', '0.1.22', '0.1.23') {
     $successor = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' $_
     $successor.version | Should -BeExactly 'AIProxyCapture.v2'
     { Assert-BoltOnReleaseCaptureTerms $successor $probe $payload } | Should -Not -Throw
     Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' "$_-pre" | Should -BeNullOrEmpty
     Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' "$_+metadata" | Should -BeNullOrEmpty
     Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' $_ | Should -BeNullOrEmpty
+  }
+  It 'pins the new capture terms of the AIProxy source for the exact 0.1.24 release' {
+    $new = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.24'
+    $path = 'consents/capture.AIProxyCapture.v3.md'
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $script:Plans "../../ATAP.Utilities.BoltOns.AIProxy/$path"))
+    $newProbe = [pscustomobject]@{ ConsentsMemberPresent = $true; Consents = @([pscustomobject]@{ ConsentId = 'capture'; Version = 'AIProxyCapture.v3'
+      TermsPackagePath = $path; TermsSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }) }
+    $new.version | Should -BeExactly 'AIProxyCapture.v3'
+    { Assert-BoltOnReleaseCaptureTerms $new $newProbe @{ $path = $bytes } } | Should -Not -Throw
+    # The earlier terms, the new terms in an earlier release, both texts together and changed bytes are refused.
+    { Assert-BoltOnReleaseCaptureTerms $new $probe $payload } | Should -Throw
+    { Assert-BoltOnReleaseCaptureTerms $terms $newProbe @{ $path = $bytes } } | Should -Throw
+    { Assert-BoltOnReleaseCaptureTerms $new $newProbe (@{ $path = $bytes } + $payload) } | Should -Throw
+    $changed = [byte[]]$bytes.Clone(); $changed[0] = 0
+    { Assert-BoltOnReleaseCaptureTerms $new $newProbe @{ $path = $changed } } | Should -Throw
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.24-pre' | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.24+metadata' | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' '0.1.24' | Should -BeNullOrEmpty
   }
   It 'refuses consent declarations on a nonadmitted successor' {
     $unknown = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.25'

@@ -13,6 +13,7 @@ using ATAP.Utilities.BoltOnFoundation;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
+using ATAP.Utilities.BoltOns.AIProxy.UnitTests.TestSupport;
 using Xunit;
 using static ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.SqliteScratch;
 
@@ -22,28 +23,18 @@ namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite;
 public sealed class CapturePipelineTests : IDisposable
 {
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000250");
-    private static readonly AiProxyCaptureSettings Active = new(true, AiProxyCaptureSettings.CurrentConsentVersion, Device, true);
+    private static readonly AiProxyCaptureSettings Active = new(Device);
     private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-11-29T01:00:00Z");
 
     private readonly SqliteScratch scratch = new();
 
     public void Dispose() => scratch.Dispose();
 
-    [Theory]
-    [InlineData(false, "AIProxyCapture.v2", true, "CaptureDisabled")]
-    [InlineData(true, null, true, "ConsentVersionMismatch")]
-    [InlineData(true, "AIProxyCapture.v0", true, "ConsentVersionMismatch")]
-    [InlineData(true, "aiproxycapture.v2", true, "ConsentVersionMismatch")]
-    [InlineData(true, "AIProxyCapture.v2", false, "DeviceInstallationUnavailable")]
-    [InlineData(true, "AIProxyCapture.v2", true, null)]
-    public void Settings_CaptureRunsOnlyWhenEnabledWithTheCurrentConsentVersionAndADevice(
-        bool enabled, string? consent, bool device, string? reason)
+    [Fact]
+    public void Settings_CaptureNeedsAnInstallationId()
     {
-        var settings = new AiProxyCaptureSettings(enabled, consent, device ? Device : Guid.Empty, true);
-
-        settings.InactiveReason.Should().Be(reason);
-        settings.IsActive.Should().Be(reason is null);
-        AiProxyCaptureSettings.Disabled.IsActive.Should().BeFalse("capture is off by default");
+        Active.IsAvailable.Should().BeTrue();
+        AiProxyCaptureSettings.Disabled.IsAvailable.Should().BeFalse();
     }
 
     [Fact]
@@ -55,7 +46,7 @@ public sealed class CapturePipelineTests : IDisposable
         unit.Exchange.Provider.Should().Be("anthropic");
         unit.Exchange.Model.Should().BeNull("provider body text is not stored as metadata");
         unit.Exchange.EndpointClassification.Should().Be("Conversation:/v1/messages");
-        unit.Exchange.ConsentVersion.Should().Be("AIProxyCapture.v2", "every row records the terms it was captured under");
+        unit.Exchange.ConsentVersion.Should().Be("AIProxyCapture.v3", "every row records the terms it was captured under");
         unit.Exchange.DeviceInstallationId.Should().Be(Device);
         unit.Exchange.SourceDeviceDatabaseFileId.Should().BeNull();
         unit.Prompt!.SanitizedPrompt.Should().Be("deploy with [REDACTED:secretassignment]");
@@ -105,7 +96,7 @@ public sealed class CapturePipelineTests : IDisposable
     {
         var factory = new ScratchFactory(scratch, "Pipeline.sqlite");
         var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
-        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance);
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance);
         await channel.Writer.WriteAsync(Http());
         await channel.Writer.WriteAsync(WebSocket());
         channel.Writer.Complete();
@@ -143,7 +134,7 @@ public sealed class CapturePipelineTests : IDisposable
         var metrics = metricCodes.Select((code, index) => new ProxyUsageMetric(code, index + 1, code)).ToArray();
         observation = observation with { Usage = observation.Usage! with { Metrics = metrics } };
         var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
-        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance,
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance,
             validateStore: validatedStore.ValidateCaptureConnectionAsync);
 
         await consumer.CaptureOneAsync(observation, CancellationToken.None);
@@ -165,7 +156,7 @@ public sealed class CapturePipelineTests : IDisposable
 
         using var json = JsonDocument.Parse(upload.Payload);
         var exchange = json.RootElement;
-        Assert.Equal("AIProxyCapture.v2", exchange.GetProperty("consentVersion").GetString());
+        Assert.Equal("AIProxyCapture.v3", exchange.GetProperty("consentVersion").GetString());
         Assert.Equal("deploy with [REDACTED:secretassignment]", exchange.GetProperty("prompt").GetProperty("sanitizedPrompt").GetString());
         Assert.Equal(metricCodes, exchange.GetProperty("attempts")[0].GetProperty("metrics").EnumerateArray()
             .Select(metric => metric.GetProperty("metricCode").GetString()));
@@ -195,7 +186,7 @@ public sealed class CapturePipelineTests : IDisposable
     {
         var factory = new ScratchFactory(scratch, "Unprovisioned.sqlite", provision: false);
         var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
-        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance);
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance);
         await channel.Writer.WriteAsync(Http());
         await channel.Writer.WriteAsync(Http());
         channel.Writer.Complete();

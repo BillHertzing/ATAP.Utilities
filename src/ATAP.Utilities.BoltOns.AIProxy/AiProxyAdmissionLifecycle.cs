@@ -17,6 +17,7 @@ internal sealed class AiProxyAdmissionLifecycle(
     string releaseVersion,
     AiProxyHostedTier hostedTier,
     AiProxyCaptureSettings capture,
+    AiProxyCaptureConsent consent,
     IBoltOnUploadOutbox? outbox,
     TimeProvider clock) : IBoltOnLifecycle, IAsyncDisposable
 {
@@ -25,11 +26,12 @@ internal sealed class AiProxyAdmissionLifecycle(
     internal const int CaptureMaximumSessions = 64;
     internal const int CaptureQueueCapacity = 256;
     private static readonly TimeSpan CaptureDrainBudget = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ConsentInterval = TimeSpan.FromSeconds(1);
 
-
-
-    internal bool IsCaptureActive => capture.IsActive && outbox is not null;
+    /// <summary>Capture can run here. Whether it does run depends on consent, which is asked at every step.</summary>
+    internal bool IsCaptureAvailable => capture.IsAvailable && outbox is not null;
     private Task? captureLoop;
+    private Task? consentLoop;
     private Task? uploadLoop;
     private CancellationTokenSource? captureStop;
     private AiProxyCaptureDiagnostics? captureDiagnostics;
@@ -96,16 +98,16 @@ internal sealed class AiProxyAdmissionLifecycle(
             }
 
             AiProxyCaptureObserver? observer = null;
-            if (IsCaptureActive)
+            if (IsCaptureAvailable)
             {
                 captureDiagnostics = new AiProxyCaptureDiagnostics(logger, clock);
                 observer = new AiProxyCaptureObserver(CaptureMaximumBytes, CaptureMaximumSessions,
-                    CaptureQueueCapacity, static (_, _) => true, captureDiagnostics);
+                    CaptureQueueCapacity, AiProxyCaptureSettings.Observes, consent, captureDiagnostics);
             }
-            if (!IsCaptureActive && capture.Enabled)
+            else if (consent.IsAccepted())
             {
-                logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is configured but inactive: {Reason}",
-                    capture.InactiveReason ?? "OutboxUnavailable");
+                logger.LogWarning(AiProxyCaptureConsumer.CaptureFailedEvent, "AI Proxy capture is accepted but inactive: {Reason}",
+                    capture.IsAvailable ? "OutboxUnavailable" : "DeviceInstallationUnavailable");
             }
 
             var runtime = new TitaniumAceOutpostProxyRuntime(options, policy, admission.Trust.Adapters, observer);
@@ -124,13 +126,14 @@ internal sealed class AiProxyAdmissionLifecycle(
                 if (observer is not null)
                 {
                     captureStop = new CancellationTokenSource();
-                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, logger, clock,
+                    var consumer = new AiProxyCaptureConsumer(observer.Completed, connectionFactory, capture, consent, logger, clock,
                         validatedStore.ValidateCaptureConnectionAsync, captureDiagnostics);
                     var token = captureStop.Token;
                     captureLoop = Task.Run(() => consumer.RunAsync(token), CancellationToken.None);
-                    var upload = new AiProxyOutboxRelay(connectionFactory, outbox!, capture, logger, clock);
+                    var upload = new AiProxyOutboxRelay(connectionFactory, outbox!, capture, consent, logger, clock);
                     var uploadToken = shutdown.Token;
                     uploadLoop = Task.Run(() => upload.RunAsync(uploadToken), CancellationToken.None);
+                    consentLoop = Task.Run(() => WatchConsentAsync(observer, clock, uploadToken), CancellationToken.None);
                 }
             }
         }
@@ -155,6 +158,23 @@ internal sealed class AiProxyAdmissionLifecycle(
             captureDiagnostics?.Dispose();
             captureDiagnostics = null;
             throw new InvalidOperationException("The AI Proxy did not reach protected listener readiness.");
+        }
+    }
+
+    // Without this question, a conversation with no traffic would not notice a quick withdrawal and new acceptance.
+    internal static async Task WatchConsentAsync(AiProxyCaptureObserver observer, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(ConsentInterval, clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                observer.DropWithdrawn();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopping: the consumer still asks before every write.
         }
     }
 
@@ -205,11 +225,17 @@ internal sealed class AiProxyAdmissionLifecycle(
         finally
         {
 
+            if (consentLoop is { } watch)
+            {
+                await watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+
             if (uploadLoop is { } upload)
             {
                 await upload.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
             stopSource.Dispose();
+            consentLoop = null;
             uploadLoop = null;
             captureLoop = null;
             captureStop = null;

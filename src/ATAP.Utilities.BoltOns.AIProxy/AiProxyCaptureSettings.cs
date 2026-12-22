@@ -5,26 +5,27 @@ using ATAP.Utilities.BoltOnFoundation;
 
 namespace ATAP.Utilities.BoltOns.AIProxy;
 
-/// <summary>The BoltOn opt-in and Core's tier acceptance of the exact terms shipped by this activation.</summary>
-internal sealed record AiProxyCaptureSettings(bool Enabled, string? ConsentVersion, Guid DeviceInstallationId, bool ConsentAccepted)
+/// <summary>
+/// The fixed facts of capture for one activation, and the terms this release ships. Whether a person has accepted the
+/// terms can change at any time; only <see cref="AiProxyCaptureConsent"/> answers that.
+/// </summary>
+internal sealed record AiProxyCaptureSettings(Guid DeviceInstallationId)
 {
-    internal const string CurrentConsentVersion = "AIProxyCapture.v2";
+    internal const string CurrentConsentVersion = "AIProxyCapture.v3";
     internal const string ConsentId = "capture";
-    internal const string EnabledKey = "CaptureEnabled";
-    internal const string TermsPackagePath = "consents/capture.AIProxyCapture.v2.md";
-    private const string TermsResourceName = "ATAP.Utilities.BoltOns.AIProxy.capture.v2.md";
-    internal static AiProxyCaptureSettings Disabled { get; } = new(false, null, Guid.Empty, false);
+    internal const string TermsPackagePath = "consents/capture.AIProxyCapture.v3.md";
+    private const string TermsResourceName = "ATAP.Utilities.BoltOns.AIProxy.capture.v3.md";
+    internal static AiProxyCaptureSettings Disabled { get; } = new(Guid.Empty);
 
     internal static BoltOnConsentDeclaration Declaration { get; } = CreateDeclaration();
 
-    /// <summary>Null when capture runs; otherwise a short reason code that is safe to log.</summary>
-    internal string? InactiveReason =>
-        !Enabled ? "CaptureDisabled" :
-        !string.Equals(ConsentVersion, CurrentConsentVersion, StringComparison.Ordinal) ? "ConsentVersionMismatch" :
-        !ConsentAccepted ? "ConsentNotAccepted" :
-        DeviceInstallationId == Guid.Empty ? "DeviceInstallationUnavailable" : null;
+    /// <summary>Every record names its installation, so nothing is captured without one.</summary>
+    internal bool IsAvailable => DeviceInstallationId != Guid.Empty;
 
-    internal bool IsActive => InactiveReason is null;
+    /// <summary>
+    /// Codex connector calls are forwarded but never observed: the terms say that they are not recorded.
+    /// </summary>
+    internal static bool Observes(string harness, ProxyRouteMatch route) => route.Provider != "openai-chatgpt-mcp";
 
     private static BoltOnConsentDeclaration CreateDeclaration()
     {

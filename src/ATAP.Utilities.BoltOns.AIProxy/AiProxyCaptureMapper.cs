@@ -23,7 +23,7 @@ internal static class AiProxyCaptureMapper
         DateTimeOffset recordedAtUtc, Func<Guid>? newId = null)
     {
         ArgumentNullException.ThrowIfNull(observed);
-        if (!settings.IsActive || observed.Route.TrafficClass != "Conversation")
+        if (!settings.IsAvailable || observed.Route.TrafficClass != "Conversation")
         {
             throw new InvalidOperationException("The observation is outside the capture policy.");
         }
@@ -58,7 +58,7 @@ internal static class AiProxyCaptureMapper
             null, null, null, null, null,
             exchangeId.ToString("D"),
             Bounded($"{observed.Route.TrafficClass}:{observed.Route.PathFamily}", 128) ?? "unknown",
-            settings.ConsentVersion!, started, recordedAtUtc, settings.DeviceInstallationId, null);
+            AiProxyCaptureSettings.CurrentConsentVersion, started, recordedAtUtc, settings.DeviceInstallationId, null);
         var providerAttempt = new ProxyCaptureAttempt(newId(), 0, "Completed",
             observed.StatusCode is >= 100 and <= 599 ? observed.StatusCode : null, started, completed,
             observed.Response.ObservedBytes, observed.Response.Messages.Count);

@@ -51,6 +51,8 @@ internal enum ProxyCaptureWriteResult
     Captured,
     ExactReplay,
     Conflict,
+    /// <summary>The caller's permission ended before the write; nothing was stored.</summary>
+    Withdrawn,
 }
 
 /// <summary>
@@ -67,7 +69,7 @@ internal static class AiProxyCaptureStore
 
     internal static async Task<ProxyCaptureWriteResult> WriteAsync(
         DbConnection connection, ProxyCaptureUnit unit, CancellationToken cancellationToken,
-        Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null)
+        Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null, Func<bool>? mayWrite = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(unit);
@@ -82,6 +84,12 @@ internal static class AiProxyCaptureStore
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
         var db = new CaptureTransaction(connection, transaction, cancellationToken);
         await db.ValidateAsync(validateStore).ConfigureAwait(false);
+        // Opening, waiting for the write lock and validating can take time, so permission is asked after them.
+        if (mayWrite?.Invoke() == false)
+        {
+            return ProxyCaptureWriteResult.Withdrawn;
+        }
+
         var exchangeState = await db.CheckIdentityAsync(
             """
             SELECT ExchangeId, IdempotencyKey, CanonicalEnvelopeHash

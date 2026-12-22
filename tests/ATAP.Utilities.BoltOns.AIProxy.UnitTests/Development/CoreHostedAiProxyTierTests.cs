@@ -34,7 +34,7 @@ public sealed class CoreHostedAiProxyTierTests
         Assert.Equal(port, hosted.Port);
         Assert.Equal(port, provider.GetRequiredService<AceOutpostProxyOptions>().Port);
         var activation = fixture.RequireHeldLifecycle(provider);
-        Assert.False(activation.IsCaptureActive);
+        Assert.False(activation.IsCaptureAvailable);
 
         // Real held parser and store validator reach the inert admission boundary, with no listener.
         await DevActivationFixture.ExpectRefusalAsync(activation);
@@ -135,32 +135,31 @@ public sealed class CoreHostedAiProxyTierTests
         Assert.Equal(0, fixture.BorrowCount);
     }
 
-    // Bill, 2026-12-22: capture may be chosen on every tier. It stays off without both the opt-in and the accepted terms.
+    // Bill, 2026-12-22: capture may be chosen on every tier. Only the accepted terms turn it on; no setting does.
     [Theory]
     [InlineData("Experimental")]
     [InlineData("Development")]
     [InlineData("Integration")]
     [InlineData("QA")]
     [InlineData("Production")]
-    public void Capture_NeedsTheOptInAndTheAcceptedTermsOnEveryTier(string tier)
+    public void Capture_FollowsOnlyTheAcceptedTermsOnEveryTier(string tier)
     {
-        Assert.True(IsActive("true", accepted: true));
-        Assert.False(IsActive("true", accepted: false));
-        Assert.False(IsActive("false", accepted: true));
-        Assert.False(IsActive(null, accepted: true));
+        Assert.True(IsAccepted("true", accepted: true));
+        Assert.True(IsAccepted("false", accepted: true));
+        Assert.True(IsAccepted(null, accepted: true));
+        Assert.False(IsAccepted("true", accepted: false));
 
-        bool IsActive(string? enabled, bool accepted)
+        bool IsAccepted(string? setting, bool accepted)
         {
             var consents = new Moq.Mock<IBoltOnConsents>(Moq.MockBehavior.Strict);
             consents.Setup(value => value.IsAccepted("capture")).Returns(accepted);
             var configuration = new Moq.Mock<Microsoft.Extensions.Configuration.IConfiguration>();
-            configuration.SetupGet(value => value[AiProxyCaptureSettings.EnabledKey]).Returns(enabled);
+            configuration.SetupGet(value => value["CaptureEnabled"]).Returns(setting);
             var context = new Moq.Mock<IBoltOnContext>();
             context.SetupGet(value => value.Tier).Returns(tier);
-            context.SetupGet(value => value.DeviceInstallationId).Returns(Guid.NewGuid());
             context.SetupGet(value => value.Configuration).Returns(configuration.Object);
             context.SetupGet(value => value.Consents).Returns(consents.Object);
-            return AiProxyBoltOnDescriptor.CaptureSettings(context.Object).IsActive;
+            return AiProxyCaptureConsent.For(context.Object).IsAccepted();
         }
     }
 

@@ -19,19 +19,15 @@ public sealed class DescriptorCaptureSettingsTests
 {
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000250");
 
-    [Fact]
-    public void NoContext_LeavesCaptureOff() =>
-        AiProxyBoltOnDescriptor.CaptureSettings(null).IsActive.Should().BeFalse();
-
+    // The setting of earlier releases may still be in a configuration file. It makes no difference any more.
     [Theory]
-    [InlineData(null, true, true, false)]
-    [InlineData("yes", true, true, false)]
-    [InlineData("false", true, true, false)]
-    [InlineData("true", false, true, false)]
-    [InlineData("true", true, false, false)]
-    [InlineData("True", true, true, true)]
-    public async Task ConfigureServices_UsesHostConsentDeviceAndOutbox(string? enabled, bool acceptsCurrentTerms,
-        bool hasDevice, bool active)
+    [InlineData(null, true, true)]
+    [InlineData("false", true, true)]
+    [InlineData("true", true, true)]
+    [InlineData("true", false, true)]
+    [InlineData("true", true, false)]
+    public async Task ConfigureServices_CaptureNeedsDeviceAndOutboxAndAsksConsentLater(string? enabled,
+        bool acceptsCurrentTerms, bool hasDevice)
     {
         var descriptor = new AiProxyBoltOnDescriptor();
         var context = new Context(descriptor, hasDevice ? Device : Guid.Empty, enabled, acceptsCurrentTerms);
@@ -45,8 +41,21 @@ public sealed class DescriptorCaptureSettingsTests
 
         var lifecycle = (AiProxyAdmissionLifecycle)provider.GetRequiredService<IBoltOnLifecycle>();
 
-        lifecycle.IsCaptureActive.Should().Be(active);
-        context.ConsentChecks.Should().Be(enabled is "true" or "True" && hasDevice ? 1 : 0);
+        lifecycle.IsCaptureAvailable.Should().Be(hasDevice);
+        context.ConsentChecks.Should().Be(0, "consent is asked while traffic runs, not once at composition");
+    }
+
+    [Fact]
+    public void Assembly_DoesNotReadTheOldSettingAndShipsOnlyTheNewTerms()
+    {
+        var assembly = typeof(AiProxyBoltOnDescriptor).Assembly;
+        var bytes = File.ReadAllBytes(assembly.Location);
+
+        bytes.AsSpan().IndexOf(System.Text.Encoding.Unicode.GetBytes("CaptureEnabled")).Should().Be(-1);
+        bytes.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes("CaptureEnabled")).Should().Be(-1);
+        assembly.GetManifestResourceNames().Should()
+            .ContainSingle(name => name.Contains("AIProxy.capture.", StringComparison.Ordinal))
+            .Which.Should().EndWith("capture.v3.md");
     }
 
     [Fact]
@@ -57,7 +66,8 @@ public sealed class DescriptorCaptureSettingsTests
         var terms = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, declaration.TermsPackagePath));
 
         declaration.ConsentId.Should().Be("capture");
-        declaration.Version.Should().Be(AiProxyCaptureSettings.CurrentConsentVersion);
+        declaration.Version.Should().Be("AIProxyCapture.v3");
+        declaration.TermsPackagePath.Should().Be("consents/capture.AIProxyCapture.v3.md");
         declaration.TermsSha256.Should().Be(Convert.ToHexString(SHA256.HashData(terms)));
     }
 
@@ -74,7 +84,7 @@ public sealed class DescriptorCaptureSettingsTests
 
         var lifecycle = (AiProxyAdmissionLifecycle)provider.GetRequiredService<IBoltOnLifecycle>();
 
-        lifecycle.IsCaptureActive.Should().BeFalse();
+        lifecycle.IsCaptureAvailable.Should().BeFalse();
     }
 
     private sealed class Context(AiProxyBoltOnDescriptor descriptor, Guid device, string? enabled,
@@ -87,7 +97,7 @@ public sealed class DescriptorCaptureSettingsTests
         public Guid DeviceInstallationId => device;
         public IConfiguration Configuration { get; } = new Section(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
-            [AiProxyCaptureSettings.EnabledKey] = enabled,
+            ["CaptureEnabled"] = enabled,
             ["CaptureConsentVersion"] = "AIProxyCapture.v1",
         });
         public string TierServiceName => "AceOutpostServiceExpWhertzing";

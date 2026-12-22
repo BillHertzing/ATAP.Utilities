@@ -12,6 +12,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Titanium.Web.Proxy.EventArguments;
 using Titanium.Web.Proxy.Http;
+using ATAP.Utilities.BoltOns.AIProxy.UnitTests.TestSupport;
 using Xunit;
 
 namespace ATAP.Utilities.BoltOns.AIProxy;
@@ -42,7 +43,7 @@ public sealed class AiProxyWebSocketAdapterTests
         request.Headers.AddHeader("Authorization", "synthetic-auth-marker");
         request.Headers.AddHeader("Sec-WebSocket-Protocol", "synthetic-subprotocol");
         session.HttpClient.Response.Headers.AddHeader("X-Test-Response", "synthetic-response-marker");
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.Yes);
 
         TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, "codex", Route, observer);
 
@@ -69,7 +70,7 @@ public sealed class AiProxyWebSocketAdapterTests
         Assert.Equal(7L, result.Usage!.RequestTokens);
         Assert.Equal(3L, result.Usage.ResponseTokens);
         Assert.Equal(new[] {CreatedText, CompleteText}, result.Response.Messages.Select(Encoding.UTF8.GetString).ToArray());
-        var settings = new AiProxyCaptureSettings(true, AiProxyCaptureSettings.CurrentConsentVersion, Guid.NewGuid(), true);
+        var settings = new AiProxyCaptureSettings(Guid.NewGuid());
         var mapped = AiProxyCaptureMapper.Map(result, settings, DateTimeOffset.UtcNow);
         Assert.Equal("synthetic adapter test", mapped.Prompt!.SanitizedPrompt);
         Assert.False(observer.Completed.TryRead(out _));
@@ -97,7 +98,7 @@ public sealed class AiProxyWebSocketAdapterTests
             Assert.False(request.UpgradeToWebSocket);
         }
 
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, (_, _) => allowed);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, (_, _) => allowed, TestConsent.Yes);
         TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, client, new(provider, path, trafficClass), observer);
 
         Assert.Equal(Extension, request.Headers.GetFirstHeader("Sec-WebSocket-Extensions")!.Value);
@@ -108,7 +109,7 @@ public sealed class AiProxyWebSocketAdapterTests
     [Fact]
     public void CaptureHandshakeLeavesOfferWhenObservationCapacityIsExhausted()
     {
-        var observer = new AiProxyCaptureObserver(4096, 1, 4, static (_, _) => true);
+        var observer = new AiProxyCaptureObserver(4096, 1, 4, static (_, _) => true, TestConsent.Yes);
         Assert.True(observer.Admit(CreateSession(false, 101, null), "codex", Route));
         var session = CreateSession(false, 101, Extension);
         TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, "codex", Route, observer);
@@ -126,7 +127,7 @@ public sealed class AiProxyWebSocketAdapterTests
     public void ActualSessionTapsObserveBothDirectionsWithoutChangingBorrowedBuffers(bool http2, bool compressed)
     {
         var session = CreateSession(http2, http2 ? 200 : 101, compressed ? Extension : null);
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.Yes);
 
         observer.Admit(session, "codex", Route);
         Assert.Equal(1, observer.Active);
@@ -165,7 +166,7 @@ public sealed class AiProxyWebSocketAdapterTests
     [InlineData(true, 200, "permessage-deflate")]
     public void InvalidHandshakeOrUnsupportedNegotiationNeverAttachesTaps(bool http2, int status, string? extension)
     {
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.Yes);
         var session = CreateSession(http2, status, extension);
         observer.Admit(session, "codex", Route);
         Assert.Equal(1, observer.Active);
@@ -185,7 +186,7 @@ public sealed class AiProxyWebSocketAdapterTests
     public void InactiveConsentAndCloseDiscardPendingWithoutPublishing(bool http2)
     {
         var denied = CreateSession(http2, http2 ? 200 : 101, null);
-        var inactive = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => false);
+        var inactive = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.No);
         inactive.Admit(denied, "codex", Route);
         inactive.SocketUpgrade(denied);
         Assert.Equal(0, inactive.Active);
@@ -193,7 +194,7 @@ public sealed class AiProxyWebSocketAdapterTests
         inactive.Stop();
 
         var session = CreateSession(http2, http2 ? 200 : 101, null);
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.Yes);
         observer.Admit(session, "codex", Route);
         observer.SocketUpgrade(session);
         Tap(session, true, RequestText, false);
@@ -215,7 +216,7 @@ public sealed class AiProxyWebSocketAdapterTests
     public void ActualSessionPrewarmAndRejectedBoundExchangeDoNotContaminateNextGeneration(bool http2)
     {
         var session = CreateSession(http2, http2 ? 200 : 101, null);
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.Yes);
         TitaniumAceOutpostProxyRuntime.PrepareCaptureHandshake(session, "codex", Route, observer);
         observer.SocketUpgrade(session);
         Tap(session, true, """{"type":"response.create","generate":false,"input":"synthetic-private-prewarm"}""", false);
@@ -247,7 +248,7 @@ public sealed class AiProxyWebSocketAdapterTests
         var session = CreateSession(false, 101, null);
         var logger = new WarningLogger();
         using var diagnostics = new AiProxyCaptureDiagnostics(logger, TimeProvider.System);
-        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, diagnostics: diagnostics);
+        var observer = new AiProxyCaptureObserver(4096, 2, 4, static (_, _) => true, TestConsent.Yes, diagnostics);
         observer.Admit(session, "codex", Route);
         observer.SocketUpgrade(session);
         Tap(session, true, RequestText, false);
@@ -275,7 +276,7 @@ public sealed class AiProxyWebSocketAdapterTests
         }
     }
 
-    private static SessionEventArgs CreateSession(bool http2, int status, string? extension)
+    internal static SessionEventArgs CreateSession(bool http2, int status, string? extension)
     {
         var request = new Request();
         typeof(Request).GetProperty("Method", PrivateInstance)!.SetValue(request, http2 ? "CONNECT" : "GET");
@@ -305,7 +306,7 @@ public sealed class AiProxyWebSocketAdapterTests
         return session;
     }
 
-    private static bool Attached(SessionEventArgs session)
+    internal static bool Attached(SessionEventArgs session)
     {
         bool outgoing = SessionBase.GetField("DataSent", PrivateInstance)!.GetValue(session) is not null;
         bool incoming = SessionBase.GetField("DataReceived", PrivateInstance)!.GetValue(session) is not null;
@@ -313,7 +314,7 @@ public sealed class AiProxyWebSocketAdapterTests
         return outgoing;
     }
 
-    private static void Tap(SessionEventArgs session, bool outgoing, string text, bool compressed)
+    internal static void Tap(SessionEventArgs session, bool outgoing, string text, bool compressed)
     {
         byte[] payload = Encoding.UTF8.GetBytes(text);
         if (compressed)

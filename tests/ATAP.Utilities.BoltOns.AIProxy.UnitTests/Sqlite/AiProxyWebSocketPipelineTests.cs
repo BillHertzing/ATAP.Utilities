@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using ATAP.Utilities.BoltOnFoundation;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
+using ATAP.Utilities.BoltOns.AIProxy.UnitTests.TestSupport;
 using Xunit;
 using static ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.SqliteScratch;
 
@@ -23,7 +24,7 @@ namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite;
 public sealed class AiProxyWebSocketPipelineTests
 {
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000321");
-    private static readonly AiProxyCaptureSettings Active = new(true, AiProxyCaptureSettings.CurrentConsentVersion, Device, true);
+    private static readonly AiProxyCaptureSettings Active = new(Device);
     private static readonly DateTimeOffset Start = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly ProxyRouteMatch Route = new("openai-chatgpt-websocket", "/backend-api/codex/responses", "Conversation");
     private const string FirstPrompt = "lunar basil [REDACTED:secretassignment]";
@@ -43,7 +44,7 @@ public sealed class AiProxyWebSocketPipelineTests
         var validation = await AiProxyK01StoreValidator.ValidateAsync(factory,
             Development.DevActivationFixture.Development, CancellationToken.None);
         var clock = new FixtureClock(Start.AddSeconds(30));
-        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance, clock,
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance, clock,
             validateStore: validation.ValidateCaptureConnectionAsync);
 
         // Provider session setup and an unrelated control interleaved with a truly fragmented client message.
@@ -98,7 +99,7 @@ public sealed class AiProxyWebSocketPipelineTests
 
         // The real relay builds the same canonical upload as the Commander contract; only Core's outbox is replaced.
         var outbox = new RecordingOutbox();
-        var relay = new AiProxyOutboxRelay(factory, outbox, Active, NullLogger.Instance, clock);
+        var relay = new AiProxyOutboxRelay(factory, outbox, Active, TestConsent.Yes, NullLogger.Instance, clock);
         await relay.ReconcileAsync(CancellationToken.None);
         await relay.ReconcileAsync(CancellationToken.None); // stable state, no second enqueue
         Assert.Equal(2, outbox.Batches.Count);
@@ -162,7 +163,7 @@ public sealed class AiProxyWebSocketPipelineTests
         var validation = await AiProxyK01StoreValidator.ValidateAsync(factory,
             Development.DevActivationFixture.Development, CancellationToken.None);
         var clock = new FixtureClock(Start.AddSeconds(30));
-        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance, clock,
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance, clock,
             validateStore: validation.ValidateCaptureConnectionAsync);
 
         socket.Text("""{"type":"response.create","generate":false,"input":"fixture-warm-private"}""", true, Start, fragmented: true);
@@ -191,7 +192,7 @@ public sealed class AiProxyWebSocketPipelineTests
         Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM AISupervisorResponse WHERE BodyBytes IS NOT NULL OR HeaderMetadataJson IS NOT NULL OR ProviderRequestId IS NOT NULL"));
 
         var outbox = new RecordingOutbox();
-        var relay = new AiProxyOutboxRelay(factory, outbox, Active, NullLogger.Instance, clock);
+        var relay = new AiProxyOutboxRelay(factory, outbox, Active, TestConsent.Yes, NullLogger.Instance, clock);
         await relay.ReconcileAsync(CancellationToken.None);
         await relay.ReconcileAsync(CancellationToken.None);
         var batch = Assert.Single(outbox.Batches);

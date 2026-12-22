@@ -11,12 +11,14 @@ namespace ATAP.Utilities.BoltOns.AIProxy;
 /// <summary>
 /// Drains completed observations into the private store, one transaction per exchange. Capture is optional: a failed
 /// write is counted and logged with an error type only (never prompt or body text), and forwarding carries on.
-/// The loop ends when the observer completes its channel at stop; items already queued are still written.
+/// The loop ends when the observer completes its channel at stop; items already queued are still written. This is the only
+/// reader of the queue: it discards a conversation when consent was withdrawn after that conversation started.
 /// </summary>
 internal sealed class AiProxyCaptureConsumer(
     ChannelReader<ProxyObservedConversation> completed,
     IBoltOnHostFileConnectionFactory connectionFactory,
     AiProxyCaptureSettings settings,
+    AiProxyCaptureConsent consent,
     ILogger logger,
     TimeProvider? time = null,
     Func<DbConnection, DbTransaction, CancellationToken, Task>? validateStore = null,
@@ -50,9 +52,20 @@ internal sealed class AiProxyCaptureConsumer(
     {
         try
         {
+            if (!consent.StillCovers(observed.ConsentNumber))
+            {
+                return;
+            }
+
             var unit = AiProxyCaptureMapper.Map(observed, settings, clock.GetUtcNow());
             await using var connection = await connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-            var result = await AiProxyCaptureStore.WriteAsync(connection, unit, cancellationToken, validateStore).ConfigureAwait(false);
+            var result = await AiProxyCaptureStore.WriteAsync(connection, unit, cancellationToken, validateStore,
+                () => consent.StillCovers(observed.ConsentNumber)).ConfigureAwait(false);
+            if (result == ProxyCaptureWriteResult.Withdrawn)
+            {
+                return;
+            }
+
             if (result == ProxyCaptureWriteResult.Captured)
             {
                 Interlocked.Increment(ref captured);

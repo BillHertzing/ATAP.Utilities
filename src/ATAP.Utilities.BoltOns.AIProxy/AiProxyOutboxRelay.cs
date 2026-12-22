@@ -11,11 +11,16 @@ using Microsoft.Extensions.Logging;
 
 namespace ATAP.Utilities.BoltOns.AIProxy;
 
-/// <summary>Relays durable Proxy rows to Core, and records Core's outcomes before releasing its copy.</summary>
+/// <summary>
+/// Two separate jobs over the durable Proxy rows. Clearing records Core's outcomes and lets Core delete its copies; it
+/// always runs, also without consent and for rows captured under earlier terms. Handing over gives rows to Core and needs
+/// consent to the current terms, asked directly before each row. Each job reads its own batch, so neither blocks the other.
+/// </summary>
 internal sealed class AiProxyOutboxRelay(
     IBoltOnHostFileConnectionFactory connections,
     IBoltOnUploadOutbox outbox,
     AiProxyCaptureSettings capture,
+    AiProxyCaptureConsent consent,
     ILogger logger,
     TimeProvider clock)
 {
@@ -24,6 +29,7 @@ internal sealed class AiProxyOutboxRelay(
     private const string EnqueueRefused = "EnqueueRefused";
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan FaultDelay = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan HeldDelay = TimeSpan.FromHours(1);
 
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -45,26 +51,42 @@ internal sealed class AiProxyOutboxRelay(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Committed capture rows remain available at the next consented activation.
+            // Committed capture rows remain available for the next activation.
         }
     }
 
     internal async Task ReconcileAsync(CancellationToken cancellationToken)
     {
-        if (!capture.IsActive)
+        if (!capture.IsAvailable)
         {
             return;
         }
 
         var now = clock.GetUtcNow();
         await using var db = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
-        var rows = await ReadDueAsync(db, now, cancellationToken).ConfigureAwait(false);
-        foreach (var row in rows)
+        await ForEachDueAsync(db, ClearingFilter, ClearRowAsync, now, cancellationToken).ConfigureAwait(false);
+        if (consent.IsAccepted())
+        {
+            await ForEachDueAsync(db, HandOverFilter, HandOverRowAsync, now, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // A row with a payload hash may have a copy in Core, even when its state still says NotEnqueued: AI Proxy can stop
+    // between Core's commit and its own update. A row without a hash was never given to Core.
+    private const string ClearingFilter = "AND u.PayloadSha256 IS NOT NULL";
+    private const string HandOverFilter =
+        "AND e.ConsentVersion = $consent AND u.StateCode NOT IN ('Acknowledged', 'RefusedFinal')";
+
+    private async Task ForEachDueAsync(DbConnection db, string filter,
+        Func<DbConnection, ReleaseRow, DateTimeOffset, CancellationToken, Task> action, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        foreach (var row in await ReadDueAsync(db, filter, now, cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                await ReconcileRowAsync(db, row, now, cancellationToken).ConfigureAwait(false);
+                await action(db, row, now, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested)
             {
@@ -74,13 +96,14 @@ internal sealed class AiProxyOutboxRelay(
         }
     }
 
-    private async Task<List<ReleaseRow>> ReadDueAsync(DbConnection db, DateTimeOffset now, CancellationToken token)
+    private async Task<List<ReleaseRow>> ReadDueAsync(DbConnection db, string filter, DateTimeOffset now,
+        CancellationToken token)
     {
-        using var read = Command(db, """
-            SELECT u.ExchangeId, u.IdempotencyKey, u.StateCode, u.PayloadSha256
+        using var read = Command(db, $"""
+            SELECT u.ExchangeId, u.IdempotencyKey, u.StateCode, u.PayloadSha256, e.ConsentVersion
             FROM main.AISupervisorUpload u
             JOIN main.AISupervisorExchange e ON e.ExchangeId = u.ExchangeId AND e.IdempotencyKey = u.IdempotencyKey
-            WHERE e.DeviceInstallationId = $device AND e.ConsentVersion = $consent
+            WHERE e.DeviceInstallationId = $device {filter}
               AND u.ExchangeId <> '00000000-0000-0000-0000-000000000000'
               AND u.IdempotencyKey <> '00000000-0000-0000-0000-000000000000'
               AND u.ReleasedAtUtc IS NULL AND u.StateCode <> 'EnqueueRefused'
@@ -88,7 +111,7 @@ internal sealed class AiProxyOutboxRelay(
             ORDER BY coalesce(u.NextAttemptAtUtc, u.CreatedAtUtc), u.ExchangeId
             LIMIT $limit
             """,
-            ("$device", capture.DeviceInstallationId.ToString("D")), ("$consent", capture.ConsentVersion),
+            ("$device", capture.DeviceInstallationId.ToString("D")), ("$consent", AiProxyCaptureSettings.CurrentConsentVersion),
             ("$now", Timestamp(now)), ("$limit", BatchSize));
         var rows = new List<ReleaseRow>(BatchSize);
         await using var reader = await read.ExecuteReaderAsync(token).ConfigureAwait(false);
@@ -98,13 +121,14 @@ internal sealed class AiProxyOutboxRelay(
                 Guid.TryParseExact(reader.GetString(1), "D", out var key) && key != Guid.Empty)
             {
                 rows.Add(new(rowId, key, reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetFieldValue<byte[]>(3)));
+                    reader.IsDBNull(3) ? null : reader.GetFieldValue<byte[]>(3),
+                    reader.GetString(4) == AiProxyCaptureSettings.CurrentConsentVersion));
             }
         }
         return rows;
     }
 
-    private async Task ReconcileRowAsync(DbConnection db, ReleaseRow row, DateTimeOffset now, CancellationToken token)
+    private async Task ClearRowAsync(DbConnection db, ReleaseRow row, DateTimeOffset now, CancellationToken token)
     {
         if (row.State is "Acknowledged" or "RefusedFinal")
         {
@@ -112,14 +136,32 @@ internal sealed class AiProxyOutboxRelay(
             return;
         }
 
-        if (row.State != NotEnqueued && row.Digest is not null)
+        // A row Core does not have stays due when it may be handed over; that job follows at once. Otherwise it is held.
+        if (!await RecordCoreStatusAsync(db, row, now, token).ConfigureAwait(false) &&
+            !(row.HasCurrentTerms && consent.IsAccepted()))
         {
-            var status = MatchingStatus(await outbox.GetStatusAsync([row.Key], token).ConfigureAwait(false), row.Key);
-            if (status.State != BoltOnUploadState.NotFound)
-            {
-                await RecordStatusAsync(db, row, status, now, token).ConfigureAwait(false);
-                return;
-            }
+            await DeferAsync(db, row, now + HeldDelay, token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> RecordCoreStatusAsync(DbConnection db, ReleaseRow row, DateTimeOffset now, CancellationToken token)
+    {
+        var status = MatchingStatus(await outbox.GetStatusAsync([row.Key], token).ConfigureAwait(false), row.Key);
+        if (status.State == BoltOnUploadState.NotFound)
+        {
+            return false;
+        }
+
+        await RecordStatusAsync(db, row, status, now, token).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task HandOverRowAsync(DbConnection db, ReleaseRow row, DateTimeOffset now, CancellationToken token)
+    {
+        // Core is asked before the payload is rebuilt or compared, so a copy it already has is always cleared.
+        if (row.Digest is not null && await RecordCoreStatusAsync(db, row, now, token).ConfigureAwait(false))
+        {
+            return;
         }
 
         // Protect retry identity across a crash between Core's durable commit and the private state update.
@@ -154,6 +196,11 @@ internal sealed class AiProxyOutboxRelay(
 
         row = row with { Digest = item.PayloadSha256 };
         token.ThrowIfCancellationRequested();
+        if (!consent.IsAccepted())
+        {
+            return;
+        }
+
         var result = await outbox.EnqueueAsync(new BoltOnUploadBatch(item.StreamCode, item.PayloadSchemaVersion,
             item.RowId, item.IdempotencyKey, item.Payload, item.PayloadSha256), token).ConfigureAwait(false);
         switch (result.Outcome)
@@ -276,5 +323,5 @@ internal sealed class AiProxyOutboxRelay(
         return command;
     }
 
-    private sealed record ReleaseRow(Guid Id, Guid Key, string State, byte[]? Digest);
+    private sealed record ReleaseRow(Guid Id, Guid Key, string State, byte[]? Digest, bool HasCurrentTerms);
 }

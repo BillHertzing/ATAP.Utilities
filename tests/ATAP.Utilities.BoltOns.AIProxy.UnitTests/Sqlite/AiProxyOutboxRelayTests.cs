@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using ATAP.Utilities.BoltOnFoundation;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using ATAP.Utilities.BoltOns.AIProxy.UnitTests.TestSupport;
 using Xunit;
 using static ATAP.Utilities.BoltOns.AIProxy.UnitTests.Sqlite.SqliteScratch;
 
@@ -21,7 +22,7 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
     private const string FileName = "OutboxRelay.sqlite";
     private static readonly DateTimeOffset Now = new(2026, 12, 15, 16, 0, 0, TimeSpan.Zero);
     private static readonly Guid Device = Guid.Parse("10000000-0000-0000-0000-000000000250");
-    private static readonly AiProxyCaptureSettings Active = new(true, AiProxyCaptureSettings.CurrentConsentVersion, Device, true);
+    private static readonly AiProxyCaptureSettings Active = new(Device);
     private readonly SqliteScratch scratch = new();
     private readonly FixtureTimeProvider time = new();
 
@@ -109,7 +110,7 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
     }
 
     [Fact]
-    public async Task CanceledAfterCoreCommit_RestartUsesTheSameKeyAndBytes()
+    public async Task CanceledAfterCoreCommit_RestartFindsCoresCopyInsteadOfHandingOverAgain()
     {
         using var stop = new CancellationTokenSource();
         var host = new FixtureOutbox { AfterFirstCommit = stop.Cancel };
@@ -123,9 +124,7 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
         Read("SELECT length(PayloadSha256) FROM AISupervisorUpload").Should().Be(32L);
         await NewRelay(factory, host).ReconcileAsync(default);
 
-        host.Batches.Should().HaveCount(2);
-        host.Batches[1].IdempotencyKey.Should().Be(host.Batches[0].IdempotencyKey);
-        host.Batches[1].Payload.ToArray().Should().Equal(host.Batches[0].Payload.ToArray());
+        host.Batches.Should().ContainSingle("Core is asked first, and it already has the copy");
         var providerAttemptId = Guid.Parse(Assert.IsType<string>(Read("SELECT AttemptId FROM AISupervisorAttempt")));
         foreach (var batch in host.Batches)
         {
@@ -162,6 +161,8 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
 
         Read("SELECT StateCode FROM AISupervisorUpload").Should().Be("RefusedRetryable");
         host.Batches.Should().HaveCount(2);
+        host.Batches[1].IdempotencyKey.Should().Be(host.Batches[0].IdempotencyKey);
+        host.Batches[1].Payload.ToArray().Should().Equal(host.Batches[0].Payload.ToArray());
         host.ReleaseCalls.Should().Be(0);
     }
 
@@ -181,7 +182,7 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
         }
         await NewRelay(factory, host).ReconcileAsync(default);
         await CaptureAsync(factory);
-        await new AiProxyOutboxRelay(factory, host, Active with { ConsentAccepted = false }, NullLogger.Instance, time)
+        await new AiProxyOutboxRelay(factory, host, Active, TestConsent.No, NullLogger.Instance, time)
             .ReconcileAsync(default);
 
         host.Batches.Should().BeEmpty();
@@ -255,12 +256,12 @@ public sealed class AiProxyOutboxRelayTests : IDisposable
     }
 
     private AiProxyOutboxRelay NewRelay(ScratchFactory factory, FixtureOutbox host) =>
-        new(factory, host, Active, NullLogger.Instance, time);
+        new(factory, host, Active, TestConsent.Yes, NullLogger.Instance, time);
 
     private async Task CaptureAsync(ScratchFactory factory)
     {
         var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
-        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, NullLogger.Instance, time);
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance, time);
         await channel.Writer.WriteAsync(Observation());
         channel.Writer.Complete();
         await consumer.RunAsync(default);

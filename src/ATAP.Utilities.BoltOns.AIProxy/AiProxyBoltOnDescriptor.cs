@@ -66,13 +66,14 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
             if (provider.GetRequiredService<IAceOutpostProxyTrustAdmission>() is not AceOutpostProxyProductionTrust heldTrust)
                 throw new InvalidOperationException("AI Proxy requires the Core-issued trust route.");
 
+            var context = provider.GetRequiredService<IBoltOnContext>();
             return new AiProxyAdmissionLifecycle(heldTrust,
                 provider.GetRequiredService<IBoltOnHostFileConnectionFactory>(),
                 provider.GetRequiredService<AceOutpostProxyOptions>(),
                 provider.GetRequiredService<AceOutpostProxyRoutePolicy>(),
                 provider.GetRequiredService<ILogger<AiProxyAdmissionLifecycle>>(),
                 Version, provider.GetRequiredService<AiProxyHostedTier>(),
-                CaptureSettings(provider.GetRequiredService<IBoltOnContext>()),
+                new AiProxyCaptureSettings(context.DeviceInstallationId), AiProxyCaptureConsent.For(context),
                 provider.GetService<IBoltOnUploadOutbox>(), clock);
         });
     }
@@ -111,21 +112,6 @@ public sealed class AiProxyBoltOnDescriptor : IBoltOnDescriptor
             System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(digest.AsSpan(index * 4))
                 .ToString(CultureInfo.InvariantCulture));
         return new AiProxyHostedTier(tier.Item1, port, "S-1-5-80-" + string.Join('-', components));
-    }
-
-    /// <summary>Enables capture only with BoltOn opt-in and Core acceptance of the declared terms.</summary>
-    internal static AiProxyCaptureSettings CaptureSettings(IBoltOnContext? context)
-    {
-        if (context is null)
-        {
-            return AiProxyCaptureSettings.Disabled;
-        }
-
-        var enabled = bool.TryParse(context.Configuration[AiProxyCaptureSettings.EnabledKey], out var value) && value;
-        var accepted = enabled && context.DeviceInstallationId != Guid.Empty &&
-            context.Consents.IsAccepted(AiProxyCaptureSettings.ConsentId);
-        return new AiProxyCaptureSettings(enabled, AiProxyCaptureSettings.CurrentConsentVersion,
-            context.DeviceInstallationId, accepted);
     }
 }
 

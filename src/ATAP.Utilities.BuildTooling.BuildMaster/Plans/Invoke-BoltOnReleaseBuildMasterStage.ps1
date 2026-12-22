@@ -42,7 +42,16 @@ param(
 
 function Get-BoltOnReleaseCaptureTerms {
   param([string]$ProductId, [string]$ReleaseVersion)
-  if ($ProductId -ceq 'ATAP.Utilities.BoltOns.AIProxy' -and $ReleaseVersion -cin '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18', '0.1.19', '0.1.20', '0.1.21', '0.1.22', '0.1.23', '0.1.24') {
+  if ($ProductId -cne 'ATAP.Utilities.BoltOns.AIProxy') { return }
+  # The terms and their hash change together with the text that the release packs.
+  if ($ReleaseVersion -ceq '0.1.24') {
+    [ordered]@{
+      consentId = 'capture'
+      version = 'AIProxyCapture.v3'
+      termsPackagePath = 'consents/capture.AIProxyCapture.v3.md'
+      termsSha256 = 'A51B433AFAD396FE8201CD00058C8B3D8AE743BB0C2C4D864D9EC5A34BDAC66B'
+    }
+  } elseif ($ReleaseVersion -cin '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.1.18', '0.1.19', '0.1.20', '0.1.21', '0.1.22', '0.1.23') {
     [ordered]@{
       consentId = 'capture'
       version = 'AIProxyCapture.v2'

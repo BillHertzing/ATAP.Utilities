@@ -36,7 +36,7 @@ public sealed class HostedAiProxyEligibilityTests
         Assert.Equal(1, fixture.BorrowCountAtEffects);
         Assert.True(fixture.BorrowToken.CanBeCanceled);
         Assert.Equal(fixture.BorrowToken, fixture.EffectsToken);
-        Assert.False(lifecycle.IsCaptureActive);
+        Assert.False(lifecycle.IsCaptureAvailable);
         Assert.Equal(50057, provider.GetRequiredService<AceOutpostProxyOptions>().Port);
         Assert.Equal(0, fixture.ReadyCount);
     }
@@ -474,7 +474,7 @@ internal sealed class DevActivationFixture(Func<int> countCompletedOpens, TimePr
         context.SetupGet(value => value.Configuration).Returns(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                [AiProxyCaptureSettings.EnabledKey] = "true",
+                ["CaptureEnabled"] = "true",
             }).Build());
         context.SetupGet(value => value.BoltOnSettings).Returns(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Port"] = selection.Port }).Build());

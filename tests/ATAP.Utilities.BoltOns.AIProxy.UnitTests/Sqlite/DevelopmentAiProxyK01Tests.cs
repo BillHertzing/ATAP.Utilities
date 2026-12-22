@@ -224,7 +224,7 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         Assert.Equal(0, fixture.BorrowCount);
         Assert.Equal(0, fixture.InertEffectsCount);
         Assert.Equal(0, fixture.ReadyCount);
-        Assert.False(lifecycle.IsCaptureActive);
+        Assert.False(lifecycle.IsCaptureAvailable);
         Assert.Equal(1, factory.OpenCount);
         Assert.Equal(before, File.ReadAllBytes(path));
     }
@@ -291,7 +291,7 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task StartAsync_ValidStorePrecedesFakeTrustAndMutableCaptureRemainsOff()
+    public async Task StartAsync_ValidStorePrecedesFakeTrustAndCaptureNeedsAnOutbox()
     {
         var factory = new ReadOnlyStoreFactory(await CreateStoreAsync());
         var fixture = new DevActivationFixture(() => factory.OpenCount);
@@ -306,7 +306,7 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         Assert.Equal(1, fixture.BorrowCountAtEffects);
         Assert.Equal(0, fixture.ReadyCount);
         Assert.Equal(50057, provider.GetRequiredService<AceOutpostProxyOptions>().Port);
-        Assert.False(lifecycle.IsCaptureActive);
+        Assert.False(lifecycle.IsCaptureAvailable);
         Assert.Equal(1, factory.OpenCount);
     }
 
@@ -331,7 +331,7 @@ public sealed class DevelopmentAiProxyK01Tests(ITestOutputHelper output)
         var context = new Mock<IBoltOnContext>();
         var productConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [AiProxyCaptureSettings.EnabledKey] = "true",
+            ["CaptureEnabled"] = "true",
         }).Build();
         var hostSettings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {

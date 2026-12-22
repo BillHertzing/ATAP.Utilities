@@ -8,14 +8,21 @@ for the folder's purpose and scope.
 ## Canonical ATAPUtilities Source Layout
 
 `Database/Flyway/` is the single source root for the unbuilt
-`ATAPUtilities.Database` `0.1.6` candidate. `version.json` supplies package
-metadata; `SQL/` contains immutable V00010/V00030/V00040/V00050 plus the
-Task 15.185.b V00060 Ace gather-content increment and V00070 AISupervisor
-telemetry/read increment; and `Data/` contains the
-eleven approved CSV inputs. The superseded pre-adoption V3 sequence and
+`ATAPUtilities.Database` candidate. The package version is the `version`
+field of [version.json](../Flyway/version.json), not repeated here.
+`version.json` supplies package
+metadata; `SQL/` tracked files are V00010, V00020, V00030 and V00031 through
+V00056 (29 migrations, V6 phase), with no tracked V00060 or V00070 file; and `Data/` holds no tracked
+seed CSV; the allowlist lists none. The superseded pre-adoption V3 sequence and
 older lineages are preserved under `Archive/` and are excluded from the Flyway
 location. Publication, promotion, installation, and deployment remain behind
 their later human gates.
+
+## V6 Documentation
+
+- [Flyway/ReleaseNotes.md](../Flyway/ReleaseNotes.md) — release notes for each database package version, including entries for the V6 migrations.
+- [V00041-FirstUser-AceCommander-Runbook.md](V00041-FirstUser-AceCommander-Runbook.md) — draft runbook for the first user, the AceCommander service and the first password on a tier database after the V00041 package is applied. Each step runs separately under that tier's approval.
+- [Verify/V6/](../Verify/V6/) — the 19 verification, test and seed files for the V6 migrations (V00034 through V00056). Migration list and file names are in [Database/Index.md](../Index.md).
 
 ## Database Pipeline — Cross-Cutting References (in `SolutionDocumentation/`)
 
@@ -48,10 +55,11 @@ to the authoritative `SolutionDocumentation/` documents instead.
 
 ### Sprint provenance and steps
 
-- [`_Planning/TASKS_V4.md` §Stream V4-E](../../../_Planning/TASKS_V4.md)
-  — Sprint 0007 provenance for the database pipeline (tasks V4-E01
-  through V4-E18). Read for ordering and acceptance criteria; this
-  folder only documents the implementation result.
+- Sprint 0007 provenance for the database pipeline (tasks V4-E01
+  through V4-E18), stream V4-E. The `_Planning` board file this cited is
+  not at the planning root in this worktree, so no link is given. Read
+  for ordering and acceptance criteria; this folder only documents the
+  implementation result.
 
 ### Consumer resolution and compatibility
 

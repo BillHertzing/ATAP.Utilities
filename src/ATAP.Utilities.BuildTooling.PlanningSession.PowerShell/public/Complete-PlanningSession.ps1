@@ -137,11 +137,10 @@
         $content = Get-Content $FilePath -Raw
         $pattern = "(?ms)(## $([regex]::Escape($ScId))\r?\n(?:.*?\r?\n)*?)(- \*\*Status\*\*: \w+)"
         if ($content -match $pattern) {
-          $newContent = $content -replace $pattern, "`$1- **Status**: $NewStatus"
-          if ($ExtraField -and $ExtraValue) {
-            $newContent = $newContent -replace "(- \*\*Status\*\*: $NewStatus)",
-            "`$1`n- **$ExtraField**: $ExtraValue"
-          }
+          # Add the extra field in the same replacement, so that it reaches this item only.
+          $newLines = "- **Status**: $NewStatus"
+          if ($ExtraField -and $ExtraValue) { $newLines += "`n- **$ExtraField**: $ExtraValue" }
+          $newContent = $content -replace $pattern, "`$1$($newLines.Replace('$', '$$'))"
           if ($PSCmdlet.ShouldProcess($FilePath, "Update $ScId Status → $NewStatus")) {
             Set-Content -Path $FilePath -Value $newContent -Encoding UTF8
           }

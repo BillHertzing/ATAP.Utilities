@@ -971,6 +971,69 @@ Describe 'Tier apply missing db\seeds' -Tag 'Unit' {
     }
 }
 
+Describe 'Tier apply restores backup access' -Tag 'Unit' {
+    BeforeAll {
+        function New-DatabasePreMigrationSnapshot { param($DBConnectionStringSecretName, $Application, $DatabaseName, $RepositoryRoot) }
+        function Set-DatabaseBackupPrincipal { [CmdletBinding(SupportsShouldProcess)] param($DBConnectionStringSecretName, $DatabaseName) }
+        $script:applyBackupAccess = {
+            param([string]$Tier, [string]$Application, [switch]$WhatIf)
+            Invoke-DatabasePackageTierApply -NupkgPath $script:accessNupkg -Application $Application -DatabasePackageId "$Application.Database" `
+                -PackageVersion fixture -Tier $Tier -ConnectionStringSecretName Test.Secret -Confirm:$false -WhatIf:$WhatIf
+        }
+    }
+
+    BeforeEach {
+        $SourcePath = $TestDrive
+        $script:accessApply = Join-Path $TestDrive ("access-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:accessApply 'db\seeds') -Force | Out-Null
+        $script:accessNupkg = Join-Path $TestDrive 'Access.Database.0.1.0.nupkg'
+        Set-Content -LiteralPath $script:accessNupkg -Value 'expansion is mocked'
+        $script:accessOrder = [Collections.Generic.List[string]]::new()
+        Mock Write-PSFMessage {}
+        Mock Remove-Item {}
+        Mock Expand-DatabaseChangePackage { $script:accessApply }
+        Mock Get-DatabasePackageManifest { [pscustomobject]@{ files = @() } }
+        Mock New-DatabasePreMigrationSnapshot { $script:accessOrder.Add('Snapshot'); [pscustomobject]@{ SnapshotPath = 'x.bak' } }
+        Mock Set-DatabaseBackupPrincipal { $script:accessOrder.Add('BackupAccess'); [pscustomobject]@{ Status = 'Granted' } }
+        Mock Invoke-Flyway { $script:accessOrder.Add('Flyway'); [pscustomobject]@{ Success = $true } }
+    }
+
+    It 'restores it for Production after the snapshot and before Flyway' {
+        (& $script:applyBackupAccess -Tier Production -Application ATAPUtilities).Applied | Should -BeTrue
+        $script:accessOrder -join '|' | Should -BeExactly 'Snapshot|BackupAccess|Flyway'
+        Should -Invoke Set-DatabaseBackupPrincipal -Times 1 -Exactly -ParameterFilter {
+            $DBConnectionStringSecretName -ceq 'Test.Secret' -and $DatabaseName -ceq 'ATAPUtilities'
+        }
+    }
+
+    It 'stops before Flyway when it cannot be restored' {
+        Mock Set-DatabaseBackupPrincipal { throw 'grant refused' }
+        { & $script:applyBackupAccess -Tier Production -Application ATAPUtilities } | Should -Throw '*grant refused*'
+        Should -Invoke Invoke-Flyway -Times 0 -Exactly
+    }
+
+    It 'is not called for <Tier> <Application>' -ForEach @(
+        @{ Tier = 'Experimental'; Application = 'ATAPUtilities' }
+        @{ Tier = 'Integration'; Application = 'ATAPUtilities' }
+        @{ Tier = 'QA'; Application = 'ATAPUtilities' }
+        @{ Tier = 'Production'; Application = 'Other' }
+    ) {
+        (& $script:applyBackupAccess -Tier $Tier -Application $Application).Applied | Should -BeTrue
+        Should -Invoke Set-DatabaseBackupPrincipal -Times 0 -Exactly
+    }
+
+    It 'changes nothing under WhatIf' {
+        & $script:applyBackupAccess -Tier Production -Application ATAPUtilities -WhatIf | Out-Null
+        $script:accessOrder | Should -HaveCount 0
+    }
+
+    It 'loads the function and the role helper from the source tree' {
+        foreach ($name in 'Set-DatabaseBackupPrincipal', 'Set-SqlDatabaseRoleMembership') {
+            $script:RunnerText | Should -Match "'$name'\s*=\s*'$name\.ps1'"
+        }
+    }
+}
+
 Describe 'Stage apply internal binding bridge (580)' -Tag 'Unit' {
     BeforeEach {
         $script:bridge580 = $null

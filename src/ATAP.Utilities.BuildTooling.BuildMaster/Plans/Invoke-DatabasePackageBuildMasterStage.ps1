@@ -1121,6 +1121,20 @@ function Invoke-DatabasePackageTierApply {
         }
       }
 
+      # The scheduled backups run as another account, whose access is lost whenever the
+      # Production database is recreated. Restore it before any schema change, so a failure
+      # here leaves the database as it was. This gives that account db_backupoperator only;
+      # the deployment account's own access is still only audited, never granted.
+      if ($Tier -ceq 'Production' -and $applicationName -ceq 'ATAPUtilities' -and
+        $PSCmdlet.ShouldProcess("$applicationName ($Tier)", 'Set-DatabaseBackupPrincipal')) {
+        $backupPrincipal = Set-DatabaseBackupPrincipal `
+          -DBConnectionStringSecretName $ConnectionStringSecretName `
+          -DatabaseName $applicationName `
+          -Confirm:$false
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+          -Message "Backup access for '$applicationName' tier '$Tier': $($backupPrincipal.Status)."
+      }
+
       $flywayParameters = @{
         DatabaseName                 = $applicationName
         Environment                  = $environment
@@ -1393,6 +1407,8 @@ function Invoke-DatabasePackageBuildMasterStage {
       'Get-SqlServiceLoginGrantTarget' = 'Get-SqlServiceLoginGrantTarget.ps1'
       'Get-FlywaySchemaVersion'        = 'Get-FlywaySchemaVersion.ps1'
       'New-DatabasePreMigrationSnapshot' = 'New-DatabasePreMigrationSnapshot.ps1'
+      'Set-SqlDatabaseRoleMembership'  = 'Set-SqlDatabaseRoleMembership.ps1'
+      'Set-DatabaseBackupPrincipal'    = 'Set-DatabaseBackupPrincipal.ps1'
       'Invoke-FlywayRehearsal'         = 'Invoke-FlywayRehearsal.ps1'
       'Invoke-Flyway'                  = 'Invoke-Flyway.ps1'
     }

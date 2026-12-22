@@ -82,6 +82,11 @@ function Install-ProductionDatabaseBackupScheduledTasks {
   not running. Only the command changes: the schedule, account and settings are kept. The
   task definitions are saved before and after.
 
+  Before anything changes, the schedule, account and settings of each task are also compared
+  with the newest definition saved in -RecordDirectory by an earlier update. A difference
+  stops the run, so repeating a failed update cannot hide a bad result. Always use the same
+  folder. A warning is given for a task that is disabled or has a disabled schedule.
+
   .PARAMETER ModuleVersion
   Exact installed module version the tasks import. Defaults to the version of the module
   that contains this function.
@@ -108,7 +113,8 @@ function Install-ProductionDatabaseBackupScheduledTasks {
 
   .PARAMETER RecordDirectory
   Folder for the saved task definitions. Required with -UpdateExisting. The definitions
-  hold no password.
+  hold no password. Use the same folder every time. A task that already has the wanted
+  command but no saved definition here is reported as CurrentNotCompared, not AlreadyCurrent.
 
   .EXAMPLE
   Install-ProductionDatabaseBackupScheduledTasks -Confirm
@@ -189,10 +195,13 @@ function Install-ProductionDatabaseBackupScheduledTasks {
       }
       [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches.Text)).Replace("`r`n", "`n").Trim()
     }
-    # Everything in a task definition except the command text, for comparing before and after.
-    $readTaskRemainder = {
-      param([xml] $Definition)
-      @($Definition.Task.Principals.OuterXml, $Definition.Task.Settings.OuterXml, $Definition.Task.Triggers.OuterXml, $Definition.Task.Actions.Exec.Command) -join "`n"
+    # Names what differs between two task definitions, apart from the command text.
+    $findTaskDifferences = {
+      param([xml] $Reference, [xml] $Definition)
+      if ([string]$Reference.Task.Triggers.OuterXml -cne [string]$Definition.Task.Triggers.OuterXml) { 'schedule' }
+      if ([string]$Reference.Task.Settings.OuterXml -cne [string]$Definition.Task.Settings.OuterXml) { 'settings' }
+      if ([string]$Reference.Task.Principals.OuterXml -cne [string]$Definition.Task.Principals.OuterXml) { 'account' }
+      if ([string]$Reference.Task.Actions.Exec.Command -cne [string]$Definition.Task.Actions.Exec.Command) { 'program' }
     }
   }
 
@@ -235,13 +244,35 @@ function Install-ProductionDatabaseBackupScheduledTasks {
           if ($currentText -cne $wantedText -and $currentText -cne $expectedText) {
             throw "Scheduled task '$($definition.Name)' does not contain the command expected for the stated current version. Nothing was changed."
           }
-          @{ Definition = $definition; Before = $before; WantedText = $wantedText; IsCurrent = ($currentText -ceq $wantedText) }
+          $xml = [xml]$before
+          $disabledTrigger = @($xml.Task.Triggers.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.Enabled -eq 'false' })
+          $enabled = $xml.Task.Settings.Enabled -ne 'false' -and $disabledTrigger.Count -eq 0
+          if (-not $enabled) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Scheduled task '$($definition.Name)' or its schedule is disabled, so it takes no backups. This function does not enable it."
+          }
+          # An earlier update may have left a wrong schedule. Its saved definition shows what the task should be.
+          $savedFile = Get-ChildItem -LiteralPath $RecordDirectory -Filter "$($definition.Name)-Before-*.xml" -File -ErrorAction SilentlyContinue |
+            Sort-Object Name | Select-Object -Last 1
+          if ($savedFile) {
+            $differences = @(& $findTaskDifferences (Get-Content -LiteralPath $savedFile.FullName -Raw) $before)
+            if ($differences) {
+              throw "Scheduled task '$($definition.Name)' differs from '$($savedFile.FullName)', saved before an earlier update, in: $($differences -join ', '). Nothing was changed. Correct the task, or, if the difference is intended, use a new record folder."
+            }
+          }
+          $isCurrent = $currentText -ceq $wantedText
+          if ($isCurrent -and -not $savedFile) {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Scheduled task '$($definition.Name)' already has the wanted command, but '$RecordDirectory' holds no earlier definition, so its schedule, settings and account were not compared."
+          }
+          @{
+            Definition = $definition; Before = $before; WantedText = $wantedText; IsCurrent = $isCurrent; Enabled = $enabled
+            Status = if (-not $isCurrent) { 'WhatIf' } elseif ($savedFile) { 'AlreadyCurrent' } else { 'CurrentNotCompared' }
+          }
         })
       $pending = @($updates | Where-Object { -not $_.IsCurrent })
       $approved = $pending.Count -gt 0 -and $PSCmdlet.ShouldProcess("$taskPath ($($pending.Definition.Name -join ', '))", "Change the module version to: $versionRule")
       if (-not $approved) {
         return $updates | ForEach-Object {
-          [pscustomobject]@{ TaskName = $_.Definition.Name; TaskPath = $taskPath; BackupType = $_.Definition.Type; ModuleVersion = $versionRule; Status = if ($_.IsCurrent) { 'AlreadyCurrent' } else { 'WhatIf' } }
+          [pscustomobject]@{ TaskName = $_.Definition.Name; TaskPath = $taskPath; BackupType = $_.Definition.Type; ModuleVersion = $versionRule; Enabled = $_.Enabled; Status = $_.Status }
         }
       }
     }
@@ -271,10 +302,10 @@ function Install-ProductionDatabaseBackupScheduledTasks {
 
     if ($UpdateExisting) {
       $null = New-Item -ItemType Directory -Path $RecordDirectory -Force
-      $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+      $stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
       foreach ($update in $updates) {
         $name = $update.Definition.Name
-        $status = 'AlreadyCurrent'
+        $status = $update.Status
         if (-not $update.IsCurrent) {
           Set-Content -LiteralPath (Join-Path $RecordDirectory "$name-Before-$stamp.xml") -Value $update.Before -Encoding utf8
           # Register the same definition with only the command text replaced.
@@ -284,13 +315,15 @@ function Install-ProductionDatabaseBackupScheduledTasks {
 
           $after = [string](Export-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop)
           Set-Content -LiteralPath (Join-Path $RecordDirectory "$name-After-$stamp.xml") -Value $after -Encoding utf8
-          if ((& $readTaskCommand $name $after) -cne $update.WantedText -or (& $readTaskRemainder $after) -cne (& $readTaskRemainder $update.Before)) {
-            throw "Scheduled task '$name' is not as expected after the update. Compare the Before and After files in '$RecordDirectory'."
+          $differences = @(& $findTaskDifferences $update.Before $after)
+          if ((& $readTaskCommand $name $after) -cne $update.WantedText) { $differences += 'command' }
+          if ($differences) {
+            throw "Scheduled task '$name' is not as expected after the update. It differs in: $($differences -join ', '). Compare the Before and After files in '$RecordDirectory'."
           }
           $status = 'Updated'
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Updated $name to module version: $versionRule."
         }
-        [pscustomobject]@{ TaskName = $name; TaskPath = $taskPath; BackupType = $update.Definition.Type; ModuleVersion = $versionRule; Status = $status }
+        [pscustomobject]@{ TaskName = $name; TaskPath = $taskPath; BackupType = $update.Definition.Type; ModuleVersion = $versionRule; Enabled = $update.Enabled; Status = $status }
       }
       $taskPassword = $null
       $credentialRecord = $null

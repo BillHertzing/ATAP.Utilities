@@ -141,18 +141,75 @@ Describe 'Install-ProductionDatabaseBackupScheduledTasks versions and update' -T
     Should -Invoke Get-SecretATAP -Times 0 -Exactly
   }
 
-  It 'can be repeated after stopping half way' {
-    $script:tasks[$script:names[0]] = Get-TaskXml (Get-ProductionDatabaseBackupTaskCommand -BackupType Full -ModuleVersion '0.1.29')
+  It 'can be repeated after the second task could not be registered' {
+    Mock Register-ScheduledTask { throw 'access denied' } -ParameterFilter { $TaskName -eq $script:names[1] }
+    { Install-ProductionDatabaseBackupScheduledTasks @script:update } | Should -Throw '*access denied*'
+    Mock Register-ScheduledTask { $script:tasks["$TaskName"] = $Xml } -ParameterFilter { $TaskName -eq $script:names[1] }
     @(Install-ProductionDatabaseBackupScheduledTasks @script:update).Status | Should -Be @('AlreadyCurrent', 'Updated')
     @(Install-ProductionDatabaseBackupScheduledTasks @script:update).Status | Should -Be @('AlreadyCurrent', 'AlreadyCurrent')
-    Should -Invoke Register-ScheduledTask -Times 1 -Exactly
   }
 
-  It 'reports a schedule that changed during the update' {
-    $script:afterRegister = { param($xml) $xml.Replace('T01:20:00', 'T02:20:00') }
-    { Install-ProductionDatabaseBackupScheduledTasks @script:update } | Should -Throw '*not as expected after the update*'
+  Context 'when an update leaves a wrong <Part>' -ForEach @(
+    @{ Part = 'schedule'; Break = { param($xml) $xml.Replace('T01:20:00', 'T02:20:00') } }
+    @{ Part = 'settings'; Break = { param($xml) $xml.Replace('<StartWhenAvailable>true', '<StartWhenAvailable>false') } }
+    @{ Part = 'account'; Break = { param($xml) $xml.Replace('S-1-5-21-1', 'S-1-5-21-2') } }
+  ) {
+    BeforeEach {
+      $script:afterRegister = $Break
+      { Install-ProductionDatabaseBackupScheduledTasks @script:update } | Should -Throw '*not as expected after the update*'
+      $script:afterRegister = { param($xml) $xml }
+      $script:bad = $script:tasks[$script:names[0]]
+    }
+
+    It 'refuses the rerun and changes nothing' {
+      { Install-ProductionDatabaseBackupScheduledTasks @script:update } | Should -Throw "*$($script:names[0])*differs from*in: $Part.*"
+      Should -Invoke Register-ScheduledTask -Times 1 -Exactly
+      $script:tasks[$script:names[0]] | Should -BeExactly $script:bad
+    }
+
+    It 'refuses it under WhatIf too' {
+      $script:update.Remove('Confirm')
+      { Install-ProductionDatabaseBackupScheduledTasks @script:update -WhatIf } | Should -Throw "*differs from*$Part*"
+    }
+
+    It 'does not accept the wrong definition as the start of an update to another version' {
+      Mock Get-Module { [pscustomobject]@{ Version = [version]'0.1.30' } }
+      $script:tasks[$script:names[1]] = Get-TaskXml (Get-ProductionDatabaseBackupTaskCommand -BackupType Differential -ModuleVersion '0.1.29')
+      $script:update.ExpectedCurrentModuleVersion = '0.1.29'
+      $script:update.ModuleVersion = '0.1.30'
+      { Install-ProductionDatabaseBackupScheduledTasks @script:update } | Should -Throw "*differs from*$Part*"
+      Should -Invoke Register-ScheduledTask -Times 1 -Exactly
+    }
+
+    It 'finishes once the task is corrected' {
+      $script:tasks[$script:names[0]] = Get-TaskXml (Get-ProductionDatabaseBackupTaskCommand -BackupType Full -ModuleVersion '0.1.29')
+      @(Install-ProductionDatabaseBackupScheduledTasks @script:update).Status | Should -Be @('AlreadyCurrent', 'Updated')
+    }
   }
 
+  It 'says so when there is no saved definition to compare with' {
+    $script:tasks[$script:names[0]] = Get-TaskXml (Get-ProductionDatabaseBackupTaskCommand -BackupType Full -ModuleVersion '0.1.29')
+    @(Install-ProductionDatabaseBackupScheduledTasks @script:update).Status | Should -Be @('CurrentNotCompared', 'Updated')
+    Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like "*$($script:names[0])*were not compared*" }
+  }
+
+  It 'warns about a disabled <What>, keeps it disabled and says so in the result' -ForEach @(
+    @{ What = 'task'; Old = '<StartWhenAvailable>'; New = '<Enabled>false</Enabled><StartWhenAvailable>' }
+    @{ What = 'schedule'; Old = '<StartBoundary>'; New = '<Enabled>false</Enabled><StartBoundary>' }
+  ) {
+    $script:tasks[$script:names[1]] = $script:tasks[$script:names[1]].Replace($Old, $New)
+    $result = @(Install-ProductionDatabaseBackupScheduledTasks @script:update)
+    $result.Status | Should -Be @('Updated', 'Updated')
+    $result.Enabled | Should -Be @($true, $false)
+    $script:tasks[$script:names[1]] | Should -BeLike '*<Enabled>false</Enabled>*'
+    Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like '*disabled*' }
+    Should -Invoke Write-PSFMessage -Times 1 -Exactly -ParameterFilter { $Level -eq 'Warning' -and $Message -like "*$($script:names[1])*disabled*" }
+  }
+
+  It 'gives no warning for enabled tasks' {
+    (Install-ProductionDatabaseBackupScheduledTasks @script:update).Enabled | Should -Be @($true, $true)
+    Should -Invoke Write-PSFMessage -Times 0 -Exactly -ParameterFilter { $Level -eq 'Warning' }
+  }
   It 'changes and saves nothing under WhatIf, and resolves no password' {
     $script:update.Remove('Confirm')
     @(Install-ProductionDatabaseBackupScheduledTasks @script:update -WhatIf).Status | Should -Be @('WhatIf', 'WhatIf')

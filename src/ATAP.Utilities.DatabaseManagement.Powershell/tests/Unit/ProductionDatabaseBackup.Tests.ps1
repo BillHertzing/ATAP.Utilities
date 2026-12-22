@@ -155,7 +155,7 @@ Describe 'Production backup differential-chain health' {
     $lastFull = (Get-Date).AddMinutes(-30)
     $lastDiff = (Get-Date).AddDays(-1)
     (Get-Item -LiteralPath $script:publishedArtifact).LastWriteTime = $lastFull
-    $script:sqlcmdRow = 'ATAPUtilities|SIMPLE|{0}|{1}|NULL|200|100' -f $lastFull.ToString('s'), $lastDiff.ToString('s')
+    $script:sqlcmdRow = 'ATAPUtilities|SIMPLE|{0}|{1}|NULL|200|100|C:\x\ATAPUtilities.bak|C:\x\ATAPUtilities_DIFF.bak' -f $lastFull.ToString('s'), $lastDiff.ToString('s')
 
     $result = Test-DatabaseBackupHealth -ComputerName 'utat01' -LocalDBsRoot $script:localRoot `
       -DatabaseBackupPublicationRoot $script:publicationRoot
@@ -168,7 +168,7 @@ Describe 'Production backup differential-chain health' {
     $lastFull = (Get-Date).AddHours(-2)
     $lastDiff = (Get-Date).AddMinutes(-30)
     (Get-Item -LiteralPath $script:publishedArtifact).LastWriteTime = $lastFull
-    $script:sqlcmdRow = 'ATAPUtilities|SIMPLE|{0}|{1}|NULL|200|100' -f $lastFull.ToString('s'), $lastDiff.ToString('s')
+    $script:sqlcmdRow = 'ATAPUtilities|SIMPLE|{0}|{1}|NULL|200|100|C:\x\ATAPUtilities.bak|C:\x\ATAPUtilities_DIFF.bak' -f $lastFull.ToString('s'), $lastDiff.ToString('s')
 
     $result = Test-DatabaseBackupHealth -ComputerName 'utat01' -LocalDBsRoot $script:localRoot `
       -DatabaseBackupPublicationRoot $script:publicationRoot

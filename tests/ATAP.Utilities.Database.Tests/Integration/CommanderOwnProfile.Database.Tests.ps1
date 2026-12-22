@@ -338,6 +338,68 @@ COMMIT TRANSACTION;
     }
   }
 
+  # R8 (CL-D21-24): one account's UserId with the other account's real Philote is refused by all five procedures.
+  # Both accounts have profile, settings and preference rows by now. The saves send the named user's current row
+  # versions and new values, so without the owner check they would write.
+  Context 'Owner refusal with another account''s real Philote (61820)' {
+    BeforeAll {
+      if (-not $script:connection) { return }
+      function Get-OwnedRows {
+        (@('Ace.UserInformation', 'Ace.UserSettings', 'Ace.UserPreferences') | ForEach-Object {
+            (Invoke-Fx "SELECT (SELECT * FROM $_ ORDER BY UserId FOR JSON PATH) AS J").Sets[0].Rows[0].J
+          }) -join "`n"
+      }
+      function Get-Pair([string] $User) {
+        if ($User -eq 'first') {
+          return @{ u = $script:u; ph = $script:ph2; ownPh = $script:ph; k1 = $script:k1; k2 = $script:k2 }
+        }
+        @{ u = $script:u2; ph = $script:ph; ownPh = $script:ph2; k1 = $script:k1; k2 = $script:k2 }
+      }
+    }
+
+    It 'ReadOwnProfile refuses the <_> user''s ID with the other''s Philote' -ForEach 'first', 'second' -Skip:(-not $canRun) {
+      $pair = Get-Pair $_
+      (Invoke-Fx $script:read @{ u = $pair.u; ph = $pair.ph; k1 = $pair.k1; k2 = $pair.k2 }).Number | Should -Be 61820
+    }
+
+    It 'SaveOwnProfile refuses the <_> user''s ID with the other''s Philote and writes nothing' -ForEach 'first', 'second' -Skip:(-not $canRun) {
+      $pair = Get-Pair $_
+      $own = Invoke-Fx $script:read @{ u = $pair.u; ph = $pair.ownPh; k1 = $pair.k1; k2 = $pair.k2 }
+      $own.Ok | Should -BeTrue -Because $own.Message
+      $profileVersion = Get-Version $own.Sets[0].Rows[0].ProfileRowVersion
+      $settingsVersion = Get-Version $own.Sets[0].Rows[0].SettingsRowVersion
+      $profileVersion | Should -Not -BeNullOrEmpty
+      $settingsVersion | Should -Not -BeNullOrEmpty
+      $before = Get-OwnedRows
+
+      $result = Invoke-Fx $script:save (Get-SaveArguments @{ u = $pair.u; ph = $pair.ph; fn = 'Intruder'; ln = 'Intruder'
+          pv = $profileVersion; sv = $settingsVersion })
+
+      $result.Number | Should -Be 61820
+      Get-OwnedRows | Should -BeExactly $before
+    }
+
+    It 'ReadOwnPreferences refuses the <_> user''s ID with the other''s Philote' -ForEach 'first', 'second' -Skip:(-not $canRun) {
+      $pair = Get-Pair $_
+      (Invoke-Fx 'EXEC Ace.ReadOwnPreferences @UserId=@u,@AccountPhiloteId=@ph' @{ u = $pair.u; ph = $pair.ph }).Number |
+        Should -Be 61820
+    }
+
+    It 'SaveOwnPreferences refuses the <_> user''s ID with the other''s Philote and writes nothing' -ForEach 'first', 'second' -Skip:(-not $canRun) {
+      $pair = Get-Pair $_
+      $before = Get-OwnedRows
+      $result = Invoke-Fx 'EXEC Ace.SaveOwnPreferences @UserId=@u,@AccountPhiloteId=@ph,@ColorScheme=N''intruder''' @{
+        u = $pair.u; ph = $pair.ph }
+      $result.Number | Should -Be 61820
+      Get-OwnedRows | Should -BeExactly $before
+    }
+
+    It 'ReadOrganizationUserDirectory refuses the <_> user''s ID with the other''s Philote' -ForEach 'first', 'second' -Skip:(-not $canRun) {
+      $pair = Get-Pair $_
+      (Invoke-Fx $script:directory @{ u = $pair.u; ph = $pair.ph }).Number | Should -Be 61820
+    }
+  }
+
   Context 'Directory (B3)' {
     It 'shows the Owner both accounts, with a profile flag and no PII columns' -Skip:(-not $canRun) {
       $result = Invoke-Fx $script:directory @{ u = $script:u; ph = $script:ph }

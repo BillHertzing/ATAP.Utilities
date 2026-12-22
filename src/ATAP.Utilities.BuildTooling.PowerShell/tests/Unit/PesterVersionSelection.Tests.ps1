@@ -52,7 +52,7 @@ Describe 'Pester execution version selection' {
   BeforeEach {
     $script:available = @([pscustomobject]@{ Version = [version]'6.2.0'; Path = 'C:\PesterFixture\6.2.0\Pester.psd1' })
     $script:runResult = [pscustomobject]@{
-      PassedCount = 1; FailedCount = 0; SkippedCount = 0; TotalCount = 1
+      Result = 'Passed'; FailedBlocksCount = 0; FailedContainersCount = 0; Containers = @(); PassedCount = 1; FailedCount = 0; SkippedCount = 0; TotalCount = 1
       Duration = [TimeSpan]::Zero
       Tests = @([pscustomobject]@{ Name = 'fixture'; Result = 'Passed'; Duration = [TimeSpan]::Zero })
     }

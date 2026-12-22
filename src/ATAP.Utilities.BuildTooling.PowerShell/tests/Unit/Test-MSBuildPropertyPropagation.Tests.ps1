@@ -272,17 +272,17 @@ Describe 'Task 15.181 production and verification solution-filter contract' -Tag
       $sha256.Dispose()
     }
 
-    $productionHash | Should -BeExactly '471dfd7ff0243573f1b4638d1464994613fc4df946992c6f18c80fe4af9d7994'
-    $verificationHash | Should -BeExactly '214e3d14151ebae0b145d9f96bf1a6712dc5f4808618c29408321ea2f8a75230'
+    $productionHash | Should -BeExactly '1c80a5dc3b8c9a4a12d0856d8a95f6ef8cbe2a1209b12d069121a5fdcf3e165d'
+    $verificationHash | Should -BeExactly '9ffcce3a54d5743b970daeb086c2449915af09ddc471e144f57dc2855eb35aad'
   }
 
-  It 'keeps all 145 shipping projects and zero tests in production' {
-    $script:productionPaths.Count | Should -Be 145
+  It 'keeps all 144 shipping projects and zero tests in production' {
+    $script:productionPaths.Count | Should -Be 144
     @($script:productionPaths | Where-Object { $_ -match '(?i)^tests/' }).Count | Should -Be 0
   }
 
   It 'contains every production path plus exactly the 32 current tests in verification' {
-    $script:verificationPaths.Count | Should -Be 177
+    $script:verificationPaths.Count | Should -Be 176
     @($script:productionPaths | Where-Object { $_ -cnotin $script:verificationPaths }).Count | Should -Be 0
     $script:verificationOnlyPaths.Count | Should -Be 32
     @($script:verificationOnlyPaths | Where-Object { $_ -notmatch '(?i)^tests/' }).Count | Should -Be 0

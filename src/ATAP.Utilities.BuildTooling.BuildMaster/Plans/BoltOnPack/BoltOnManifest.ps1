@@ -17,8 +17,8 @@ function Assert-BoltOnManifestSchema3 {
   $expectedCatalog = if ($CoordinatorPolicy) { $CoordinatorPolicy.catalog } else { '3dfbff4a-e472-4b83-bb7f-fd64e3b71ca8' }
   $expectedStore = if ($CoordinatorPolicy) { $CoordinatorPolicy.store } else { 'atap-consulting.coordinator-communications.Host.sqlite' }
   $expectedBinding = if ($null -ne $CoordinatorPolicy) { $CoordinatorPolicy.binding } else { 'CommunicationsProvisioning' }
-  $successor = $ActiveCoordinator020 -and $Version -ceq '0.2.0' -and
-      $ProductId -cin 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator'
+  # Only the release runner passes the switch, and it loads BoltOnReleaseAuthenticodeSigning.ps1 first.
+  $successor = $ActiveCoordinator020 -and (Test-BoltOnReleaseCoordinator02x -ProductId $ProductId -ReleaseVersion $Version)
   if ($ProductId -cne $expectedProduct -or $RuntimeIdentifier -cne 'win-x64' -or
       ($Version -cnotmatch '\A0\.1\.(?:0|[1-9][0-9]*)\z' -and -not $successor) -or
       $BuildProductVersion -cnotmatch ('\A' + [regex]::Escape($Version) + '(?:\.(?:0|[1-9][0-9]*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z')) {

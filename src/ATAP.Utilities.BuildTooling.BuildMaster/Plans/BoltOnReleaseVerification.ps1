@@ -11,6 +11,8 @@ Set-StrictMode -Version Latest
 # Rules it enforces: Authenticode Valid; pinned leaf, issuing CA and root (SHA-256); pinned RFC 3161
 # authority; the RFC 3161 genTime inside the recorded SignTool window +/- the tolerance (A2, A13);
 # signed PE equal to the unsigned input except checksum and certificate table; all other files unchanged.
+# A retained signed file (already signed when it arrives) must carry the Foundation signer's exact leaf and chain and
+# the same pinned timestamp responder. The runner also calls that one check at Prepare, before Bill is asked to approve.
 
 function Get-BoltOnReleasePeLayout {
   <#
@@ -259,6 +261,67 @@ function Test-BoltOnReleaseSignedFile {
   }
 }
 
+function Test-BoltOnReleaseRetainedFile {
+  <#
+  .SYNOPSIS
+    Verifies one file that arrives already signed: its exact signer, its chain and its timestamp responder.
+  .DESCRIPTION
+    Checks Authenticode status Valid, the leaf by SHA-256 (a certificate with the same name but another key is
+    refused), the pinned RFC 3161 responder, and the chain to the pinned issuing CA and root with the code-signing
+    EKU and online revocation, evaluated at the timestamp's genTime as the installer does. There is no signing window,
+    because this pipeline did not sign the file. The hash is not pinned; Prepare freezes it in the approval request.
+  .PARAMETER Path
+    The signed file.
+  .PARAMETER Signer
+    Object with LeafSha256, IssuingCaSha256 and RootSha256 (Get-ApplicationReleaseOwnerSigner -Owner Foundation).
+  .PARAMETER TimestampSignerSha256
+    Pinned SHA-256 of the RFC 3161 responder certificate.
+  .OUTPUTS
+    PSCustomObject describing the verified file. Any failed check is a throw.
+  .EXAMPLE
+    Test-BoltOnReleaseRetainedFile -Path $dll -Signer $foundation -TimestampSignerSha256 $tsaPin
+  #>
+  [CmdletBinding()]
+  [OutputType([pscustomobject])]
+  param(
+    [Parameter(Mandatory)][string]$Path,
+    [Parameter(Mandatory)][pscustomobject]$Signer,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{64}\z')][string]$TimestampSignerSha256
+  )
+  $name = Split-Path -Leaf $Path
+  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ([string]$signature.Status -cne 'Valid') { throw "Retained signed file '$name' does not carry a Valid signature: '$($signature.Status)'." }
+  $leaf = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($signature.SignerCertificate.RawData))
+  if ($leaf -cne $Signer.LeafSha256) { throw "Retained signed file '$name' is signed by '$($signature.SignerCertificate.Subject)' ($leaf), not the pinned leaf '$($Signer.LeafSha256)'." }
+  if ($null -eq $signature.TimeStamperCertificate) { throw "Retained signed file '$name' carries no timestamp." }
+  # Windows validated TimeStamperCertificate; the token supplies genTime. Both must name the pinned responder.
+  $token = Get-BoltOnReleaseTimestampToken -Path $Path
+  $stamper = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($signature.TimeStamperCertificate.RawData))
+  if ($stamper -cne $TimestampSignerSha256 -or [string]$token.TimestampSignerSha256 -cne $TimestampSignerSha256) {
+    throw "Retained signed file '$name' timestamp responder '$($signature.TimeStamperCertificate.Subject)' ($stamper) is not the pinned responder."
+  }
+  $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+  try {
+    $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Online
+    $chain.ChainPolicy.RevocationFlag = [System.Security.Cryptography.X509Certificates.X509RevocationFlag]::ExcludeRoot
+    $chain.ChainPolicy.DisableCertificateDownloads = $true
+    $chain.ChainPolicy.VerificationTime = $token.GenTimeUtc
+    $null = $chain.ChainPolicy.ApplicationPolicy.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+    if (-not $chain.Build($signature.SignerCertificate)) { throw "Retained signed file '$name' signer does not build a valid code-signing chain at $($token.GenTimeUtc.ToString('o')): $(@($chain.ChainStatus | ForEach-Object { $_.Status }) -join ', ')." }
+    $sha = @($chain.ChainElements | ForEach-Object { [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($_.Certificate.RawData)) })
+    if ($sha.Count -ne 3 -or $sha[1] -cne $Signer.IssuingCaSha256 -or $sha[2] -cne $Signer.RootSha256) {
+      throw "Retained signed file '$name' signer does not chain to the pinned issuing CA and root: $($sha -join ', ')."
+    }
+  } finally { $chain.Dispose() }
+  [pscustomobject]@{
+    name                  = $name
+    sha256                = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    signerSha256          = $leaf
+    genTimeUtc            = $token.GenTimeUtc.ToString('o')
+    timestampSignerSha256 = $stamper
+  }
+}
+
 function Test-BoltOnReleaseSignedOutput {
   <#
   .SYNOPSIS
@@ -267,7 +330,7 @@ function Test-BoltOnReleaseSignedOutput {
     Every file named in the inventory must exist in the signed folder and nothing else may be there. Files in
     SignedFileNames are verified with Test-BoltOnReleaseSignedFile, using the window recorded for that file.
     Every other file must have the SHA-256 the inventory recorded. Files in RetainedSignedFileNames must in
-    addition still carry a Valid Authenticode signature.
+    addition pass Test-BoltOnReleaseRetainedFile against RetainedSigner.
   .PARAMETER UnsignedRoot
     Folder holding the frozen unsigned payload.
   .PARAMETER SignedRoot
@@ -278,6 +341,8 @@ function Test-BoltOnReleaseSignedOutput {
     Relative paths the pipeline signed.
   .PARAMETER RetainedSignedFileNames
     Relative paths that arrive already signed and must be unchanged.
+  .PARAMETER RetainedSigner
+    Pinned signer object of the retained files. Required when RetainedSignedFileNames is not empty.
   .PARAMETER SigningWindows
     Hashtable from relative path to an object with signStartUtc and signEndUtc.
   .PARAMETER Signer
@@ -287,7 +352,7 @@ function Test-BoltOnReleaseSignedOutput {
   .PARAMETER ToleranceSeconds
     Allowed clock difference in seconds.
   .OUTPUTS
-    PSCustomObject with verified, signedFiles and unchangedFileCount. Any failed check is a throw.
+    PSCustomObject with verified, signedFiles, retainedFiles and unchangedFileCount. Any failed check is a throw.
   .EXAMPLE
     Test-BoltOnReleaseSignedOutput -UnsignedRoot $u -SignedRoot $s -Inventory $rows -SignedFileNames $names -SigningWindows $w -Signer $signer -TimestampSignerSha256 $tsaPin
   #>
@@ -299,11 +364,13 @@ function Test-BoltOnReleaseSignedOutput {
     [Parameter(Mandatory)][object[]]$Inventory,
     [Parameter(Mandatory)][string[]]$SignedFileNames,
     [string[]]$RetainedSignedFileNames = @(),
+    [pscustomobject]$RetainedSigner,
     [Parameter(Mandatory)][hashtable]$SigningWindows,
     [Parameter(Mandatory)][pscustomobject]$Signer,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9A-F]{64}\z')][string]$TimestampSignerSha256,
     [double]$ToleranceSeconds = 2
   )
+  if ($RetainedSignedFileNames.Count -and $null -eq $RetainedSigner) { throw 'Retained signed files need their own pinned signer (RetainedSigner).' }
   $expected = @($Inventory | ForEach-Object { ([string]$_.path).Replace('\', '/') })
   $actual = @(Get-ChildItem -LiteralPath $SignedRoot -Recurse -File -Force | ForEach-Object { [IO.Path]::GetRelativePath($SignedRoot, $_.FullName).Replace('\', '/') })
   $missing = @($expected | Where-Object { $actual -cnotcontains $_ })
@@ -312,7 +379,11 @@ function Test-BoltOnReleaseSignedOutput {
   foreach ($signedName in $SignedFileNames) {
     if ($expected -cnotcontains $signedName) { throw "Signed file '$signedName' is not in the unsigned inventory." }
   }
+  foreach ($retainedName in $RetainedSignedFileNames) {
+    if ($expected -cnotcontains $retainedName) { throw "Retained signed file '$retainedName' is not in the unsigned inventory." }
+  }
   $signedResults = [System.Collections.Generic.List[object]]::new()
+  $retainedResults = [System.Collections.Generic.List[object]]::new()
   $unchanged = 0
   foreach ($row in $Inventory) {
     $relative = ([string]$row.path).Replace('\', '/')
@@ -327,10 +398,10 @@ function Test-BoltOnReleaseSignedOutput {
     }
     $hash = (Get-FileHash -LiteralPath $signedPath -Algorithm SHA256).Hash
     if ($hash -ine [string]$row.sha256) { throw "File '$relative' changed between the unsigned inventory and the signed output." }
-    if ($RetainedSignedFileNames -ccontains $relative -and [string](Get-AuthenticodeSignature -LiteralPath $signedPath).Status -cne 'Valid') {
-      throw "Retained signed file '$relative' no longer carries a Valid signature."
+    if ($RetainedSignedFileNames -ccontains $relative) {
+      $retainedResults.Add((Test-BoltOnReleaseRetainedFile -Path $signedPath -Signer $RetainedSigner -TimestampSignerSha256 $TimestampSignerSha256))
     }
     $unchanged++
   }
-  [pscustomobject]@{ verified = $true; signedFiles = $signedResults.ToArray(); unchangedFileCount = $unchanged }
+  [pscustomobject]@{ verified = $true; signedFiles = $signedResults.ToArray(); retainedFiles = $retainedResults.ToArray(); unchangedFileCount = $unchanged }
 }

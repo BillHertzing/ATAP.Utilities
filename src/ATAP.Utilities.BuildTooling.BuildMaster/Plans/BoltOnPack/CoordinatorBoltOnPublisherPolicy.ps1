@@ -138,7 +138,7 @@ function Assert-Coordinator020ReleaseSection {
       @($Section.consents).Count -ne 0 -or $Section.Contains('uploadStreams')) {
     throw 'Coordinator 0.2.0 section identity, store or consent differs.'
   }
-  $index = Get-CoordinatorPayloadIndex $Rows $policy
+  $index = Get-CoordinatorPayloadIndex $Rows $policy -FoundationBySignature
   $scripts = @($Section.privateData[0].schemaScripts)
   if ($scripts.Count -ne $policy.scripts.Count) { throw 'Coordinator 0.2.0 requires the exact historical migration chain.' }
   for ($i = 0; $i -lt $scripts.Count; $i++) {
@@ -208,7 +208,9 @@ function Assert-CoordinatorOwnedSignature {
 }
 
 function Get-CoordinatorPayloadIndex {
-  param([object[]]$Rows, [hashtable]$Product)
+  # FoundationBySignature is the 0.2.x route: the Interfaces file must be present, and the release runner checks its
+  # signer, its timestamp and its hash frozen at Prepare. The archived 0.1.x route keeps the exact 0.1.2 bytes.
+  param([object[]]$Rows, [hashtable]$Product, [switch]$FoundationBySignature)
 
   $index = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
   foreach ($row in $Rows) {
@@ -231,7 +233,7 @@ function Get-CoordinatorPayloadIndex {
     }
   }
   $member = $index[$dependency.path]
-  if ($member.sizeBytes -ne $dependency.sizeBytes -or $member.checksumSha256 -cne $dependency.checksumSha256) {
+  if (-not $FoundationBySignature -and ($member.sizeBytes -ne $dependency.sizeBytes -or $member.checksumSha256 -cne $dependency.checksumSha256)) {
     throw 'The preserved Foundation Interfaces bytes differ.'
   }
   return ,$index

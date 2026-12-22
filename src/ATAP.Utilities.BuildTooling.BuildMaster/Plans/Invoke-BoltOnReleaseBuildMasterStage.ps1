@@ -299,7 +299,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
   .PARAMETER ArtifactsRoot
     Host artifact root (D:\ATAPArtifacts on utat022, C:\ATAPArtifacts on utat01).
   .PARAMETER ReleaseVersion
-    Immutable release version, 0.1.N.
+    Immutable release version: 0.1.N, or 0.2.N for the Coordinator BoltOns only.
   .PARAMETER SourceTag
     Git tag that peels to HEAD of SourcePath.
   .PARAMETER CeilingTier
@@ -340,7 +340,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Branch,
     [Parameter(Mandatory)][ValidateSet('Prepare', 'Experimental', 'Development', 'Integration', 'QA', 'Production')][string]$Stage,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ArtifactsRoot,
-    [Parameter(Mandatory)][ValidatePattern('\A(?:0\.1\.(0|[1-9][0-9]*)|0\.2\.0)\z')][string]$ReleaseVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A0\.[12]\.(?:0|[1-9][0-9]*)\z')][string]$ReleaseVersion,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$SourceTag,
     [Parameter(Mandatory)][AllowEmptyString()][string]$CeilingTier,
     [Parameter(Mandatory)][ValidatePattern('\Ahttps://')][string]$ProGetUrl,
@@ -359,6 +359,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     $plans = $PSScriptRoot
     . (Join-Path $plans 'ApplicationReleaseAuthenticodeSigning.ps1')
     . (Join-Path $plans 'BoltOnReleaseAuthenticodeSigning.ps1')
+    . (Join-Path $plans 'BoltOnReleaseVerification.ps1')
 
     # Helper-load fallback while running from source: the secret resolver for the feed calls.
     if (-not (Get-Command -Name Get-SecretATAP -ErrorAction SilentlyContinue)) {
@@ -368,14 +369,13 @@ function Invoke-BoltOnReleaseBuildMasterStage {
 
     $isDryRun = $DryRun -ieq 'true'
     $product = Get-BoltOnReleaseProduct -ProductId $ProductId
-    if ($ReleaseVersion -ceq '0.2.0' -and $ProductId -cnotin 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator') {
-      throw 'The 0.2.0 release path is reserved for the reviewed Coordinator products.'
-    }
+    Assert-BoltOnReleaseVersionAllowed -ProductId $ProductId -ReleaseVersion $ReleaseVersion
+    $isCoordinator02x = Test-BoltOnReleaseCoordinator02x -ProductId $ProductId -ReleaseVersion $ReleaseVersion
     function Assert-Coordinator020Inventory($Section, $Inventory) {
-      if ($ReleaseVersion -cne '0.2.0') { return }
+      if (-not $isCoordinator02x) { return }
       $policyFile = Join-Path $plans 'BoltOnPack\CoordinatorBoltOnPublisherPolicy.ps1'
       if ((Get-FileHash -LiteralPath $policyFile -Algorithm SHA256).Hash -cne (Get-BoltOnReleasePackLibraryPins)['CoordinatorBoltOnPublisherPolicy.ps1']) {
-        throw 'Coordinator 0.2.0 publisher policy differs from its pin.'
+        throw 'Coordinator 0.2.x publisher policy differs from its pin.'
       }
       . $policyFile
       $rows = @(foreach ($row in $Inventory) {
@@ -470,15 +470,13 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       . (Join-Path $library 'Pack-CoordinatorReleaseCandidate.ps1')
       . (Join-Path $library 'BoltOnManifest.ps1')
       . (Join-Path $library 'CoordinatorBoltOnPublisherPolicy.ps1')
-      $foundation = Get-CoordinatorFoundationMember
       $payload = [Collections.Generic.SortedDictionary[string, byte[]]]::new([StringComparer]::Ordinal)
       foreach ($row in $Request.inventory) {
         Assert-CoordinatorCandidateRelativePath $row.path
         $payload.Add([string]$row.path, [IO.File]::ReadAllBytes((Join-Path $PayloadRoot $row.path)))
       }
-      foreach ($retained in $product.RetainedSignedFiles) {
-        if ($retained -cne $foundation.path -or (Get-CoordinatorCandidateHash $payload[$retained]) -cne $foundation.checksumSha256) { throw "Retained file '$retained' is not the pinned signed original." }
-      }
+      # Prepare admitted each retained file by its signer and pinned timestamp responder; these must be those bytes.
+      Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths @($product.RetainedSignedFiles) -Inventory @($Request.inventory) -Payload $payload
       $stamped = @($product.SignedFiles) + @($product.RetainedSignedFiles)
       $rows = @(foreach ($path in $payload.Keys) {
           $r = [ordered]@{ path = $path; sizeBytes = [long]$payload[$path].Length; checksumSha256 = (Get-CoordinatorCandidateHash $payload[$path]) }
@@ -536,7 +534,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
         SizeBytes = $archive.Length; ArchiveSha256 = $archiveSha; CertificateSha256 = $signer.LeafSha256; RootSha256 = $signer.RootSha256
         Rows = $rows; BoltOn = $section; CoordinatorPolicy = $policy
       }
-      $manifest = New-CoordinatorCandidateManifestBytes @manifestArgs -ActiveCoordinator020:($ReleaseVersion -ceq '0.2.0')
+      $manifest = New-CoordinatorCandidateManifestBytes @manifestArgs -ActiveCoordinator020:$isCoordinator02x
       $packageFolder = Join-Path $OutRoot 'Package'
       $archiveFact = Write-BoltOnReleaseFileOnce -Path (Join-Path $packageFolder "$ProductId-$ReleaseVersion.upack") -Bytes $archive
       $manifestFacts = @(foreach ($name in @(Get-BoltOnManifestNames 3 $ProductId $ReleaseVersion)) { Write-BoltOnReleaseFileOnce -Path (Join-Path $packageFolder $name) -Bytes $manifest })
@@ -653,9 +651,10 @@ function Invoke-BoltOnReleaseBuildMasterStage {
       foreach ($owned in $product.SignedFiles) {
         if ([string](Get-AuthenticodeSignature -LiteralPath (Join-Path $unsignedRoot $owned)).Status -cne 'NotSigned') { throw "Owned file '$owned' is already signed in the build output." }
       }
+      # Retained files are Foundation libraries, whoever owns the product; $signer may be Consulting's.
+      $foundationSigner = Get-ApplicationReleaseOwnerSigner -Owner Foundation
       foreach ($retained in $product.RetainedSignedFiles) {
-        $retainedSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $unsignedRoot $retained)
-        if ([string]$retainedSignature.Status -cne 'Valid') { throw "Retained file '$retained' does not carry a Valid signature." }
+        $null = Test-BoltOnReleaseRetainedFile -Path (Join-Path $unsignedRoot $retained) -Signer $foundationSigner -TimestampSignerSha256 $timestampPolicy.ResponderSha256
       }
       $facts = Get-BoltOnReleasePeFacts -Path (Join-Path $unsignedRoot $product.EntryFile)
       if ($facts.HasCertificateDirectory -or $facts.Metadata['AceOutpost.BoltOnReleaseVersion'] -cne $ReleaseVersion -or
@@ -720,7 +719,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     foreach ($row in $request.inventory) {
       if ((Get-FileHash -LiteralPath (Join-Path $unsignedRoot $row.path) -Algorithm SHA256).Hash -cne $row.sha256) { throw "Frozen unsigned file '$($row.path)' changed since Prepare." }
     }
-    if ($ReleaseVersion -ceq '0.2.0') {
+    if ($isCoordinator02x) {
       $section = $request.section | ConvertTo-Json -Depth 14 | ConvertFrom-Json -AsHashtable -DateKind String
       Assert-Coordinator020Inventory $section $request.inventory
     }

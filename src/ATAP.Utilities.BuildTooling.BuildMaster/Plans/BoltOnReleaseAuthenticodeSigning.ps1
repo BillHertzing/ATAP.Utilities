@@ -216,6 +216,85 @@ function Get-BoltOnReleaseProduct {
   return $rows[0]
 }
 
+function Test-BoltOnReleaseCoordinator02x {
+  <#
+  .SYNOPSIS
+    Says whether this is a 0.2.x release of one of the two Coordinator BoltOns.
+  .DESCRIPTION
+    The one place that decides it. Such a release must pass the strict contract, dependency-range and migration
+    checks (Assert-Coordinator020ReleaseSection), at Prepare, at every later stage and when the manifest is written.
+    Communications and Orchestrator may have different patch numbers; the declared ranges and contract versions
+    decide whether they fit together. No other product and no 0.3.0 qualifies.
+  .PARAMETER ProductId
+    Exact, case-sensitive product id.
+  .PARAMETER ReleaseVersion
+    The release version.
+  .OUTPUTS
+    System.Boolean
+  .EXAMPLE
+    Test-BoltOnReleaseCoordinator02x -ProductId 'AceOutpost.BoltOn.Orchestrator' -ReleaseVersion '0.2.1'
+  #>
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [Parameter(Mandatory)][AllowEmptyString()][string]$ProductId,
+    [Parameter(Mandatory)][AllowEmptyString()][string]$ReleaseVersion
+  )
+  return ($ReleaseVersion -cmatch '\A0\.2\.(?:0|[1-9][0-9]*)\z' -and
+    $ProductId -cin 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator')
+}
+
+function Assert-BoltOnReleaseVersionAllowed {
+  <#
+  .SYNOPSIS
+    Throws unless the version is 0.1.N, or 0.2.N for a Coordinator BoltOn.
+  .PARAMETER ProductId
+    Exact, case-sensitive product id.
+  .PARAMETER ReleaseVersion
+    The release version.
+  .EXAMPLE
+    Assert-BoltOnReleaseVersionAllowed -ProductId 'ATAP.Utilities.BoltOns.AIProxy' -ReleaseVersion '0.1.24'
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][AllowEmptyString()][string]$ProductId,
+    [Parameter(Mandatory)][AllowEmptyString()][string]$ReleaseVersion
+  )
+  if ($ReleaseVersion -cmatch '\A0\.1\.(?:0|[1-9][0-9]*)\z') { return }
+  if (Test-BoltOnReleaseCoordinator02x -ProductId $ProductId -ReleaseVersion $ReleaseVersion) { return }
+  throw "Release version '$ReleaseVersion' is not allowed for '$ProductId'. Allowed: 0.1.N, and 0.2.N for the reviewed Coordinator products only."
+}
+
+function Assert-BoltOnReleaseRetainedUnchanged {
+  <#
+  .SYNOPSIS
+    Throws unless every retained signed file about to be packed has the hash frozen at Prepare.
+  .DESCRIPTION
+    Prepare checks who signed each retained file (Test-BoltOnReleaseRetainedFile) and freezes its hash in the
+    approval request. This is the matching check on the bytes that go into the package.
+  .PARAMETER RetainedPaths
+    The product row's RetainedSignedFiles.
+  .PARAMETER Inventory
+    The approval request's inventory rows (path, sha256).
+  .PARAMETER Payload
+    Dictionary from payload path to the bytes about to be packed.
+  .EXAMPLE
+    Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths $product.RetainedSignedFiles -Inventory $request.inventory -Payload $payload
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$RetainedPaths,
+    [Parameter(Mandatory)][object[]]$Inventory,
+    [Parameter(Mandatory)][Collections.IDictionary]$Payload
+  )
+  foreach ($retained in $RetainedPaths) {
+    $frozen = @($Inventory | Where-Object { $_.path -ceq $retained })
+    if ($frozen.Count -ne 1 -or $null -eq $Payload[$retained]) { throw "Retained file '$retained' is not in the approval request and the payload exactly once." }
+    $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$Payload[$retained]))
+    if ([string]$frozen[0].sha256 -cne $actual) { throw "Retained file '$retained' changed since Prepare." }
+  }
+}
+
 function Assert-BoltOnReleaseUploadStreamList {
   <#
   .SYNOPSIS
@@ -696,8 +775,10 @@ function Get-BoltOnReleasePackLibraryPins {
     Returns the SHA-256 pins of the pack library files under Plans\BoltOnPack.
   .DESCRIPTION
     The library files are the byte-identical files that packed AIProxy 0.1.7 and 0.1.8, except BoltOnManifest.ps1,
-    which since the uploadStreams change also accepts and checks the optional boltOn member uploadStreams. The pins
-    catch an accidental edit: a deliberate change updates the pin in the same commit.
+    which since the uploadStreams change also accepts and checks the optional boltOn member uploadStreams, and
+    CoordinatorBoltOnPublisherPolicy.ps1. Both accept 0.2.x Coordinator releases with any Interfaces file that the
+    runner admitted by its signature. The pins catch an accidental edit: a deliberate change updates the pin in the
+    same commit.
   .OUTPUTS
     System.Collections.Specialized.OrderedDictionary from file name to SHA-256.
   .EXAMPLE
@@ -708,8 +789,8 @@ function Get-BoltOnReleasePackLibraryPins {
   param()
   return [ordered]@{
     'Pack-CoordinatorReleaseCandidate.ps1' = 'B1BFD29532B96B15921D0693F3BD2528290119583361C24C0BE42EF2F29E84E2'
-    'BoltOnManifest.ps1'                   = '58CF17DA3CEA5A2406AB91547FB0AD7E07273C0E25B1FA0117925ADDDC3A50C2'
-    'CoordinatorBoltOnPublisherPolicy.ps1' = 'C93B4C2316FD22C02059638BC5F17C03B411806E6196F45664F4B2244D5078A3'
+    'BoltOnManifest.ps1'                   = '8BF5B4277AC44040340D52D57A519FDBDFC799B104F38B8A7D6790471E43CAC1'
+    'CoordinatorBoltOnPublisherPolicy.ps1' = '5A00EC34FDA93809B44E55DBACDBF00D3552D78E6274EF4FEFB10621C432E617'
     'Probe-AIProxyDescriptor.ps1'          = '6A851CD35F0457F58D863240FCF980CBDBEA1A2C660AFC42708903C1DCB8120E'
   }
 }

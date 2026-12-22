@@ -1,10 +1,13 @@
 #Requires -Version 7.5
 # Pester 6 tests for the BoltOn release pipeline: boundary, verifier, plan/runner contract.
 # Nothing here signs, uploads, promotes or calls BuildMaster or ProGet.
-# The two integration checks read already-released signed files when they exist on this host and skip otherwise.
+# The integration checks read already-released signed files when they exist on this host and skip otherwise.
 
 BeforeDiscovery {
   $script:Released017 = 'D:\ATAPArtifacts\AgentWork\Sprint0017\DayPlan-20261208\Four-Tier-Readiness\AIProxy-017-Foundation-Sign-01'
+  $script:HasBoltOnEvidence = @(
+    'AceOutpost.BoltOn.CoordinatorCommunications\0.2.0\bm21782', 'AceOutpost.BoltOn.Orchestrator\0.2.0\bm21786', 'ATAP.Utilities.BoltOns.AIProxy\0.1.23\bm21809'
+  ).Where({ -not (Test-Path -LiteralPath "D:\ATAPArtifacts\BoltOnRelease\$_\Sign\Signed") }).Count -eq 0
   $script:HasReleased017 = (Test-Path -LiteralPath "$script:Released017\Output\ATAP.Utilities.BoltOns.AIProxy.dll") -and (Test-Path -LiteralPath 'Cert:\LocalMachine\My\DDB684D5B2BB3198350CE78B912719BEE84D4514')
 }
 
@@ -973,11 +976,11 @@ Describe 'Coordinator breaking 0.2.0 active package policy' {
       $rows += @(foreach ($script in $store.schemaScripts) { [ordered]@{ path = $script.path; sizeBytes = [long]5; checksumSha256 = $script.sha256 } })
       @{ Policy = $policy; Section = $section; Rows = $rows }
     }
-    function New-020Manifest($Fixture, [switch]$Active) {
+    function New-020Manifest($Fixture, [switch]$Active, [string]$Version = '0.2.0') {
       # The active runner executes the pinned pack library without strict mode.
       Set-StrictMode -Off
       $p = $Fixture.Policy
-      New-CoordinatorCandidateManifestBytes -ProductId $p.productId -Version '0.2.0' -RuntimeIdentifier 'win-x64' -BuildProductVersion '0.2.0.1+synthetic' -SizeBytes 100 -ArchiveSha256 ('C' * 64) -CertificateSha256 ('D' * 64) -RootSha256 ('E' * 64) -Rows $Fixture.Rows -BoltOn $Fixture.Section -CoordinatorPolicy $p -ActiveCoordinator020:$Active
+      New-CoordinatorCandidateManifestBytes -ProductId $p.productId -Version $Version -RuntimeIdentifier 'win-x64' -BuildProductVersion "$Version.1+synthetic" -SizeBytes 100 -ArchiveSha256 ('C' * 64) -CertificateSha256 ('D' * 64) -RootSha256 ('E' * 64) -Rows $Fixture.Rows -BoltOn $Fixture.Section -CoordinatorPolicy $p -ActiveCoordinator020:$Active
     }
   }
 
@@ -1002,12 +1005,33 @@ Describe 'Coordinator breaking 0.2.0 active package policy' {
     (Get-CoordinatorProductPolicy 'AceOutpost.BoltOn.Orchestrator').provider.imports[0].contractVersion | Should -BeExactly '0.1.0'
   }
 
-  It 'refuses a stale import, dependency range, shared contract or migration' -ForEach @(
+  It 'accepts <Id> <Version> with Interfaces bytes other than 0.1.2' -ForEach @(
+    foreach ($id in 'AceOutpost.BoltOn.CoordinatorCommunications', 'AceOutpost.BoltOn.Orchestrator') { foreach ($v in '0.2.0', '0.2.1', '0.2.10') { @{ Id = $id; Version = $v } } }
+  ) {
+    $f = New-020Fixture $Id
+    $row = $f.Rows | Where-Object path -CEQ 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll'
+    $row.checksumSha256 = 'F' * 64; $row.sizeBytes = [long]30000
+    ([Text.Encoding]::UTF8.GetString((New-020Manifest $f -Active -Version $Version)) | ConvertFrom-Json).releaseVersion | Should -BeExactly $Version
+  }
+
+  It 'refuses version <Version> on the active route' -ForEach @(@{ Version = '0.3.0' }, @{ Version = '0.2.01' }, @{ Version = '0.2.1-pre' }, @{ Version = '1.2.0' }) {
+    { New-020Manifest (New-020Fixture 'AceOutpost.BoltOn.Orchestrator') -Active -Version $Version } | Should -Throw '*matching Communications release/build versions*'
+  }
+
+  It 'still refuses other Interfaces bytes on the archived 0.1.x route, and accepts them only on the 0.2.x route' {
+    $f = New-020Fixture 'AceOutpost.BoltOn.Orchestrator'
+    { Get-CoordinatorPayloadIndex $f.Rows $f.Policy } | Should -Not -Throw
+    ($f.Rows | Where-Object path -CEQ 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll').checksumSha256 = 'F' * 64
+    { Get-CoordinatorPayloadIndex $f.Rows $f.Policy } | Should -Throw '*preserved Foundation Interfaces bytes differ*'
+    { Get-CoordinatorPayloadIndex $f.Rows $f.Policy -FoundationBySignature } | Should -Not -Throw
+  }
+
+  It 'refuses a stale import, dependency range, shared contract or migration (<Fault>, <Version>)' -ForEach @(foreach ($case in @(
     @{ Fault = 'import'; ExpectedError = '*imports differs at contractVersion*' }, @{ Fault = 'range'; ExpectedError = '*requires differs at range*' },
     @{ Fault = 'shared'; ExpectedError = '*sharedAssemblies count differs*' }, @{ Fault = 'hash'; ExpectedError = '*script or terms differ from payload*' },
     @{ Fault = 'order'; ExpectedError = '*Coordinator 0.2.0 migration differs*' }, @{ Fault = 'foreign'; ExpectedError = '*foreign or copied provider contract*' },
-    @{ Fault = 'retained'; ExpectedError = '*preserved Foundation Interfaces bytes differ*' }
-  ) {
+    @{ Fault = 'retained'; ExpectedError = '*required exact payload path is missing*' }
+  )) { foreach ($v in '0.2.0', '0.2.1') { $case + @{ Version = $v } } }) {
     $f = New-020Fixture 'AceOutpost.BoltOn.Orchestrator'
     switch ($Fault) {
       'import' { $f.Section.imports[0].contractVersion = '0.1.1' }
@@ -1016,9 +1040,9 @@ Describe 'Coordinator breaking 0.2.0 active package policy' {
       'hash' { $f.Section.privateData[0].schemaScripts[2].sha256 = 'F' * 64 }
       'order' { $f.Section.privateData[0].schemaScripts = $f.Section.privateData[0].schemaScripts[2,0,1] }
       'foreign' { $f.Rows += [ordered]@{ path = 'app/AceOutpost.BoltOn.CoordinatorCommunications.Contracts.dll'; sizeBytes = [long]5; checksumSha256 = 'A' * 64 } }
-      'retained' { ($f.Rows | Where-Object path -CEQ 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll').checksumSha256 = 'F' * 64 }
+      'retained' { $f.Rows = @($f.Rows | Where-Object path -CNE 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll') }
     }
-    { New-020Manifest $f -Active } | Should -Throw $ExpectedError
+    { New-020Manifest $f -Active -Version $Version } | Should -Throw $ExpectedError
   }
 
   It 'refuses the retired relay and an old compatible floor' -ForEach @(@{ Fault = 'relay' }, @{ Fault = 'floor' }) {
@@ -1026,5 +1050,179 @@ Describe 'Coordinator breaking 0.2.0 active package policy' {
     if ($Fault -eq 'relay') { $f.Section.exports += @{ contractAssembly = 'AceOutpost.BoltOn.CoordinatorCommunications.Contracts'; type = 'AceOutpost.BoltOn.CoordinatorCommunications.Contracts.ICoordinatorExerciseRelay'; name = 'default' } }
     else { $f.Section.sharedAssemblies[0].compatibleFrom = '0.1.0' }
     { New-020Manifest $f -Active } | Should -Throw $(if ($Fault -eq 'relay') { '*exports count differs*' } else { '*sharedAssemblies differs at compatibleFrom*' })
+  }
+}
+
+Describe 'BoltOn release version rule (0.2.x for the Coordinator BoltOns only)' {
+  BeforeAll {
+    . $script:RunnerPath
+    function Get-SecretATAP { throw 'No test may read a secret.' }
+    function Invoke-VersionProbe([string]$ProductId, [string]$ReleaseVersion) {
+      # The host name can never match, so an admitted version stops at the host check, before any file, key or feed.
+      Invoke-BoltOnReleaseBuildMasterStage -BuildToolingModulePath $script:RunnerPath -SourcePath $TestDrive -BuildMasterBuildId 1 -BuildNumber 1 -ExecutionId 1 `
+        -ApplicationName 'test' -ProductId $ProductId -Branch 'test' -Stage Prepare -ArtifactsRoot 'none' -ReleaseVersion $ReleaseVersion -SourceTag 'none' -CeilingTier 'QA' `
+        -ProGetUrl 'https://none.test' -ProGetApiKeySecretName 'ProGet.BuildMaster.API.Key.none' -SignToolPath 'none' -NuGetConfigPath 'none' -ExpectedHostName 'no-such-host' -Confirm:$false
+    }
+  }
+  It 'lets the runner start <ProductId> <ReleaseVersion>' -ForEach @(
+    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; ReleaseVersion = '0.2.0' }
+    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; ReleaseVersion = '0.2.1' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; ReleaseVersion = '0.2.1' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; ReleaseVersion = '0.2.17' }
+    @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; ReleaseVersion = '0.1.24' }
+  ) {
+    { Invoke-VersionProbe $ProductId $ReleaseVersion } | Should -Throw "*but the application is bound to 'no-such-host'*"
+  }
+  It 'has the runner refuse <ProductId> <ReleaseVersion>' -ForEach @(
+    @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; ReleaseVersion = '0.2.0'; Message = '*is not allowed for*' }
+    @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; ReleaseVersion = '0.2.1'; Message = '*is not allowed for*' }
+    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; ReleaseVersion = '0.3.0'; Message = '*ReleaseVersion*' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; ReleaseVersion = '0.2.01'; Message = '*ReleaseVersion*' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; ReleaseVersion = "0.2.1`n"; Message = '*ReleaseVersion*' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; ReleaseVersion = '0.2.1-pre'; Message = '*ReleaseVersion*' }
+  ) {
+    { Invoke-VersionProbe $ProductId $ReleaseVersion } | Should -Throw $Message
+  }
+  It 'decides 0.2.x in one function, so the strict checks cannot be skipped for a later patch' {
+    $script:RunnerText | Should -Not -Match "0\.2\.0"
+    [regex]::Matches($script:RunnerText, [regex]::Escape('Test-BoltOnReleaseCoordinator02x')).Count | Should -Be 1
+    # Section check at Prepare, section check at every later stage, and the manifest switch.
+    $script:RunnerText.Contains('if (-not $isCoordinator02x) { return }') | Should -BeTrue
+    $script:RunnerText.Contains('if ($isCoordinator02x) {') | Should -BeTrue
+    $script:RunnerText.Contains('-ActiveCoordinator020:$isCoordinator02x') | Should -BeTrue
+    (Get-Content -LiteralPath (Join-Path $script:Plans 'BoltOnPack/BoltOnManifest.ps1') -Raw) | Should -Match 'Test-BoltOnReleaseCoordinator02x'
+  }
+}
+
+Describe 'Retained signed files: changed after Prepare' {
+  BeforeEach {
+    $script:Kept = 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll'
+    $script:KeptPayload = [Collections.Generic.SortedDictionary[string, byte[]]]::new([StringComparer]::Ordinal)
+    $script:KeptPayload.Add($script:Kept, [byte[]](1, 2, 3))
+    $script:KeptRows = @([pscustomobject]@{ path = $script:Kept; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]](1, 2, 3))) })
+  }
+  It 'accepts the bytes frozen at Prepare' {
+    { Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths @($script:Kept) -Inventory $script:KeptRows -Payload $script:KeptPayload } | Should -Not -Throw
+  }
+  It 'refuses one changed byte' {
+    $script:KeptPayload[$script:Kept] = [byte[]](1, 2, 4)
+    { Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths @($script:Kept) -Inventory $script:KeptRows -Payload $script:KeptPayload } | Should -Throw '*changed since Prepare*'
+  }
+  It 'refuses a kept file that is missing from the payload or from the approval request' {
+    { Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths @('app/Other.dll') -Inventory $script:KeptRows -Payload $script:KeptPayload } | Should -Throw '*exactly once*'
+    $null = $script:KeptPayload.Remove($script:Kept)
+    { Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths @($script:Kept) -Inventory $script:KeptRows -Payload $script:KeptPayload } | Should -Throw '*exactly once*'
+  }
+  It 'has the runner check the signer at Prepare before the approval request is written, and the hash before packing' {
+    $check = $script:RunnerText.IndexOf('Test-BoltOnReleaseRetainedFile -Path (Join-Path $unsignedRoot $retained) -Signer $foundationSigner -TimestampSignerSha256 $timestampPolicy.ResponderSha256')
+    $check | Should -BeGreaterThan $script:RunnerText.IndexOf("if (`$Stage -ceq 'Prepare') {")
+    $check | Should -BeLessThan $script:RunnerText.IndexOf('$requestFact = Write-BoltOnReleaseJsonOnce -Path $requestPath')
+    $script:RunnerText.Contains('$foundationSigner = Get-ApplicationReleaseOwnerSigner -Owner Foundation') | Should -BeTrue
+    $hash = $script:RunnerText.IndexOf('Assert-BoltOnReleaseRetainedUnchanged -RetainedPaths @($product.RetainedSignedFiles)')
+    $hash | Should -BeGreaterThan 0
+    $hash | Should -BeLessThan $script:RunnerText.IndexOf('$archive = New-CoordinatorCandidateZip')
+  }
+}
+
+Describe 'Retained signed files: signer and timestamp, on released files (read-only)' -Skip:(-not $script:HasBoltOnEvidence) {
+  BeforeAll {
+    $script:Evidence = 'D:\ATAPArtifacts\BoltOnRelease'
+    $script:CommsBuild = "$script:Evidence\AceOutpost.BoltOn.CoordinatorCommunications\0.2.0\bm21782"
+    $script:ProxyBuild = "$script:Evidence\ATAP.Utilities.BoltOns.AIProxy\0.1.23\bm21809"
+    $script:KeptName = 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll'
+    $script:GoodFile = "$script:CommsBuild\Sign\Signed\$script:KeptName"
+    $script:FoundationPin = Get-ApplicationReleaseOwnerSigner -Owner Foundation
+    $script:TsaPin = (Get-BoltOnReleaseTimestampPolicy).ResponderSha256
+    $script:Bad = @{
+      Consulting = "$script:CommsBuild\Sign\Signed\app\AceOutpost.BoltOn.CoordinatorCommunications.dll"
+      OlderKey   = "$script:ProxyBuild\Sign\Signed\app\ATAP.Utilities.ETW.dll"
+      Unsigned   = "$script:CommsBuild\Prepare\Unsigned\app\AceOutpost.BoltOn.CoordinatorCommunications.dll"
+    }
+    function New-KeptCopy([string]$Source) {
+      # The wrong file under the right name.
+      $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $folder
+      $target = Join-Path $folder 'ATAP.Utilities.BoltOnFoundation.Interfaces.dll'
+      [IO.File]::WriteAllBytes($target, [IO.File]::ReadAllBytes($Source)); $target
+    }
+  }
+
+  It 'accepts the Interfaces file and MigrationContract by signature, not by a fixed hash' {
+    $r = Test-BoltOnReleaseRetainedFile -Path $script:GoodFile -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin
+    $r.signerSha256 | Should -BeExactly $script:FoundationPin.LeafSha256
+    $r.timestampSignerSha256 | Should -BeExactly $script:TsaPin
+    { Test-BoltOnReleaseRetainedFile -Path "$script:CommsBuild\Sign\Signed\app\ATAP.Utilities.Sqlite.MigrationContract.dll" -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin } | Should -Not -Throw
+  }
+  It 'refuses a file signed by Consulting under the right name' {
+    { Test-BoltOnReleaseRetainedFile -Path (New-KeptCopy $script:Bad.Consulting) -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin } | Should -Throw '*ATAP Consulting*not the pinned leaf*'
+  }
+  It 'refuses a file signed by the older Foundation key under the right name' {
+    $copy = New-KeptCopy $script:Bad.OlderKey
+    [string](Get-AuthenticodeSignature -LiteralPath $copy).Status | Should -BeExactly 'Valid'
+    { Test-BoltOnReleaseRetainedFile -Path $copy -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin } | Should -Throw '*ATAP Foundation*CDEB3095*not the pinned leaf*'
+  }
+  It 'refuses an unsigned file under the right name' {
+    { Test-BoltOnReleaseRetainedFile -Path (New-KeptCopy $script:Bad.Unsigned) -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin } | Should -Throw '*does not carry a Valid signature*'
+  }
+  It 'refuses a changed byte inside the signed file' {
+    $copy = New-KeptCopy $script:GoodFile
+    $bytes = [IO.File]::ReadAllBytes($copy); $bytes[0x400] = $bytes[0x400] -bxor 1; [IO.File]::WriteAllBytes($copy, $bytes)
+    { Test-BoltOnReleaseRetainedFile -Path $copy -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin } | Should -Throw '*does not carry a Valid signature*'
+  }
+  It 'refuses a timestamp responder other than the pinned one' {
+    { Test-BoltOnReleaseRetainedFile -Path $script:GoodFile -Signer $script:FoundationPin -TimestampSignerSha256 ('0' * 64) } | Should -Throw '*not the pinned responder*'
+  }
+  It 'refuses the right leaf when the pinned <Pin> differs' -ForEach @(@{ Pin = 'IssuingCaSha256' }, @{ Pin = 'RootSha256' }) {
+    $other = Get-ApplicationReleaseOwnerSigner -Owner Foundation
+    $other.$Pin = '0' * 64
+    { Test-BoltOnReleaseRetainedFile -Path $script:GoodFile -Signer $other -TimestampSignerSha256 $script:TsaPin } | Should -Throw '*does not chain to the pinned issuing CA and root*'
+  }
+  It 'refuses a signed-output check of retained files that names no signer for them' {
+    { Test-BoltOnReleaseSignedOutput -UnsignedRoot $TestDrive -SignedRoot $TestDrive -Inventory @(@{ path = 'a'; sha256 = 'b' }) -SignedFileNames @('a') -RetainedSignedFileNames @('b') -SigningWindows @{} -Signer $script:FoundationPin -TimestampSignerSha256 $script:TsaPin } | Should -Throw '*RetainedSigner*'
+  }
+
+  Context 'the independent verification, whole' {
+    BeforeAll {
+      . (Join-Path $script:Plans 'Invoke-BoltOnReleaseVerification.ps1')
+      function Invoke-ReleasedVerification([string]$Build, [string]$SignedRoot, [string]$RequestPath, [string]$SignaturesPath) {
+        $out = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).json"
+        $null = Invoke-BoltOnReleaseVerification -RequestPath $RequestPath -SignaturesPath $SignaturesPath -UnsignedRoot "$Build\Prepare\Unsigned" -SignedRoot $SignedRoot -OutputPath $out
+        Get-Content -LiteralPath $out -Raw | ConvertFrom-Json -Depth 12
+      }
+    }
+    It 'verifies the released <Release> with the Foundation signer for its retained file' -ForEach @(
+      @{ Release = 'AceOutpost.BoltOn.CoordinatorCommunications\0.2.0\bm21782' }, @{ Release = 'AceOutpost.BoltOn.Orchestrator\0.2.0\bm21786' }, @{ Release = 'ATAP.Utilities.BoltOns.AIProxy\0.1.23\bm21809' }
+    ) {
+      $build = "$script:Evidence\$Release"
+      $record = Invoke-ReleasedVerification $build "$build\Sign\Signed" "$build\Prepare\Approval-Request.json" "$build\Sign\signatures.json"
+      $record.status | Should -BeExactly 'Verified' -Because ([string]$record.PSObject.Properties['error']?.Value)
+      @($record.retainedFiles).Count | Should -Be 1
+      $record.retainedFiles[0].signerSha256 | Should -BeExactly $script:FoundationPin.LeafSha256
+      $record.pins.retainedLeaf | Should -BeExactly $script:FoundationPin.LeafSha256
+    }
+    It 'fails Communications when its kept file is <Kind>, even though the approval request holds that file''s hash' -ForEach @(
+      @{ Kind = 'Consulting'; Expected = '*not the pinned leaf*' }, @{ Kind = 'OlderKey'; Expected = '*not the pinned leaf*' }, @{ Kind = 'Unsigned'; Expected = '*does not carry a Valid signature*' }
+    ) {
+      $root = Join-Path $TestDrive "bad-$Kind"
+      Copy-Item -LiteralPath "$script:CommsBuild\Sign\Signed" -Destination $root -Recurse
+      [IO.File]::WriteAllBytes("$root\$script:KeptName", [IO.File]::ReadAllBytes($script:Bad[$Kind]))
+      $request = Get-Content -LiteralPath "$script:CommsBuild\Prepare\Approval-Request.json" -Raw | ConvertFrom-Json -Depth 14 -DateKind String
+      ($request.inventory | Where-Object path -CEQ $script:KeptName).sha256 = (Get-FileHash -LiteralPath $script:Bad[$Kind] -Algorithm SHA256).Hash
+      $requestPath = Join-Path $TestDrive "request-$Kind.json"; $request | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $requestPath
+      $signatures = Get-Content -LiteralPath "$script:CommsBuild\Sign\signatures.json" -Raw | ConvertFrom-Json -Depth 14 -DateKind String
+      $signatures.requestSha256 = (Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash
+      $signaturesPath = Join-Path $TestDrive "signatures-$Kind.json"; $signatures | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $signaturesPath
+      $record = Invoke-ReleasedVerification $script:CommsBuild $root $requestPath $signaturesPath
+      $record.status | Should -BeExactly 'Failed'
+      $record.error | Should -BeLike $Expected
+    }
+    It 'fails Communications when its kept file is changed after Prepare' {
+      $root = Join-Path $TestDrive 'changed'
+      Copy-Item -LiteralPath "$script:CommsBuild\Sign\Signed" -Destination $root -Recurse
+      # A good Foundation file, but not the one frozen at Prepare.
+      [IO.File]::WriteAllBytes("$root\$script:KeptName", [IO.File]::ReadAllBytes("$root\app\ATAP.Utilities.Sqlite.MigrationContract.dll"))
+      $record = Invoke-ReleasedVerification $script:CommsBuild $root "$script:CommsBuild\Prepare\Approval-Request.json" "$script:CommsBuild\Sign\signatures.json"
+      $record.status | Should -BeExactly 'Failed'
+      $record.error | Should -BeLike '*changed between the unsigned inventory and the signed output*'
+    }
   }
 }

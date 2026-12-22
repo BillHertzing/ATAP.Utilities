@@ -74,10 +74,12 @@ function Invoke-BoltOnReleaseVerification {
       $signatures = Get-Content -LiteralPath $SignaturesPath -Raw | ConvertFrom-Json -Depth 14 -DateKind String
       $product = Get-BoltOnReleaseProduct -ProductId ([string]$request.productId)
       $signer = Get-ApplicationReleaseOwnerSigner -Owner $product.Owner
+      # Retained files are Foundation libraries, whoever owns the product.
+      $foundation = Get-ApplicationReleaseOwnerSigner -Owner Foundation
       $policy = Get-BoltOnReleaseTimestampPolicy
       $record.productId = $product.ProductId
       $record.releaseVersion = [string]$request.releaseVersion
-      $record.pins = [ordered]@{ leaf = $signer.LeafSha256; issuingCa = $signer.IssuingCaSha256; root = $signer.RootSha256; timestampResponder = $policy.ResponderSha256; toleranceSeconds = $policy.ToleranceSeconds }
+      $record.pins = [ordered]@{ leaf = $signer.LeafSha256; issuingCa = $signer.IssuingCaSha256; root = $signer.RootSha256; retainedLeaf = $foundation.LeafSha256; retainedIssuingCa = $foundation.IssuingCaSha256; retainedRoot = $foundation.RootSha256; timestampResponder = $policy.ResponderSha256; toleranceSeconds = $policy.ToleranceSeconds }
       if ($signatures.status -cne 'SignedPendingIndependentVerification' -or $signatures.requestSha256 -cne $record.requestSha256 -or
           $signatures.productId -cne $request.productId -or $signatures.releaseVersion -cne $request.releaseVersion) {
         throw 'The signing record does not belong to this approval request, or signing did not complete.'
@@ -94,9 +96,10 @@ function Invoke-BoltOnReleaseVerification {
         throw 'The files the signing record names are not exactly the files the boundary allows.'
       }
       $result = Test-BoltOnReleaseSignedOutput -UnsignedRoot $UnsignedRoot -SignedRoot $SignedRoot -Inventory @($request.inventory) `
-        -SignedFileNames @($product.SignedFiles) -RetainedSignedFileNames @($product.RetainedSignedFiles) -SigningWindows $windows `
+        -SignedFileNames @($product.SignedFiles) -RetainedSignedFileNames @($product.RetainedSignedFiles) -RetainedSigner $foundation -SigningWindows $windows `
         -Signer $signer -TimestampSignerSha256 $policy.ResponderSha256 -ToleranceSeconds $policy.ToleranceSeconds
       $record.signedFiles = @($result.signedFiles)
+      $record.retainedFiles = @($result.retainedFiles)
       $record.unchangedFileCount = $result.unchangedFileCount
       $record.status = 'Verified'
     } catch {

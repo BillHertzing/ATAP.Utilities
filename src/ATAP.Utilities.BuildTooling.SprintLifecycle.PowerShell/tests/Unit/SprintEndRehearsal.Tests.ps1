@@ -243,6 +243,28 @@ Describe 'SprintEnd close rehearsal' -Tag 'Unit' {
         Should -Match 'NoSyntheticTaskCompletion'
     }
 
+    It 'reports what would block the merge, but not a reset or archive that is still pending' {
+      Mock Invoke-SprintEndLifecycle {
+        [PSCustomObject]@{
+          Ok = $false; DryRun = $true
+          Phases = [PSCustomObject]@{
+            ClosePlan = @([PSCustomObject]@{ WorktreePath = $script:shared })
+            MergeReadiness = [PSCustomObject]@{ Failures = @('has conflicts', 'still needs its reset'); Blockers = @('has conflicts') }
+            FinalBoundary = [PSCustomObject]@{ Skipped = $true }
+          }
+          Failures = @(); DatabaseCleanupMode = 'SprintDatabasesOnly'
+          BitwardenSecretsRemoved = $false; SqlInstancesRetained = $true
+          SyntheticTaskCompleted = $false; StableWorktreeWritesPlanned = @()
+          OperatorPromptsRequired = @()
+        }
+      }
+
+      $result = Invoke-SprintEndRehearsal @script:rehearsalParameters -SkipEvidence -Scenario DryRun
+
+      $result.Ok | Should -BeFalse
+      @($result.Failures | Where-Object { $_ -like 'MergeReadiness:*' }) | Should -Be 'MergeReadiness: has conflicts'
+    }
+
     It 'fails when the rehearsed close reports Bitwarden secret removal' {
       Mock Invoke-SprintEndLifecycle {
         [PSCustomObject]@{

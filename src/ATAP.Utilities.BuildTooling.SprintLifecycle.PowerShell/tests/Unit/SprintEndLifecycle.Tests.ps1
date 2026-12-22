@@ -330,6 +330,48 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
     }
   }
 
+  Context 'Invoke-SprintEndOverviewClose archive and resume' {
+    BeforeEach {
+      $script:overviewRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8))
+      $script:overviewPlanning = Join-Path $overviewRoot '_Planning-wt-20-Sprint-0010-work-items'
+      $script:overviewSource = Join-Path $overviewRoot 'Overview.Sprint0010.code-workspace'
+      $script:overviewCopy = Join-Path $overviewPlanning 'SprintRetrospective\WorkspaceArchive\Overview.Sprint0010.code-workspace'
+      $null = New-Item -ItemType Directory -Path $overviewPlanning -Force
+      Set-Content -LiteralPath $overviewSource -Value '{"folders":[]}'
+      $script:overviewParameters = @{ GitRoot = $overviewRoot; PlanningRoot = $overviewPlanning; SprintNumber = 10; Confirm = $false }
+      $script:updateErrors = @()
+      Mock Update-OverviewWorkspaceStableInfo { [PSCustomObject]@{ errors = $script:updateErrors; wasChanged = $true } }
+    }
+
+    It 'copies the workspace without touching the originals, then finishes and can be repeated' {
+      (Invoke-SprintEndOverviewClose @overviewParameters -ArchiveOnly -WhatIf).ArchiveWorkspacePath | Should -Be $overviewCopy
+      $overviewCopy | Should -Not -Exist
+      1..2 | ForEach-Object { (Invoke-SprintEndOverviewClose @overviewParameters -ArchiveOnly).Ok | Should -BeTrue }
+      $overviewCopy | Should -Exist
+      $overviewSource | Should -Exist
+      Should -Invoke Update-OverviewWorkspaceStableInfo -Times 0 -Exactly
+
+      (Invoke-SprintEndOverviewClose @overviewParameters).Ok | Should -BeTrue
+      $overviewSource | Should -Not -Exist
+      (Invoke-SprintEndOverviewClose @overviewParameters).AlreadyClosed | Should -BeTrue
+      (Invoke-SprintEndOverviewClose @overviewParameters -ArchiveOnly).AlreadyClosed | Should -BeTrue
+      Should -Invoke Update-OverviewWorkspaceStableInfo -Times 1 -Exactly
+    }
+
+    It 'refuses an archive copy that no longer matches the workspace' {
+      $null = Invoke-SprintEndOverviewClose @overviewParameters -ArchiveOnly
+      Add-Content -LiteralPath $overviewSource -Value ' '
+      { Invoke-SprintEndOverviewClose @overviewParameters -ArchiveOnly } | Should -Throw '*differs from*'
+      $overviewSource | Should -Exist
+    }
+
+    It 'keeps the workspace when the parent workspace could not be updated' {
+      $script:updateErrors = @('locked')
+      (Invoke-SprintEndOverviewClose @overviewParameters).Ok | Should -BeFalse
+      $overviewSource | Should -Exist
+    }
+  }
+
   Context 'Save-SprintHistoryArtifacts' {
     It 'archives the dotted artifact set and is idempotent' {
       $planning = Join-Path $TestDrive '_Planning-wt-20-Sprint-0010-work-items'
@@ -962,10 +1004,11 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
       Mock Set-SprintBoundaryContext { [PSCustomObject]@{ Errors = @() } }
       Mock Assert-MainBranchTemplateRef -ParameterFilter { $WhatIf } {
         [PSCustomObject]@{
-          Ok = $false
+          # The reset is already committed: a pending one refuses the pull request phase.
+          Ok = $true
           WhatIf = $true
-          WouldThrow = $true
-          Violations = @('fixture still points to a sprint ref before the planned boundary reset')
+          WouldThrow = $false
+          Violations = @()
         }
       }
       Mock Assert-MainBranchTemplateRef -ParameterFilter { -not $WhatIf } {
@@ -1013,7 +1056,7 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
       $result.Phases.BoundaryReset.Errors | Should -BeNullOrEmpty
       $result.Phases.TemplateRef.Count | Should -Be 2
       $result.Phases.TemplateRef.PlannedAfterBoundary | Should -Not -Contain $false
-      $result.Phases.TemplateRef.CurrentStateWouldThrow | Should -Not -Contain $false
+      $result.Phases.TemplateRef.CurrentStateWouldThrow | Should -Not -Contain $true
       $result.Phases.GitHub.Count | Should -Be 2
       $result.Phases.GitHub.PlannedAfterDryRun | Should -Not -Contain $false
       $result.Phases.GitHub.CurrentStateOk | Should -Not -Contain $true
@@ -1181,6 +1224,647 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
       $handoffSource | Should -Not -Match 'Remove-SprintDatabases'
       $handoffSource | Should -Match 'Set-SprintBoundaryContext'
       $handoffSource | Should -Match 'Remove-Item @handoffRemovalParams'
+    }
+  }
+
+  Context 'Invoke-SprintEndLifecycle merge readiness' {
+    BeforeAll {
+      $sourceRoot = Join-Path $moduleRoot '..'
+      . (Join-Path $moduleRoot 'private\Get-SprintEndMergeBlocker.ps1')
+      $script:realNativeCommand = ${function:Invoke-SprintEndNativeCommand}
+      . (Join-Path $sourceRoot 'ATAP.Utilities.BuildTooling.GitWorktree.PowerShell\public\Assert-MainBranchTemplateRef.ps1')
+      foreach ($helper in 'Resolve-WorkspaceFiles', 'Get-WorkspaceJson') {
+        . (Get-ChildItem -Path (Join-Path $sourceRoot 'ATAP.Utilities.BuildTooling.Common.PowerShell') -Recurse -Filter "$helper.ps1" | Select-Object -First 1).FullName
+      }
+      function Invoke-FixtureGit {
+        $output = & git -c user.name=fixture -c user.email=fixture@example.invalid @args 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git $args failed: $output" }
+        $output
+      }
+      function Set-FixtureWorkspace([string]$Worktree, [switch]$Main) {
+        $settings = if ($Main) {
+          [ordered]@{ 'atap.sharedVSCode.repoRoot' = 'C:/Repos/SharedVSCode'; 'atap.sharedVSCode.templateRef' = 'main'; 'atap.sharedVSCode.profile' = 'default' }
+        } else {
+          $leaf = 'SharedVSCode-wt-48-Sprint-0010-work-items'
+          [ordered]@{ 'atap.sharedVSCode.repoRoot' = "C:/Repos/$leaf"; 'atap.sharedVSCode.templateRef' = $leaf; 'atap.sharedVSCode.profile' = 'sprint-0010' }
+        }
+        [ordered]@{ folders = @(@{ path = '.' }); settings = $settings } | ConvertTo-Json -Depth 5 |
+          Set-Content -LiteralPath (Join-Path $Worktree 'Fixture.code-workspace')
+      }
+      function Publish-FixtureReset([string[]]$Worktree, [switch]$KeepLocal) {
+        foreach ($path in $Worktree) {
+          Set-FixtureWorkspace $path -Main
+          $null = Invoke-FixtureGit -C $path commit --quiet -a -m reset
+          if (-not $KeepLocal) { $null = Invoke-FixtureGit -C $path push --quiet origin HEAD }
+        }
+      }
+      function Set-FixturePullRequest([string]$State = 'OPEN', [string]$Head, [int]$Index = 0, [string]$Mergeable = 'MERGEABLE', [string]$Review = '', [string]$Check = 'pass') {
+        $script:pullRequests[(Split-Path $closeWorktrees[$Index] -Leaf) -replace '-wt-.*$'] = @{ State = $State; Head = $Head; Mergeable = $Mergeable; Review = $Review; Check = $Check }
+      }
+      function Get-FixtureSnapshot {
+        foreach ($path in $closeWorktrees) {
+          (Invoke-FixtureGit -C $path status --porcelain) -join '|'
+          Invoke-FixtureGit -C $path rev-parse HEAD
+          (Get-FileHash -LiteralPath (Join-Path $path 'Fixture.code-workspace')).Hash
+        }
+      }
+    }
+
+    BeforeEach {
+      $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8))
+      $script:remotes = Join-Path $script:root 'remotes'
+      $script:closeWorktrees = foreach ($name in 'SharedVSCode', '_Planning') {
+        $stable = Join-Path $script:root $name
+        $bare = Join-Path $script:remotes "$name.git"
+        $worktree = "$stable-wt-20-Sprint-0010-work-items"
+        $null = New-Item -ItemType Directory -Path $stable, $bare -Force
+        $null = Invoke-FixtureGit init --quiet --bare --initial-branch=main $bare
+        $null = Invoke-FixtureGit -C $stable init --quiet --initial-branch=main
+        # A GitHub address redirected to a local folder, so the fixture never uses the network.
+        $null = Invoke-FixtureGit -C $stable config "url.$($script:remotes.Replace('\', '/'))/.insteadOf" 'https://github.com/fixture/'
+        $null = Invoke-FixtureGit -C $stable remote add origin "https://github.com/fixture/$name.git"
+        $null = Invoke-FixtureGit -C $stable commit --quiet --allow-empty -m seed
+        $null = Invoke-FixtureGit -C $stable worktree add --quiet -b '20-Sprint-0010-work-items' $worktree
+        Set-FixtureWorkspace $worktree
+        $null = New-Item -ItemType Directory -Path (Join-Path $worktree 'SprintRetrospective')
+        Set-Content -LiteralPath (Join-Path $worktree 'SprintRetrospective\Notebook-SprintWorkSession-0010-End.md') -Value 'fixture'
+        $null = Invoke-FixtureGit -C $worktree add .
+        $null = Invoke-FixtureGit -C $worktree commit --quiet -m sprint
+        $null = Invoke-FixtureGit -C $worktree push --quiet origin HEAD
+        $worktree
+      }
+      $script:closeParameters = @{
+        GitRoot                     = $script:root
+        PlanningRoot                = $script:closeWorktrees[1]
+        SharedVSCodeWorktreePath    = $script:closeWorktrees[0]
+        WorktreePaths               = $script:closeWorktrees
+        EvidenceRoot                = Join-Path $script:root 'Evidence'
+        ApplyBoundary               = $true
+        VerifyCheckpoints           = $true
+        MergePullRequests           = $true
+        MergeAuthorizationConfirmed = $true
+        Confirm                     = $false
+      }
+      # Each repository has an open pull request that shows its pushed branch, unless a test changes it.
+      $script:pullRequests = @{}
+      0..1 | ForEach-Object { Set-FixturePullRequest -Index $_ }
+      $script:ghCalls = [System.Collections.Generic.List[string]]::new()
+      Mock Start-Sleep { }
+      Mock Get-SprintEndContext { [PSCustomObject]@{ Ok = $true; ClosedSprintNumber = '0010'; NextSprintNumber = '0011' } }
+      Mock Test-SprintEndCommandSurface { [PSCustomObject]@{ Ok = $true; Failures = @() } }
+      Mock Test-SprintPrerequisites { [PSCustomObject]@{ AllOk = $true; Failures = @() } }
+      Mock Get-SprintGeneratedArtifactState { [PSCustomObject]@{ Ok = $true; TrackedPaths = @(); CitedPaths = @(); Failures = @() } }
+      Mock Test-SprintCheckpointCoverage { [PSCustomObject]@{ Ok = $true; Failures = @() } }
+      Mock Test-SprintEndBoundaryState { [PSCustomObject]@{ Ok = $true; Failures = @() } }
+      Mock Set-SprintBoundaryContext {
+        if (-not $WhatIf) { foreach ($path in $WorktreePaths) { Set-FixtureWorkspace $path -Main } }
+        [PSCustomObject]@{ Errors = @() }
+      }
+      Mock Invoke-SprintEndGitHubClose { [PSCustomObject]@{ Ok = $true; Repository = (Split-Path $RepoPath -Leaf) } }
+      # Git runs for real against the fixture; only gh is replaced.
+      Mock Invoke-SprintEndNativeCommand {
+        & $script:realNativeCommand -FilePath $FilePath -ArgumentList $ArgumentList -AllowNonZeroExitCode:$AllowNonZeroExitCode
+      }
+      Mock Invoke-SprintEndNativeCommand -ParameterFilter { $FilePath -eq 'gh' } {
+        $verb = "$($ArgumentList[0]) $($ArgumentList[1])"
+        $name = ($ArgumentList[[array]::IndexOf($ArgumentList, '--repo') + 1] -split '/')[-1]
+        $script:ghCalls.Add("$name $verb")
+        $pr = $script:pullRequests[$name]
+        $oid = if ($pr) { $pr.Head }
+        if ($pr -and -not $oid) {
+          $oid = [string](& git --git-dir (Join-Path $script:remotes "$name.git") rev-parse 'refs/heads/20-Sprint-0010-work-items')
+        }
+        $value = switch ($verb) {
+          'pr list' { if ($pr) { , @(@(@{ number = 1; state = $pr.State; title = 't'; body = 'Closes #20'; headRefOid = $oid }) * ($pr.Copies ?? 1)) } else { , @() } }
+          'pr view' { @{ number = 1; state = $pr.State; isDraft = $false; mergeable = $pr.Mergeable; reviewDecision = $pr.Review; statusCheckRollup = @(); headRefOid = $oid } }
+          'pr checks' { , @(@{ bucket = $pr.Check; name = 'build' }) }
+          'issue view' { @{ number = 20; state = 'CLOSED' } }
+        }
+        [PSCustomObject]@{ Succeeded = $true; ExitCode = 0; Output = @(ConvertTo-Json -InputObject $value -Depth 5 -Compress) }
+      }
+    }
+
+    It 'refuses every merge when the same run leaves its resets uncommitted' {
+      $result = Invoke-SprintEndLifecycle @closeParameters
+
+      $result.Ok | Should -BeFalse
+      foreach ($name in 'SharedVSCode', '_Planning') {
+        @($result.Failures -like "MergeReadiness: $name has uncommitted changes: Fixture.code-workspace.*") | Should -HaveCount 1
+      }
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+      { Invoke-SprintEndLifecycle @closeParameters -ThrowOnFailure } | Should -Throw '*_Planning has uncommitted changes: Fixture.code-workspace*'
+    }
+
+    It 'merges both repositories once the resets are committed and pushed' {
+      Publish-FixtureReset $closeWorktrees
+      $result = Invoke-SprintEndLifecycle @closeParameters
+
+      $result.Failures | Should -BeNullOrEmpty
+      $result.Phases.MergeReadiness.Ok | Should -BeTrue
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 2 -Exactly
+    }
+
+    It 'touches no pull request when only the last repository has <Change> (<Switch>)' -ForEach @(
+      @{ Change = 'a modified file'; File = 'Fixture.code-workspace'; Switch = 'MergePullRequests' }
+      @{ Change = 'a modified file'; File = 'Fixture.code-workspace'; Switch = 'CreatePullRequests' }
+      @{ Change = 'an untracked file'; File = 'New-Adapter.md'; Switch = 'MergePullRequests' }
+    ) {
+      Publish-FixtureReset $closeWorktrees
+      # The boundary step makes the change, after the first state gate has passed.
+      Mock Set-SprintBoundaryContext {
+        Add-Content -LiteralPath (Join-Path $closeWorktrees[1] $File) -Value ' '
+        [PSCustomObject]@{ Errors = @() }
+      }
+      $closeParameters.Remove('MergePullRequests')
+      $closeParameters[$Switch] = $true
+      $result = Invoke-SprintEndLifecycle @closeParameters
+
+      $result.Failures | Should -Contain "MergeReadiness: _Planning has uncommitted changes: $File. Commit and push them, then re-run."
+      ($result.Failures -join ' ') | Should -Not -Match 'SharedVSCode has|SharedVSCode is'
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'refuses a reset that is committed but not pushed (create: <Create>)' -ForEach @(@{ Create = $false }, @{ Create = $true }) {
+      Publish-FixtureReset $closeWorktrees[0]
+      Publish-FixtureReset $closeWorktrees[1] -KeepLocal
+      $result = Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests:$Create
+
+      $result.Failures | Should -HaveCount 1
+      $result.Failures[0] | Should -BeLike 'MergeReadiness: _Planning is not ready to merge: *push it first.'
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'asks the remote instead of trusting a stale tracking ref' {
+      Publish-FixtureReset $closeWorktrees
+      Set-FixturePullRequest -Head ([string](Invoke-FixtureGit -C $closeWorktrees[0] rev-parse HEAD))
+      $branch = 'refs/heads/20-Sprint-0010-work-items'
+      $null = Invoke-FixtureGit -C (Join-Path $remotes 'SharedVSCode.git') update-ref $branch "$branch~1"
+      $result = Invoke-SprintEndLifecycle @closeParameters
+
+      $result.Failures | Should -HaveCount 1
+      $result.Failures[0] | Should -BeLike 'MergeReadiness: SharedVSCode is not ready to merge: *'
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'refuses when the remote cannot be read' {
+      Publish-FixtureReset $closeWorktrees
+      Remove-Item -LiteralPath (Join-Path $remotes 'SharedVSCode.git') -Recurse -Force
+      $result = Invoke-SprintEndLifecycle @closeParameters
+
+      $result.Failures | Should -HaveCount 1
+      $result.Failures[0] | Should -BeLike 'MergeReadiness: SharedVSCode*could not be checked*'
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'handles a missing remote branch: <Case>' -ForEach @(
+      @{ Case = 'first pull request, which pushes it'; Create = $true; State = $null; Same = $false; Allowed = $true }
+      @{ Case = 'never pushed'; Create = $false; State = $null; Same = $false; Allowed = $false }
+      @{ Case = 'already merged by an earlier partial close'; Create = $true; State = 'MERGED'; Same = $true; Allowed = $true }
+      @{ Case = 'merged without the latest commit'; Create = $true; State = 'MERGED'; Same = $false; Allowed = $false }
+      @{ Case = 'pull request closed without a merge'; Create = $true; State = 'CLOSED'; Same = $true; Allowed = $false }
+    ) {
+      Publish-FixtureReset $closeWorktrees
+      $null = Invoke-FixtureGit -C $closeWorktrees[0] push --quiet origin --delete '20-Sprint-0010-work-items'
+      $script:pullRequests.Remove('SharedVSCode')
+      if ($State) {
+        $oid = if ($Same) { [string](Invoke-FixtureGit -C $closeWorktrees[0] rev-parse HEAD) } else { '0' * 40 }
+        Set-FixturePullRequest -State $State -Head $oid
+      }
+      Mock Invoke-SprintEndGitHubClose -ParameterFilter { $CreateIfMissing -and -not $Merge } {
+        $null = Invoke-FixtureGit -C $RepoPath push --quiet origin HEAD
+        Set-FixturePullRequest
+        [PSCustomObject]@{ Ok = $true; Repository = 'SharedVSCode' }
+      }
+      $result = Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests:$Create
+
+      $result.Ok | Should -Be $Allowed
+      Should -Invoke Invoke-SprintEndGitHubClose -ParameterFilter { $Merge } -Times ($Allowed ? 2 : 0) -Exactly
+      Should -Invoke Invoke-SprintEndGitHubClose -ParameterFilter { -not $Merge } -Times (($Allowed -and -not $State) ? 1 : 0) -Exactly
+    }
+
+    It 'reports under -WhatIf the refusal a live run would give: <Case>' -ForEach @(
+      @{ Case = 'reset not applied yet' }
+      @{ Case = 'reset applied but not committed' }
+      @{ Case = 'reset committed but not pushed' }
+    ) {
+      if ($Case -like '*not committed') { foreach ($path in $closeWorktrees) { Set-FixtureWorkspace $path -Main } }
+      if ($Case -like '*not pushed') { Publish-FixtureReset $closeWorktrees -KeepLocal }
+      $before = Get-FixtureSnapshot
+      $planned = Invoke-SprintEndLifecycle @closeParameters -WhatIf
+      Get-FixtureSnapshot | Should -Be $before
+      $live = Invoke-SprintEndLifecycle @closeParameters
+
+      $planned.DryRun | Should -BeTrue
+      $planned.Failures | Should -HaveCount 2
+      $live.Failures | Should -HaveCount 2
+      if ($Case -like '*not applied yet') {
+        $planned.Failures[0] | Should -BeLike 'MergeReadiness: SharedVSCode still needs its boundary reset*Fixture.code-workspace - templateRef is*repoRoot is*'
+      } else {
+        $planned.Failures | Should -Be $live.Failures
+      }
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    # CL-D21-33 findings F1, F2, F4 and F5.
+    It 'refuses sprint settings when -ApplyBoundary is left out (WhatIf: <Dry>)' -ForEach @(@{ Dry = $false }, @{ Dry = $true }) {
+      $closeParameters.Remove('ApplyBoundary')
+      $result = Invoke-SprintEndLifecycle @closeParameters -WhatIf:$Dry
+
+      $result.Failures | Should -HaveCount 2
+      $result.Failures[0] | Should -BeLike 'MergeReadiness: SharedVSCode still needs its boundary reset*templateRef is*repoRoot is*'
+      $result.Phases.MergeReadiness.Blockers | Should -HaveCount 2
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'merges a clean reset when -ApplyBoundary is left out' {
+      Publish-FixtureReset $closeWorktrees
+      $closeParameters.Remove('ApplyBoundary')
+      (Invoke-SprintEndLifecycle @closeParameters).Failures | Should -BeNullOrEmpty
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 2 -Exactly
+    }
+
+    It 'blocks the first merge, live and in a dry run, when only the last repository has a problem' {
+      Publish-FixtureReset $closeWorktrees
+      $cases = @(
+        @{ Case = 'conflicts'; Pr = @{ Mergeable = 'CONFLICTING' }; Expected = 'has conflicts with main' }
+        @{ Case = 'an unknown merge state'; Pr = @{ Mergeable = 'UNKNOWN' }; Expected = 'has not confirmed' }
+        @{ Case = 'a failed required check'; Pr = @{ Check = 'fail' }; Expected = 'build (fail)' }
+        @{ Case = 'a pending required check'; Pr = @{ Check = 'pending' }; Expected = 'build (pending)' }
+        @{ Case = 'a requested change'; Pr = @{ Review = 'CHANGES_REQUESTED' }; Expected = 'waiting for a review' }
+        @{ Case = 'a closed pull request'; Pr = @{ State = 'CLOSED' }; Expected = 'closed without merging' }
+        @{ Case = 'a pull request at another commit'; Pr = @{ Head = '1' * 40 }; Expected = 'does not show' }
+        @{ Case = 'two pull requests'; Pr = @{ }; Copies = 2; Expected = '2 pull requests' }
+        @{ Case = 'no pull request'; None = $true; Expected = 'has no pull request' }
+      )
+      foreach ($case in $cases) {
+        if ($case.None) { $script:pullRequests.Remove('_Planning') } else { $pr = $case.Pr; Set-FixturePullRequest -Index 1 @pr }
+        if ($case.Copies) { $script:pullRequests['_Planning'].Copies = $case.Copies }
+        foreach ($dry in $false, $true) {
+          $result = Invoke-SprintEndLifecycle @closeParameters -WhatIf:$dry
+          $because = "of $($case.Case) (WhatIf: $dry): $($result.Failures -join '; ')"
+          $result.Failures | Should -HaveCount 1 -Because $because
+          $result.Failures[0] | Should -BeLike 'MergeReadiness: _Planning is not ready to merge: *' -Because $because
+          $result.Failures[0].Contains($case.Expected) | Should -BeTrue -Because $because
+        }
+      }
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'waits for GitHub to finish working out conflicts, and accepts a repository with no required checks' {
+      Publish-FixtureReset $closeWorktrees
+      $script:views = 0
+      Mock Invoke-SprintEndNativeCommand -ParameterFilter { $FilePath -eq 'gh' -and "$ArgumentList" -like 'pr view*' } {
+        $script:views++
+        [PSCustomObject]@{ Succeeded = $true; ExitCode = 0; Output = @('{"mergeable":"' + ($script:views -eq 1 ? 'UNKNOWN' : 'MERGEABLE') + '","reviewDecision":""}') }
+      }
+      Mock Invoke-SprintEndNativeCommand -ParameterFilter { $FilePath -eq 'gh' -and "$ArgumentList" -like 'pr checks*' } {
+        [PSCustomObject]@{ Succeeded = $false; ExitCode = 1; Output = @("no required checks reported on the '20-Sprint-0010-work-items' branch") }
+      }
+      (Invoke-SprintEndLifecycle @closeParameters).Failures | Should -BeNullOrEmpty
+      Should -Invoke Start-Sleep -Times 1 -Exactly
+    }
+
+    It 'refuses when gh gives an unreadable answer to <Verb>' -ForEach @(@{ Verb = 'pr list' }, @{ Verb = 'pr checks' }) {
+      Publish-FixtureReset $closeWorktrees
+      Mock Invoke-SprintEndNativeCommand -ParameterFilter { $FilePath -eq 'gh' -and "$ArgumentList" -like "$Verb*" } {
+        [PSCustomObject]@{ Succeeded = $true; ExitCode = 0; Output = @('something else') }
+      }
+      $result = Invoke-SprintEndLifecycle @closeParameters
+      $result.Failures | Should -HaveCount 2
+      $result.Failures[0] | Should -BeLike '*GitHub could not be checked*'
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+    }
+
+    It 'merges nothing when a pull request it just created has conflicts' {
+      Publish-FixtureReset $closeWorktrees
+      $script:pullRequests.Remove('_Planning')
+      Mock Invoke-SprintEndGitHubClose -ParameterFilter { -not $Merge } { Set-FixturePullRequest -Index 1 -Mergeable CONFLICTING }
+      $result = Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests
+
+      $result.Failures | Should -HaveCount 1
+      $result.Failures[0] | Should -BeLike '*_Planning*has conflicts with main*'
+      $result.Phases.MergeReadiness.Ok | Should -BeFalse
+      Should -Invoke Invoke-SprintEndGitHubClose -ParameterFilter { $Merge } -Times 0 -Exactly
+    }
+
+    It 'stops at the first repository that fails to merge' {
+      Publish-FixtureReset $closeWorktrees
+      Mock Invoke-SprintEndGitHubClose { throw 'merge failed' }
+      $result = Invoke-SprintEndLifecycle @closeParameters
+
+      $result.Ok | Should -BeFalse
+      $result.Phases.GitHub[1].Skipped | Should -BeTrue
+      Should -Invoke Invoke-SprintEndGitHubClose -Times 1 -Exactly
+    }
+
+    It 'restores the prompt settings it changes' {
+      $before = $env:GIT_TERMINAL_PROMPT
+      try {
+        $env:GIT_TERMINAL_PROMPT = $null
+        $null = Get-SprintEndMergeBlocker -RepoPath $closeWorktrees[0] -Merge
+        Test-Path Env:GIT_TERMINAL_PROMPT | Should -BeFalse
+      } finally { $env:GIT_TERMINAL_PROMPT = $before }
+    }
+
+    # CL-D21-53 findings 1, 3 and 4. Git is real; GitHub's squash merge is played by the local remote.
+    Context 'commits made after the pull request merged' {
+      BeforeAll {
+        function Add-FixtureCommit([string]$Name, [string]$Value = $Name) {
+          Set-Content -LiteralPath (Join-Path $lateWorktree $Name) -Value $Value
+          $null = Invoke-FixtureGit -C $lateWorktree add .
+          $null = Invoke-FixtureGit -C $lateWorktree commit --quiet -m $Name
+        }
+        function Get-FixtureHead([string]$Ref = 'HEAD') { [string](Invoke-FixtureGit -C $lateWorktree rev-parse $Ref) }
+        function Merge-FixtureBranch {
+          $branch = [string](Invoke-FixtureGit -C $lateWorktree branch --show-current)
+          $null = Invoke-FixtureGit -C $lateWorktree push --quiet origin HEAD
+          $tree = Invoke-FixtureGit --git-dir $lateRemote merge-tree --write-tree --allow-unrelated-histories refs/heads/main $branch
+          $commit = Invoke-FixtureGit --git-dir $lateRemote commit-tree @($tree)[0] -p refs/heads/main -m squash
+          $null = Invoke-FixtureGit --git-dir $lateRemote update-ref refs/heads/main $commit
+          Set-FixturePullRequest -State MERGED -Head (Get-FixtureHead)
+          $null = Invoke-FixtureGit -C $lateWorktree push --quiet origin --delete $branch
+        }
+        function Get-PrintedStep([object]$Result) {
+          $Result.Failures | Should -HaveCount 1
+          @($Result.Failures[0] -split '\r?\n' | Where-Object { $_ -like '    git *' } | ForEach-Object Trim)
+        }
+        # Runs the printed lines unchanged. -IgnoreErrors is a person who pastes them all at once.
+        function Invoke-PrintedStep([string[]]$Step, [switch]$IgnoreErrors) {
+          $Step | Should -Not -BeNullOrEmpty
+          foreach ($line in $Step) {
+            try { $null = Invoke-FixtureGit -C $lateWorktree @(($line -split ' ') | Select-Object -Skip 1) } catch { if (-not $IgnoreErrors) { throw } }
+          }
+        }
+        function Get-MainFile([string]$Name) { Invoke-FixtureGit --git-dir $lateRemote show "main:$Name" }
+        function Invoke-FixtureClose { Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests }
+      }
+
+      BeforeEach {
+        $script:lateWorktree = $closeWorktrees[0]
+        $script:lateRemote = Join-Path $remotes 'SharedVSCode.git'
+        $script:sprintBranch = '20-Sprint-0010-work-items'
+        # Main starts from the shared seed commit, as on GitHub.
+        $null = Invoke-FixtureGit -C $lateWorktree push --quiet origin 'main:main'
+        Publish-FixtureReset $closeWorktrees
+        Add-FixtureCommit 'Shared.md' "one`ntwo"
+        Merge-FixtureBranch
+        # A recovery branch gets its own pull request.
+        Mock Invoke-SprintEndGitHubClose -ParameterFilter { $CreateIfMissing -and -not $Merge } { Set-FixturePullRequest -Head (Get-FixtureHead) }
+      }
+
+      It 'prints steps that bring <Case> into main' -ForEach @(
+        @{ Case = 'an ordinary commit' }, @{ Case = 'a merge commit' }, @{ Case = 'a commit made after the refusal' }
+      ) {
+        # The same line that already merged is changed again.
+        Add-FixtureCommit 'Shared.md' "one`ntwo again"
+        if ($Case -eq 'a merge commit') {
+          $null = Invoke-FixtureGit -C $lateWorktree branch side HEAD~1
+          $null = Invoke-FixtureGit -C $lateWorktree switch --quiet side
+          Add-FixtureCommit 'Side.md'
+          $null = Invoke-FixtureGit -C $lateWorktree switch --quiet $sprintBranch
+          $null = Invoke-FixtureGit -C $lateWorktree merge --quiet --no-ff --no-commit side
+          # Content that exists only in the merge commit itself.
+          Add-FixtureCommit 'OnlyInMerge.md'
+          Get-FixtureHead 'HEAD^2' | Should -Not -BeNullOrEmpty
+        }
+        $refused = Invoke-FixtureClose
+        $steps = Get-PrintedStep $refused
+        $refused.Failures[0] | Should -BeLike 'MergeReadiness: SharedVSCode is not ready to merge: pull request #1 already merged without every commit of*'
+        if ($Case -eq 'a commit made after the refusal') { Add-FixtureCommit 'OtherChat.md' }
+
+        Invoke-PrintedStep $steps
+        $script:pullRequests.Remove('SharedVSCode')
+        (Invoke-FixtureClose).Failures | Should -BeNullOrEmpty
+        Should -Invoke Invoke-SprintEndGitHubClose -ParameterFilter { $Merge } -Times 2 -Exactly
+        Merge-FixtureBranch
+        Get-MainFile 'Shared.md' | Should -Be 'one', 'two again'
+        if ($Case -eq 'a merge commit') { Get-MainFile 'Side.md' | Should -Be 'Side.md'; Get-MainFile 'OnlyInMerge.md' | Should -Be 'OnlyInMerge.md' }
+        if ($Case -eq 'a commit made after the refusal') { Get-MainFile 'OtherChat.md' | Should -Be 'OtherChat.md' }
+      }
+
+      It 'refuses a commit another chat adds to the sprint branch after the recovery (<Where>, new pull request merged: <Merged>)' -ForEach @(
+        @{ Where = 'here'; Merged = $false }, @{ Where = 'here'; Merged = $true }, @{ Where = 'on GitHub only'; Merged = $false }, @{ Where = 'on GitHub only'; Merged = $true }
+      ) {
+        Add-FixtureCommit 'Late.md'
+        Invoke-PrintedStep (Get-PrintedStep (Invoke-FixtureClose))
+        $script:pullRequests.Remove('SharedVSCode')
+        if ($Merged) { Merge-FixtureBranch }
+        $other = Join-Path $root 'other'
+        $null = Invoke-FixtureGit -C $lateWorktree worktree add --quiet --detach $other $sprintBranch
+        Set-Content -LiteralPath (Join-Path $other 'OtherChat.md') -Value 'other'
+        $null = Invoke-FixtureGit -C $other add .
+        $null = Invoke-FixtureGit -C $other commit --quiet -m other
+        if ($Where -eq 'here') { $null = Invoke-FixtureGit -C $other branch -f $sprintBranch HEAD }
+        else { $null = Invoke-FixtureGit -C $other push --quiet origin "HEAD:refs/heads/$sprintBranch" }
+
+        $refused = Invoke-FixtureClose
+        $steps = Get-PrintedStep $refused
+        Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+        # Teardown alone would delete the branch, so it must refuse too.
+        $teardown = $closeParameters.Clone()
+        $teardown.Remove('MergePullRequests')
+        $reason = @((Invoke-SprintEndLifecycle @teardown -WriteHandoff).Failures -like 'TeardownReadiness: SharedVSCode is not ready for teardown: *')
+        $reason | Should -HaveCount 1
+        $reason[0] | Should -BeLike '*every commit of*'
+
+        # Two recoveries within one second would share a name; a person never does that.
+        if ($Merged) { $steps = $steps -replace '(-r\d{14})', '$1b' }
+        Invoke-PrintedStep $steps
+        if ($Merged) { $script:pullRequests.Remove('SharedVSCode') }
+        (Invoke-FixtureClose).Failures | Should -BeNullOrEmpty
+        Merge-FixtureBranch
+        Get-MainFile 'OtherChat.md' | Should -Be 'other'
+        Get-MainFile 'Late.md' | Should -Be 'Late.md'
+      }
+
+      It 'refuses an incomplete copy, whatever commands made it' {
+        $merged = Get-FixtureHead
+        Add-FixtureCommit 'Late1.md'
+        $null = Invoke-FixtureGit -C $lateWorktree branch side $merged
+        $null = Invoke-FixtureGit -C $lateWorktree switch --quiet side
+        Add-FixtureCommit 'Side.md'
+        $null = Invoke-FixtureGit -C $lateWorktree switch --quiet $sprintBranch
+        $null = Invoke-FixtureGit -C $lateWorktree merge --quiet --no-ff --no-edit side
+        Add-FixtureCommit 'Late2.md'
+        # The commands printed before CL-D21-53, which stop at the merge commit.
+        Invoke-PrintedStep -IgnoreErrors @('git fetch origin', "git switch --no-track -c $sprintBranch-r1 origin/main", "git cherry-pick $merged..$(Get-FixtureHead)", 'git push -u origin HEAD')
+        $script:pullRequests.Remove('SharedVSCode')
+
+        (Test-SprintEndWorktreeState -WorktreePaths $lateWorktree).PerWorktree[0].InProgress | Should -Contain 'sequencer'
+        (Invoke-FixtureClose).Failures | Should -Be 'WorktreeState'
+        $null = Invoke-FixtureGit -C $lateWorktree cherry-pick --quit
+        $refused = Invoke-FixtureClose
+        $refused.Failures[0] | Should -BeLike "*branch '$sprintBranch-r1' does not contain every commit of $sprintBranch*"
+        Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+
+        # The printed steps also finish a copy that was started another way.
+        Invoke-PrintedStep (Get-PrintedStep $refused)
+        (Invoke-FixtureClose).Failures | Should -BeNullOrEmpty
+        Merge-FixtureBranch
+        foreach ($name in 'Late1.md', 'Side.md', 'Late2.md') { Get-MainFile $name | Should -Be $name }
+      }
+
+      It 'refuses when the sprint branch is gone or the pull request goes elsewhere' {
+        $null = Invoke-FixtureGit -C $lateWorktree branch -m "$sprintBranch-renamed"
+        (Invoke-FixtureClose).Failures | Should -BeLike '*no longer exists here*'
+        $null = Invoke-FixtureGit -C $lateWorktree branch -m $sprintBranch
+        Mock Invoke-SprintEndNativeCommand -ParameterFilter { $FilePath -eq 'gh' -and "$ArgumentList" -like 'pr list*fixture/SharedVSCode*' } {
+          [PSCustomObject]@{ Succeeded = $true; ExitCode = 0; Output = @(ConvertTo-Json -Compress -InputObject @(@{ number = 1; state = 'MERGED'; headRefOid = (Get-FixtureHead); baseRefName = 'develop' })) }
+        }
+        (Invoke-FixtureClose).Failures | Should -BeLike "*goes to 'develop', not to main*"
+        Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+      }
+
+      It 'says how to update a worktree that is behind the merged commit' {
+        $merged = Get-FixtureHead
+        $null = Invoke-FixtureGit -C $lateWorktree reset --quiet --hard HEAD~1
+        $refused = Invoke-FixtureClose
+        $refused.Failures | Should -HaveCount 1
+        $refused.Failures[0] | Should -BeLike '*the worktree is behind*nothing here is missing*'
+        $refused.Failures[0] -match 'run: (?<step>git merge --ff-only [0-9a-f]{40})\. Then re-run' | Should -BeTrue
+        Invoke-PrintedStep $Matches.step
+        Get-FixtureHead | Should -Be $merged
+        (Invoke-FixtureClose).Failures | Should -BeNullOrEmpty
+
+        # Another computer pushed and merged it, so the commit is not in this repository.
+        Set-FixturePullRequest -State MERGED -Head ('1' * 40)
+        (Invoke-FixtureClose).Failures[0] | Should -BeLike '*not in this repository yet*run: git fetch origin refs/pull/1/head. Then re-run*'
+      }
+
+      It 'leaves nothing half-finished when <Case> and every line is run anyway' -ForEach @(
+        @{ Case = 'another chat edit blocks the switch' }, @{ Case = 'the new branch name exists' }
+      ) {
+        # Main has moved on, so switching to it has to change the edited file.
+        $null = Invoke-FixtureGit -C $lateWorktree fetch --quiet origin
+        $null = Invoke-FixtureGit -C $lateWorktree switch --quiet --detach origin/main
+        Add-FixtureCommit 'Shared.md' 'from main'
+        $null = Invoke-FixtureGit -C $lateWorktree push --quiet origin HEAD:main
+        $null = Invoke-FixtureGit -C $lateWorktree switch --quiet $sprintBranch
+        Add-FixtureCommit 'Late.md'
+        $head = Get-FixtureHead
+        $steps = Get-PrintedStep (Invoke-FixtureClose)
+        if ($Case -like 'another*') { Set-Content -LiteralPath (Join-Path $lateWorktree 'Shared.md') -Value 'unsaved edit' }
+        else { $null = Invoke-FixtureGit -C $lateWorktree branch (($steps -match ' switch ')[0] -split ' ')[4] origin/main }
+
+        Invoke-PrintedStep $steps -IgnoreErrors
+        Get-FixtureHead | Should -Be $head
+        [string](Invoke-FixtureGit -C $lateWorktree branch --show-current) | Should -Be $sprintBranch
+        (Test-SprintEndWorktreeState -WorktreePaths $lateWorktree).PerWorktree[0].InProgress | Should -BeNullOrEmpty
+        Invoke-FixtureGit -C $lateWorktree ls-remote origin "refs/heads/$sprintBranch" | Should -BeNullOrEmpty
+        if ($Case -like 'another*') { Get-Content -LiteralPath (Join-Path $lateWorktree 'Shared.md') | Should -Be 'unsaved edit' }
+      }
+    }
+
+    Context 'with the history and overview archive' {
+      BeforeEach {
+        foreach ($suffix in 'md', 'html', 'Accomplished.html', 'ProceduralDetails.html') { Set-Content (Join-Path $closeWorktrees[1] "Tasks.Sprint0010.$suffix") 'x' }
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] add .
+        Publish-FixtureReset $closeWorktrees
+        $script:overviewSource = Join-Path $root 'Overview.Sprint0010.code-workspace'
+        Set-Content -LiteralPath $overviewSource -Value '{"folders":[]}'
+        $script:archiveNames = @('SprintHistory/Sprint0010/Tasks.Sprint0010.md', 'SprintRetrospective/WorkspaceArchive/Overview.Sprint0010.code-workspace')
+        $closeParameters.ArchiveHistory = $true
+        $closeParameters.CloseOverview = $true
+        Mock Update-OverviewWorkspaceStableInfo { [PSCustomObject]@{ errors = @() } }
+        Mock New-SprintEndHandoff { [PSCustomObject]@{ Ok = $true } }
+        Mock Invoke-SprintEndInfrastructureCleanup { [PSCustomObject]@{ Ok = $true } }
+        # Like GitHub: the merge removes the remote branch.
+        Mock Invoke-SprintEndGitHubClose {
+          $index = [array]::IndexOf($closeWorktrees, $RepoPath)
+          Set-FixturePullRequest -Index $index -State MERGED -Head ([string](Invoke-FixtureGit -C $RepoPath rev-parse HEAD))
+          if (Invoke-FixtureGit -C $RepoPath ls-remote origin 'refs/heads/20-*') { $null = Invoke-FixtureGit -C $RepoPath push --quiet origin --delete '20-Sprint-0010-work-items' }
+          [PSCustomObject]@{ Ok = $true; Repository = (Split-Path $RepoPath -Leaf) }
+        }
+      }
+
+      It 'puts the archive in the merged commit, and a close that stops after the merge can resume' {
+        $apply = $closeParameters.Clone()
+        $apply.Remove('MergePullRequests')
+        $first = Invoke-SprintEndLifecycle @apply
+        $first.Failures | Should -BeNullOrEmpty
+        $first.Phases.Overview.Deferred | Should -BeTrue
+        $overviewSource | Should -Exist
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] add .
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] commit --quiet -m archive
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] push --quiet origin HEAD
+        # Repeating the first step keeps the workspace other chats still use.
+        (Invoke-SprintEndLifecycle @apply).Phases.Overview.Deferred | Should -BeTrue
+
+        $script:handoffs = 0
+        Mock New-SprintEndHandoff { if (++$script:handoffs -eq 1) { throw 'stopped' }; [PSCustomObject]@{ Ok = $true } }
+        $stopped = Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests -WriteHandoff
+        $stopped.Failures | Should -Be 'Handoff'
+        $overviewSource | Should -Not -Exist
+        $merged = Invoke-FixtureGit -C $closeWorktrees[1] ls-tree -r --name-only $script:pullRequests['_Planning'].Head
+        foreach ($name in $archiveNames) { $merged | Should -Contain $name }
+
+        $resumed = Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests -WriteHandoff
+        $resumed.Failures | Should -BeNullOrEmpty
+        $resumed.Phases.Overview.AlreadyClosed | Should -BeTrue
+        Invoke-FixtureGit -C $closeWorktrees[1] status --porcelain | Should -BeNullOrEmpty
+      }
+
+      It 'refuses the merge while the archive is <Case>' -ForEach @(@{ Case = 'not written'; Dry = $true }, @{ Case = 'not committed'; Dry = $false }) {
+        $result = Invoke-SprintEndLifecycle @closeParameters -WhatIf:$Dry
+        $result.Failures | Should -Not -BeNullOrEmpty
+        $result.Failures | Should -BeLike 'MergeReadiness: *'
+        foreach ($name in $archiveNames) { ($result.Failures -join '; ').Contains($name) | Should -BeTrue }
+        Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+        $overviewSource | Should -Exist
+        Test-Path (Join-Path $closeWorktrees[1] $archiveNames[0]) | Should -Be (-not $Dry)
+      }
+
+      It 'does not start teardown with an uncommitted archive' {
+        $closeParameters.Remove('MergePullRequests')
+        $result = Invoke-SprintEndLifecycle @closeParameters -WriteHandoff -CleanupInfrastructure
+        $result.Failures | Should -HaveCount 1
+        $result.Failures[0] | Should -BeLike 'ArchiveNotCommitted: *'
+        Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+        $overviewSource | Should -Exist
+      }
+
+      # CL-D21-53 finding 2.
+      It 'does not tear down, or remove the overview workspace, until the archive has merged' {
+        $closeParameters.Remove('MergePullRequests')
+        $null = Invoke-SprintEndLifecycle @closeParameters
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] add .
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] commit --quiet -m archive
+        $closeParameters.Remove('ApplyBoundary')
+        Set-FixturePullRequest -State MERGED -Head ([string](Invoke-FixtureGit -C $closeWorktrees[0] rev-parse HEAD))
+        foreach ($state in 'committed', 'pushed') {
+          if ($state -eq 'pushed') { $null = Invoke-FixtureGit -C $closeWorktrees[1] push --quiet origin HEAD }
+          foreach ($dry in $false, $true) {
+            $result = Invoke-SprintEndLifecycle @closeParameters -WriteHandoff -CleanupInfrastructure -WhatIf:$dry
+            $result.Failures | Should -HaveCount 1 -Because "the archive is only $state"
+            $result.Failures[0] | Should -BeLike 'TeardownReadiness: _Planning is not ready for teardown: *has not merged*'
+          }
+          (Invoke-SprintEndLifecycle @closeParameters).Phases.Overview.Deferred | Should -BeTrue
+          $overviewSource | Should -Exist
+        }
+        Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+        Should -Invoke Invoke-SprintEndInfrastructureCleanup -Times 0 -Exactly
+
+        # Creating pull requests is not merging them.
+        (Invoke-SprintEndLifecycle @closeParameters -CreatePullRequests -WriteHandoff).Failures | Should -BeLike 'TeardownReadiness: *'
+        Set-FixturePullRequest -Index 1 -State MERGED -Head ([string](Invoke-FixtureGit -C $closeWorktrees[1] rev-parse HEAD))
+        $done = Invoke-SprintEndLifecycle @closeParameters -WriteHandoff -CleanupInfrastructure
+        $done.Failures | Should -BeNullOrEmpty
+        $overviewSource | Should -Not -Exist
+        Should -Invoke New-SprintEndHandoff -Times 1 -Exactly
+      }
+
+      It 'reports a changed board or a missing workspace instead of throwing' {
+        $history = Join-Path $closeWorktrees[1] 'SprintHistory\Sprint0010'
+        $null = New-Item -ItemType Directory -Path $history
+        Set-Content (Join-Path $history 'Tasks.Sprint0010.md') 'older'
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] add .
+        $null = Invoke-FixtureGit -C $closeWorktrees[1] commit --quiet -m older
+        (Invoke-SprintEndLifecycle @closeParameters).Failures[0] | Should -BeLike 'History: *different content*'
+        $closeParameters.Remove('ArchiveHistory')
+        Remove-Item -LiteralPath $overviewSource
+        (Invoke-SprintEndLifecycle @closeParameters).Failures[0] | Should -BeLike 'Overview: Required closing-sprint workspace*'
+        Should -Invoke Invoke-SprintEndGitHubClose -Times 0 -Exactly
+      }
     }
   }
 }

@@ -276,6 +276,12 @@ function Invoke-SprintEndRehearsal {
       }
     }
 
+    # A pending reset or archive is normal before the close starts. Anything else
+    # that would refuse the merge has to be fixed first, so it is reported here.
+    foreach ($blocker in @($firstPass.Phases.MergeReadiness.Blockers | Where-Object { $_ })) {
+      [void]$failures.Add("MergeReadiness: $blocker")
+    }
+
     if ($Scenario -contains 'DryRun') {
       $dryRunOk = [bool]($firstPass.DryRun -and $firstPass.Phases.FinalBoundary.Skipped)
       $entry = [PSCustomObject]@{

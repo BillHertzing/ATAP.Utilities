@@ -7,6 +7,8 @@ function Invoke-SprintEndOverviewClose {
   Requires the closing sprint Overview workspace at the Git root, invokes
   Update-OverviewWorkspaceStableInfo with its real RootWorkspacePath contract,
   then archives the sprint workspace beneath the active planning worktree.
+  A repeated close succeeds when only the archived copy is left. The sprint
+  workspace is kept when the parent workspace could not be updated.
 
   .PARAMETER GitRoot
   Parent directory containing Overview.code-workspace and the sprint workspace.
@@ -16,6 +18,10 @@ function Invoke-SprintEndOverviewClose {
 
   .PARAMETER SprintNumber
   Closing sprint number.
+
+  .PARAMETER ArchiveOnly
+  Only copies the sprint workspace into the archive, so the copy can be
+  committed before the merge. Nothing outside PlanningRoot changes.
 
   .OUTPUTS
   PSCustomObject containing update and archive results.
@@ -36,7 +42,10 @@ function Invoke-SprintEndOverviewClose {
 
     [Parameter(Mandatory)]
     [ValidateRange(1, 9999)]
-    [int]$SprintNumber
+    [int]$SprintNumber,
+
+    [Parameter()]
+    [switch]$ArchiveOnly
   )
 
   begin {
@@ -60,8 +69,42 @@ function Invoke-SprintEndOverviewClose {
       $sourceWorkspaceCandidates |
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
     ) | Select-Object -First 1
-    if (-not (Test-Path -LiteralPath $sourceWorkspacePath -PathType Leaf)) {
+    $archiveDirectory = Join-Path $planningRootFull 'SprintRetrospective\WorkspaceArchive'
+    if (-not $sourceWorkspacePath) {
+      $archivedPath = @($sourceWorkspaceCandidates |
+          ForEach-Object { Join-Path $archiveDirectory (Split-Path -Path $_ -Leaf) } |
+          Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Select-Object -First 1
+      if ($archivedPath) {
+        return [PSCustomObject]@{
+          Ok                   = $true
+          SprintNumber         = $sprintText
+          AlreadyClosed        = $true
+          ArchiveDirectoryPath = $archiveDirectory
+          ArchiveWorkspacePath = $archivedPath
+        }
+      }
       throw "Required closing-sprint workspace does not exist. Tried: $($sourceWorkspaceCandidates -join ', ')."
+    }
+
+    $archiveWorkspacePath = Join-Path $archiveDirectory (Split-Path -Path $sourceWorkspacePath -Leaf)
+    if ($ArchiveOnly) {
+      $sourceHash = (Get-FileHash -LiteralPath $sourceWorkspacePath -Algorithm SHA256).Hash
+      if (-not (Test-Path -LiteralPath $archiveWorkspacePath -PathType Leaf) -and
+          $PSCmdlet.ShouldProcess($archiveWorkspacePath, "Copy '$sourceWorkspacePath'")) {
+        New-Item -ItemType Directory -Path $archiveDirectory -Force | Out-Null
+        Copy-Item -LiteralPath $sourceWorkspacePath -Destination $archiveWorkspacePath
+      }
+      if ((Test-Path -LiteralPath $archiveWorkspacePath -PathType Leaf) -and
+          (Get-FileHash -LiteralPath $archiveWorkspacePath -Algorithm SHA256).Hash -ne $sourceHash) {
+        throw "The archived workspace '$archiveWorkspacePath' differs from '$sourceWorkspacePath'. Review both, remove the outdated archive copy, then re-run."
+      }
+      return [PSCustomObject]@{
+        Ok                   = $true
+        SprintNumber         = $sprintText
+        SourceWorkspacePath  = $sourceWorkspacePath
+        ArchiveDirectoryPath = $archiveDirectory
+        ArchiveWorkspacePath = $archiveWorkspacePath
+      }
     }
 
     $preferredRoot = Join-Path $gitRootFull 'Overview.code-workspace'
@@ -73,7 +116,6 @@ function Invoke-SprintEndOverviewClose {
     } else {
       $preferredRoot
     }
-    $archiveDirectory = Join-Path $planningRootFull 'SprintRetrospective\WorkspaceArchive'
 
     $updateParameters = @{
       GitRoot             = $gitRootFull
@@ -92,7 +134,8 @@ function Invoke-SprintEndOverviewClose {
       Confirm             = $false
     }
     if ($WhatIfPreference) { $archiveParameters.WhatIf = $true }
-    $archive = Remove-OverviewSprintWorkspace @archiveParameters
+    # Without the parent update, removing the sprint workspace would leave nothing to retry from.
+    $archive = if (@($update.errors).Count -eq 0) { Remove-OverviewSprintWorkspace @archiveParameters }
 
     return [PSCustomObject]@{
       Ok                      = (@($update.errors).Count -eq 0)
@@ -100,6 +143,7 @@ function Invoke-SprintEndOverviewClose {
       RootWorkspacePath       = $rootWorkspacePath
       SourceWorkspacePath     = $sourceWorkspacePath
       ArchiveDirectoryPath    = $archiveDirectory
+      ArchiveWorkspacePath    = $archiveWorkspacePath
       Update                  = $update
       Archive                 = $archive
     }

@@ -23,6 +23,7 @@ function Invoke-SprintEndGitHubClose {
 
   .PARAMETER Merge
   Validates mergeability and checks, then squash-merges and deletes the branch.
+  Only the commit checked out in RepoPath is merged; GitHub refuses any other.
 
   .OUTPUTS
   PSCustomObject describing repository, issue, PR, and merge state.
@@ -154,7 +155,7 @@ function Invoke-SprintEndGitHubClose {
 
     $prListResult = Invoke-SprintEndNativeCommand -FilePath 'gh' `
       -ArgumentList @('pr', 'list', '--repo', $Repository, '--head', $branch, '--state', 'all', `
-        '--json', 'number,state,title,body,url,mergeable,mergedAt') `
+        '--json', 'number,state,title,body,url,mergeable,mergedAt,headRefOid') `
       -AllowNonZeroExitCode
     $pullRequests = if ($prListResult.Succeeded -and $prListResult.Output.Count -gt 0) {
       @(($prListResult.Output -join [Environment]::NewLine) | ConvertFrom-Json)
@@ -165,6 +166,11 @@ function Invoke-SprintEndGitHubClose {
       throw "More than one PR exists for '$Repository' branch '$branch'."
     }
     $pr = $pullRequests | Select-Object -First 1
+    $localHead = ((Invoke-SprintEndNativeCommand -FilePath 'git' `
+          -ArgumentList @('-C', $resolvedRepoPath, 'rev-parse', 'HEAD')).Output -join '').Trim()
+    if ($pr -and [string]$pr.state -eq 'MERGED' -and [string]$pr.headRefOid -ne $localHead) {
+      throw "PR #$($pr.number) for '$Repository' already merged commit '$($pr.headRefOid)', which is not the local commit '$localHead'. Later commits are not in main; move them to a new branch with its own PR."
+    }
     $actions = [System.Collections.Generic.List[string]]::new()
 
     if (-not $pr -and $CreateIfMissing) {
@@ -263,9 +269,13 @@ function Invoke-SprintEndGitHubClose {
         if ($view.mergeable -ne 'MERGEABLE' -or $failedRequiredChecks.Count -gt 0) {
           throw "PR #$($pr.number) is not ready to merge. mergeable=$($view.mergeable); failedRequiredChecks=$($failedRequiredChecks.Count)."
         }
+        if ([string]$view.headRefOid -ne $localHead) {
+          throw "PR #$($pr.number) is at '$($view.headRefOid)', not the local commit '$localHead'. Push or pull so they match, then retry."
+        }
         if ($PSCmdlet.ShouldProcess("$Repository PR #$($pr.number)", 'Squash merge and delete branch')) {
           [void](Invoke-SprintEndNativeCommand -FilePath 'gh' `
-              -ArgumentList @('pr', 'merge', "$($pr.number)", '--repo', $Repository, '--squash', '--delete-branch'))
+              -ArgumentList @('pr', 'merge', "$($pr.number)", '--repo', $Repository, '--squash', '--delete-branch', `
+                '--match-head-commit', $localHead))
           [void]$actions.Add('Merged PR.')
           $pr.state = 'MERGED'
         } else {

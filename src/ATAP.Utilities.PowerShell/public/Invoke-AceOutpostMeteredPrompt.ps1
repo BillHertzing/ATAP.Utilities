@@ -23,7 +23,8 @@ function Invoke-AceOutpostMeteredPrompt {
     never builds a proxy URL, and never carries a credential value; only a SecretName moves, and it
     is passed to the core untouched. For Claude Code only, the adapter also supplies an
     invocation-scoped --settings document that points Node at the same public interception-root
-    PEM already preflighted by the core and explicitly keeps TLS verification enabled. This is
+    PEM already preflighted by the core and explicitly keeps TLS verification enabled. The core adds
+    the proxy route to the same document, so a Claude settings file cannot replace it. This is
     child configuration, not an ambient or durable environment mutation.
 
     NESTED INVOCATIONS. A skill running inside a metered harness can launch another metered
@@ -37,12 +38,13 @@ function Invoke-AceOutpostMeteredPrompt {
     call's HarnessProcessId within the two calls' StartedAt/EndedAt windows.
 
     METERING CLAIM, PER CLIENT. The claim this function can honestly make differs by harness and is
-    reported in the MeteringClaim property rather than left to the caller to infer:
+    reported in the MeteringClaim property rather than left to the caller to infer. It describes
+    what was seen: traffic on the proxy does not prove that all of the run's traffic was metered.
 
-      Codex      - the harness's own provider traffic is metered. Its tool shells are not: Codex's
+      Codex      - the harness's own provider traffic is routed to the proxy. Its tool shells are not: Codex's
                    shell_environment_policy inherit = "core" strips every proxy and CA variable
                    from the shells it spawns (Task 15.190.f section 2.5). Harness traffic only.
-      ClaudeCode - the harness's own provider traffic is metered. The adapter supplies the proven
+      ClaudeCode - the harness's own provider traffic is routed to the proxy. The adapter supplies the proven
                    invocation-scoped Node CA settings automatically. Claude tool shells inherit
                    the harness block, so commands launched as tools may also route through the
                    listener (Task 15.190.f section 4); child-tool isolation is not claimed.
@@ -99,8 +101,12 @@ function Invoke-AceOutpostMeteredPrompt {
     the invocation identifiers (InvocationId, ParentInvocationId, IsNested, NestingEvidence,
     AncestorHarnessProcessId, AncestorHarnessName, CallerProcessId, HarnessProcessId), the
     composed argument vector shape (HarnessFlag, ArgumentCount), StartedAt/EndedAt, MeteringClaim,
-    ChildMarkerDelivered, and CredentialBridgeUsed (true when the core's private bridge kept the
-    proxy credential out of the harness's environment). No property ever carries a credential value.
+    ChildMarkerDelivered, CredentialBridgeUsed (true when the core's private bridge kept the
+    proxy credential out of the harness's environment), and ClaudeRoutePinned (true when the core
+    pinned the proxy route in Claude Code's --settings document). ClaudeRemovedVariableNames lists
+    inherited Claude names the core did not pass on. MeteredTrafficObserved is false,
+    and MeteringClaim says so, when the harness made no connection through the bridge. When nothing
+    was started, MeteringClaim makes no claim. No property ever carries a credential value.
   .EXAMPLE
     $result = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'Summarize this repository'
     $result.ExitCode; $result.StdOut
@@ -202,13 +208,13 @@ function Invoke-AceOutpostMeteredPrompt {
         ClientId      = 'claude-code'
         Executable    = 'claude'
         HarnessFlag   = @('-p')
-        MeteringClaim = 'Harness traffic is metered: Claude Code receives the proven invocation-scoped Node CA settings automatically. Claude tool shells inherit the harness block, so child-tool isolation is not claimed and their traffic may also route through the listener (15.190.f section 4).'
+        MeteringClaim = 'Claude Code receives the proven invocation-scoped Node CA settings automatically. Claude tool shells inherit the harness block, so child-tool isolation is not claimed and their traffic may also route through the listener (15.190.f section 4).'
       }
       Codex      = @{
         ClientId      = 'codex'
         Executable    = 'codex'
         HarnessFlag   = @('exec')
-        MeteringClaim = 'Harness traffic only: codex.exe provider traffic is metered; its tool shells are not, because shell_environment_policy inherit = "core" strips every proxy and CA variable (15.190.f section 2.5).'
+        MeteringClaim = 'Harness traffic only: codex.exe tool shells are not metered, because shell_environment_policy inherit = "core" strips every proxy and CA variable (15.190.f section 2.5).'
       }
     }
     $clientSetting = $clientSettings[$Client]
@@ -408,6 +414,20 @@ function Invoke-AceOutpostMeteredPrompt {
     }
     $endedAt = [DateTimeOffset]::UtcNow
 
+    # The claim says no more than was seen. One relayed connection, from the harness or a program it
+    # started, does not prove that all traffic was metered; none at all means nothing was.
+    $meteredTrafficObserved = if ($started) { $launch.MeteredTrafficObserved } else { $null }
+    if (-not $started) {
+      $meteringClaim = 'No metering claim: the harness was not started.'
+    } elseif ($meteredTrafficObserved -eq $true) {
+      $meteringClaim = "Traffic was seen on the proxy; this does not prove that all of it was metered. $($clientSetting.MeteringClaim)"
+    } elseif ($null -eq $meteredTrafficObserved) {
+      $meteringClaim = 'Not confirmed: the launch core did not report whether traffic went through the AceOutpost proxy. Do not report this run as metered.'
+    } else {
+      $meteringClaim = 'Not metered: the harness made no connection through the AceOutpost proxy bridge. Do not report this run as metered.'
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Invocation $invocationId ($Client) made no connection through the proxy bridge and must not be reported as metered."
+    }
+
     $result = [PSCustomObject]@{
       InvocationId             = $invocationId
       ParentInvocationId       = $parentInvocationId
@@ -419,11 +439,14 @@ function Invoke-AceOutpostMeteredPrompt {
       CallerProcessId          = $PID
       ChildMarkerDelivered     = $childMarkerDelivered
       CredentialBridgeUsed     = $credentialBridgeUsed
+      ClaudeRoutePinned        = [bool]($null -ne $launch -and $launch.ClaudeRoutePinned)
+      ClaudeRemovedVariableNames = @($launch.ClaudeRemovedVariableNames | Where-Object { $_ })
       InvocationMarkerName     = $invocationMarkerName
       ParentMarkerName         = $parentMarkerName
       Client                   = $Client
       ClientId                 = $clientSetting.ClientId
-      MeteringClaim            = $clientSetting.MeteringClaim
+      MeteringClaim            = $meteringClaim
+      MeteredTrafficObserved   = $meteredTrafficObserved
       HarnessFlag              = @($clientSetting.HarnessFlag)
       EndOfOptionsMarker       = -not $OmitEndOfOptionsMarker
       ArgumentCount            = $childArguments.Count

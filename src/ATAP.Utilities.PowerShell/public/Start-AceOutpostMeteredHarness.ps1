@@ -36,6 +36,19 @@ function Start-AceOutpostMeteredHarness {
     harness or its tool shells can read contains the credential. Requires LaunchMode Wait or
     Interactive, because the bridge lives exactly as long as the harness. Not for packaged
     desktop apps, which use ChromiumProxyBridge.
+
+    ClaudeCode requires this switch. Claude Code lets a user or
+    project settings file replace inherited proxy variables, so the core repeats the bridge address,
+    the NO_PROXY entry, an empty ANTHROPIC_BASE_URL and empty provider switches in the --settings
+    document, which takes precedence over those files. Without the bridge, that document would put the
+    proxy credential on a command line.
+
+    Some inherited names, such as ANTHROPIC_UNIX_SOCKET and CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST,
+    make Claude Code ignore that document. Inherited CLAUDE_ and ANTHROPIC_ names therefore reach it
+    only when they are on a known list (Remove-AceOutpostClaudeInheritedName); the result lists the
+    others in ClaudeRemovedVariableNames. To use another setting, put it in a Claude settings file.
+    The launch is refused when managed Claude settings set a route name or use a policy helper,
+    because managed settings take precedence over --settings.
   .PARAMETER ProxyPort
     AceOutpost's loopback proxy listener port. The documented default is 50055.
   .PARAMETER NoProxy
@@ -83,7 +96,7 @@ function Start-AceOutpostMeteredHarness {
     Full path to the harness executable. When omitted the client's CLI is resolved from PATH.
   .PARAMETER ChromiumProxyBridge
     Starts a process-private loopback proxy bridge and supplies Chromium command-line proxy
-    switches to the child. Use this for packaged desktop applications that ignore HTTP_PROXY
+    switches to the child. Not for ClaudeCode. Use this for packaged desktop applications that ignore HTTP_PROXY
     and HTTPS_PROXY. The bridge accepts only the launched process and its descendants, injects
     the AceOutpost proxy credential upstream, disables QUIC, and requires LaunchMode Wait so the
     bridge lifetime exactly matches the desktop process lifetime.
@@ -101,10 +114,14 @@ function Start-AceOutpostMeteredHarness {
     REMOVED from the child's block so a stale inherited parent id cannot flow through.
   .PARAMETER ArgumentList
     Arguments passed to the child verbatim. Collected from the remaining arguments and never
-    parsed, re-quoted, or interpreted by this function.
+    parsed, re-quoted, or interpreted by this function, with one exception: for ClaudeCode with
+    CredentialBridge, the route is added to the --settings document, or a document is added when
+    there is none. That document must be one inline JSON object without its own route entries.
   .OUTPUTS
     PSCustomObject with redacted launch metadata. The proxy endpoint it reports carries no
-    userinfo.
+    userinfo. MeteredTrafficObserved is false when a finished bridge launch relayed no connection;
+    such a run must not be reported as metered. True does not prove that all traffic was metered.
+    It is null without a bridge or when nothing was started.
   .EXAMPLE
     Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait exec -- 'Summarize this repo'
 
@@ -116,7 +133,7 @@ function Start-AceOutpostMeteredHarness {
 
     Starts a metered interactive Codex session and returns without waiting.
   .EXAMPLE
-    Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait `
+    Start-AceOutpostMeteredHarness -Client ClaudeDesktop -LaunchMode Wait `
       -HarnessPath 'C:\Program Files\Claude\Claude.exe' -ChromiumProxyBridge
 
     Starts packaged Claude Desktop through a process-private authenticated proxy bridge and
@@ -367,6 +384,17 @@ function Start-AceOutpostMeteredHarness {
     if ($expectedMap -and -not ($CredentialBridge -or $ChromiumProxyBridge)) {
       throw 'A digest-bound launch requires CredentialBridge or ChromiumProxyBridge.'
     }
+    if ($Client -eq 'ClaudeCode' -and -not $CredentialBridge) {
+      throw 'ClaudeCode requires CredentialBridge. Without it a Claude settings file could send traffic around the proxy, and pinning the route would put the proxy credential on the command line.'
+    }
+    $pinClaudeRoute = $Client -eq 'ClaudeCode' -and $CredentialBridge
+    if ($pinClaudeRoute) {
+      foreach ($helperName in 'Get-AceOutpostClaudeRouteName', 'Add-AceOutpostClaudeRouteSettings', 'Assert-AceOutpostClaudeManagedRoute', 'Remove-AceOutpostClaudeInheritedName') {
+        if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+        }
+      }
+    }
     if (-not (Get-Command -Name Test-AceOutpostProxyListener -ErrorAction SilentlyContinue)) {
       . (Join-Path $PSScriptRoot '..\private\Test-AceOutpostProxyListener.ps1')
     }
@@ -453,6 +481,12 @@ function Start-AceOutpostMeteredHarness {
       $listenerOwner = $null
       if ($expectedMap) {
         $listenerOwner = Get-SelectedListenerOwner -Tier $resolvedEnvironment.Environment -Port $ProxyPort
+      }
+      if ($pinClaudeRoute) {
+        # Checked before the credential is resolved. The endpoint here is a placeholder; the real
+        # one exists only once the bridge listens.
+        Assert-AceOutpostClaudeManagedRoute
+        $null = Add-AceOutpostClaudeRouteSettings -ArgumentList $ArgumentList -BridgeEndpoint 'http://127.0.0.1:1' -NoProxy $NoProxy
       }
       # Precondition 1 of 3 - CA trust material must be present (packet section 6.3).
       if (-not (Test-Path -LiteralPath $rootPem -PathType Leaf)) {
@@ -658,6 +692,8 @@ function Start-AceOutpostMeteredHarness {
       $bridgeAcceptedConnectionCount = $null
       $bridgeRejectedConnectionCount = $null
       $bridgeBoundToDesktop = $false
+      $claudeRoutePinned = $false
+      $claudeRemovedNames = @()
       $reactivationGuardTerminatedCount = $null
 
       if ($PSCmdlet.ShouldProcess("$Client harness '$resolvedHarnessPath' ($LaunchMode)", 'Start with a private AceOutpost proxy environment block')) {
@@ -694,6 +730,17 @@ function Start-AceOutpostMeteredHarness {
           $bridgeEndpoint = "http://127.0.0.1:$($bridge.LocalPort)"
           Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
           $credential = $null
+          if ($pinClaudeRoute) {
+            $pinnedArguments = Add-AceOutpostClaudeRouteSettings -ArgumentList $ArgumentList -BridgeEndpoint $bridgeEndpoint -NoProxy $effectiveNoProxy
+            $startInfo.ArgumentList.Clear()
+            foreach ($argument in $pinnedArguments) { $startInfo.ArgumentList.Add($argument) }
+            $claudeRemovedNames = @(Remove-AceOutpostClaudeInheritedName -StartInfo $startInfo)
+            $claudeRoutePinned = $true
+            if ($claudeRemovedNames.Count -gt 0) {
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Did not pass on inherited names that are not on the known list: $($claudeRemovedNames -join ', ')."
+            }
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Pinned the proxy route, API address and provider in the Claude Code --settings document.'
+          }
         }
 
         if ($LaunchMode -eq 'Wait' -and -not $ChromiumProxyBridge) {
@@ -817,6 +864,9 @@ function Start-AceOutpostMeteredHarness {
         ChromiumProxyEndpoint   = if ($ChromiumProxyBridge) { $bridgeEndpoint } else { $null }
         CredentialBridgeEnabled = [bool]$CredentialBridge
         CredentialBridgeEndpoint = if ($CredentialBridge) { $bridgeEndpoint } else { $null }
+        ClaudeRoutePinned       = $claudeRoutePinned
+        ClaudeRemovedVariableNames = $claudeRemovedNames
+        MeteredTrafficObserved  = if ($null -ne $bridgeAcceptedConnectionCount) { $bridgeAcceptedConnectionCount -gt 0 } else { $null }
         BridgeAcceptedConnectionCount = $bridgeAcceptedConnectionCount
         BridgeRejectedConnectionCount = $bridgeRejectedConnectionCount
         ReactivationGuardEnabled = [bool]$GuardPackagedAppReactivation

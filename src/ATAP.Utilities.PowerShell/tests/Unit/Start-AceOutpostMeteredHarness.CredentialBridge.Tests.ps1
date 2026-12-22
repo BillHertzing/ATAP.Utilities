@@ -116,6 +116,7 @@ exit 0
     $header | Should -Match '^CONNECT api\.example\.invalid:443 HTTP/1\.1'
     $header | Should -Match ([regex]::Escape($expected))
     $result.BridgeAcceptedConnectionCount | Should -Be 1
+    $result.MeteredTrafficObserved | Should -BeTrue
   }
 
   It 'InteractiveMode_WithoutBridge_WaitsAndReturnsExitCodeWithoutRedirection' {

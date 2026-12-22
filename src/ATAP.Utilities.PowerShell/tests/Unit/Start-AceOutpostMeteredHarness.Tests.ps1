@@ -199,7 +199,7 @@ using System.Text;
 class MarkerProbe {
   static int Main(string[] args) {
     var record = new StringBuilder();
-    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY" }) {
+    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" }) {
       var v = Environment.GetEnvironmentVariable(n);
       record.AppendLine("ENV:" + n + "=" + (v == null ? "<null>" : Convert.ToBase64String(Encoding.UTF8.GetBytes(v))));
     }
@@ -232,6 +232,16 @@ class MarkerProbe {
       }
     }
     [pscustomobject]@{ Env = $environment; Pid = $processId }
+  }
+
+  # Claude Code launches need the credential bridge and receive a --settings document, which pwsh
+  # would reject, so they use the compiled probe.
+  function Invoke-ClaudeProbeLaunch {
+    $outPath = Join-Path $TestDrive ("claude-{0}.txt" -f ([guid]::NewGuid().ToString('N')))
+    $null = Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait -CredentialBridge `
+      -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory -HarnessPath $script:adapterProbeExe `
+      -ArgumentList @('claude-probe', $outPath, '--settings', '{}') -Confirm:$false
+    ConvertFrom-MarkerProbeRecord -Path $outPath
   }
 }
 
@@ -332,7 +342,7 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
 
     It 'adds a credential-free private proxy endpoint and fail-closed Chromium switches' {
       $outPath = Join-Path $TestDrive 'desktop-bridge-args.txt'
-      $result = Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait `
+      $result = Start-AceOutpostMeteredHarness -Client ClaudeDesktop -LaunchMode Wait `
         -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory `
         -HarnessPath $script:adapterProbeExe -ChromiumProxyBridge `
         -ArgumentList @('desktop-probe', $outPath) -Confirm:$false
@@ -361,7 +371,7 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
 
     It 'refuses a private package bootstrap for a client other than Codex' {
       {
-        Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait `
+        Start-AceOutpostMeteredHarness -Client ClaudeDesktop -LaunchMode Wait `
           -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory `
           -HarnessPath $script:pwshPath -ChromiumProxyBridge `
           -PackagedAppUserModelId 'OpenAI.Codex_2p2nqsd0c76g0!App' `
@@ -506,9 +516,9 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
     }
 
     It 'composes the Node trust variable in the ClaudeCode child' {
-      $launch = Invoke-ProbeLaunch -Client ClaudeCode
-      $launch.Captured.Env.NODE_EXTRA_CA_CERTS | Should -Be $script:rootPem
-      $launch.Captured.Env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | Should -BeExactly '1'
+      $claude = Invoke-ClaudeProbeLaunch
+      $claude.Env.NODE_EXTRA_CA_CERTS | Should -Be $script:rootPem
+      $claude.Env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | Should -BeExactly '1'
       # Not asserted as null: an unrelated third party (Avast) publishes its own
       # NODE_EXTRA_CA_CERTS ambiently on this host per 15.190.b section 1.2, so the honest
       # assertion for the OTHER client is that OUR pem is not what the child received.
@@ -538,8 +548,9 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $original = [Environment]::GetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', 'Process')
       try {
         [Environment]::SetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', '0', 'Process')
-        $launch = Invoke-ProbeLaunch -Client ClaudeCode
-        $launch.Captured.Env.NODE_TLS_REJECT_UNAUTHORIZED |
+        $claude = Invoke-ClaudeProbeLaunch
+        $claude | Should -Not -BeNullOrEmpty
+        $claude.Env.NODE_TLS_REJECT_UNAUTHORIZED |
           Should -BeNullOrEmpty -Because 'the packet forbids the core ever disabling certificate verification, by any route'
       } finally {
         [Environment]::SetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', $original, 'Process')

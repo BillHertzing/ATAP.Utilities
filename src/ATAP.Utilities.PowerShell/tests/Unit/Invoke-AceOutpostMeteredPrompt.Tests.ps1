@@ -84,6 +84,15 @@ class Probe {
       else if (a.StartsWith("--flood=")) { var line = new string('x', 80); int n = int.Parse(a.Substring(8)); for (int i = 0; i < n; i++) { Console.Out.WriteLine(line); } }
     }
     if (args.Length > 1) { File.WriteAllText(args[1], record.ToString(), new UTF8Encoding(false)); }
+    if (Array.IndexOf(args, "--use-proxy") >= 0) {
+      // One request header through the bridge, so the run counts as having used the metered route.
+      var proxy = new Uri(Environment.GetEnvironmentVariable("HTTPS_PROXY"));
+      using (var client = new System.Net.Sockets.TcpClient("127.0.0.1", proxy.Port)) {
+        var header = Encoding.ASCII.GetBytes("CONNECT api.example.invalid:443 HTTP/1.1\r\nHost: api.example.invalid:443\r\n\r\n");
+        client.GetStream().Write(header, 0, header.Length);
+        System.Threading.Thread.Sleep(1500);
+      }
+    }
     return exitCode;
   }
 }
@@ -235,7 +244,8 @@ Describe 'Invoke-AceOutpostMeteredPrompt' -Tag 'Unit' {
       $claude.Captured.Args[0] | Should -BeExactly '-p'
       $claude.Captured.Args[1] | Should -BeExactly $claude.OutPath
       $claude.Captured.Args[2] | Should -BeExactly '--settings'
-      $settings = $claude.Captured.Args[3] | ConvertFrom-Json
+      # The core adds both spellings of the proxy names, which need a case-sensitive reader.
+      $settings = $claude.Captured.Args[3] | ConvertFrom-Json -AsHashtable
       $settings.env.NODE_EXTRA_CA_CERTS | Should -BeExactly $script:rootPem
       $settings.env.NODE_USE_SYSTEM_CA | Should -BeExactly '1'
       $settings.env.NODE_TLS_REJECT_UNAUTHORIZED | Should -BeExactly '1'
@@ -456,20 +466,34 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
   Context 'Honest metering claim per client' {
 
     It 'reports Codex as harness-traffic-only metering' {
-      $launch = Invoke-ProbePrompt -Client Codex
-      $launch.Result.MeteringClaim | Should -Match '^Harness traffic only'
+      $launch = Invoke-ProbePrompt -Client Codex -ExtraArguments '--use-proxy'
+      $launch.Result.MeteredTrafficObserved | Should -BeTrue
+      $launch.Result.MeteringClaim | Should -Match '^Traffic was seen on the proxy; this does not prove that all of it was metered\. Harness traffic only'
       $launch.Result.MeteringClaim | Should -Match 'inherit = "core"'
     }
 
+    It 'makes no metering claim for <_> when nothing went through the bridge, even with exit code 0' -ForEach @('Codex', 'ClaudeCode') {
+      $launch = Invoke-ProbePrompt -Client $_
+      $launch.Result.ExitCode | Should -Be 0
+      $launch.Result.MeteredTrafficObserved | Should -BeFalse
+      $launch.Result.MeteringClaim | Should -Match '^Not metered'
+    }
+
     It 'accepts ClaudeCode, launches through the core, and reports truthful harness metering with the child-tool boundary' {
-      $launch = Invoke-ProbePrompt -Client ClaudeCode
+      $launch = Invoke-ProbePrompt -Client ClaudeCode -ExtraArguments '--use-proxy'
       $launch.Result.Client | Should -Be 'ClaudeCode'
       $launch.Result.ClientId | Should -Be 'claude-code'
       $launch.Result.ExitCode | Should -Be 0
-      $launch.Result.MeteringClaim | Should -Match '^Harness traffic is metered'
+      $launch.Result.MeteringClaim | Should -Match '^Traffic was seen on the proxy; this does not prove that all of it was metered\.'
       $launch.Result.MeteringClaim | Should -Match 'invocation-scoped Node CA settings'
       $launch.Result.MeteringClaim | Should -Match '15\.190\.f section 4'
       $launch.Result.TrustVariable | Should -Be 'NODE_EXTRA_CA_CERTS'
+    }
+
+    It 'does not call a run metered when the core reports nothing about its traffic' {
+      Mock Start-AceOutpostMeteredHarness { [pscustomobject]@{ Started = $true; ExitCode = 0; ProxyEndpoint = "http://127.0.0.1:$ProxyPort" } }
+      $launch = Invoke-ProbePrompt -Client ClaudeCode
+      $launch.Result.MeteringClaim | Should -Match '^Not confirmed'
     }
 
     It 'documents automatic Claude trust and both clients honest coverage boundaries in help' {
@@ -533,6 +557,7 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
         -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -WhatIf -ArgumentList @($outPath)
       $result.Started | Should -BeFalse
       $result.ExitCode | Should -BeNullOrEmpty
+      $result.MeteringClaim | Should -BeExactly 'No metering claim: the harness was not started.'
       $result.InvocationId | Should -Not -BeNullOrEmpty
       Test-Path -LiteralPath $outPath | Should -BeFalse
     }

@@ -164,7 +164,8 @@ function Get-SecretATAPBitwardenSecretsManager {
       $PSCmdlet.ThrowTerminatingError($publicError)
     }
     finally {
-      if ($tokenWasSetHere) { Remove-Item Env:BWS_ACCESS_TOKEN -ErrorAction SilentlyContinue }
+      # A .NET call, because Remove-Item obeys -WhatIf and would leave the token behind.
+      if ($tokenWasSetHere) { [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process') }
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Leaving Function $fn in module $mn"
     }
   }

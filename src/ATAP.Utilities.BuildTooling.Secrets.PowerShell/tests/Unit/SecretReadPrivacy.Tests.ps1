@@ -84,14 +84,10 @@ Describe 'Secret-read public error privacy' -Tag 'Unit', 'FakeOnly' {
     Mock Get-SecretATAPBitwarden { throw 'Personal vault route forbidden in privacy tests' }
     Mock Test-Path { throw 'Filesystem/source fallback forbidden in privacy tests' }
     Mock Import-Clixml { throw 'Credential-file reads forbidden in privacy tests' }
-    Mock Remove-Item {
-      if ($Path -cne 'Env:BWS_ACCESS_TOKEN') { throw 'Unexpected removal route' }
-      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $null, 'Process')
-    }
   }
 
   AfterEach {
-    [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $script:previousToken, 'Process')
+    [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', ($script:previousToken ?? [NullString]::Value), 'Process')
     $global:LASTEXITCODE = $script:previousExitCode
   }
 
@@ -143,15 +139,14 @@ Describe 'Secret-read public error privacy' -Tag 'Unit', 'FakeOnly' {
   }
 
   It 'sanitizes a token-reader exception before reaching the native route' {
-    [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
     Mock Get-BWSAccessToken {
       throw [InvalidOperationException]::new('SYNTHETIC_PRIVATE_TOKEN_READER')
     }
     $caught = Invoke-PrivacyProbe { Get-SecretATAPBitwardenSecretsManager -SecretName 'Fake.Key' }
     $caught.Exception.Message | Should -BeExactly 'Secret read failed [ATAP.SecretRead.Bws.ReadToken].'
     Should -Invoke bws -Exactly -Times 0 -Scope It
-    Should -Invoke Remove-Item -Exactly -Times 0 -Scope It
-    $env:BWS_ACCESS_TOKEN | Should -BeNullOrEmpty
+    [Environment]::GetEnvironmentVariables().Contains('BWS_ACCESS_TOKEN') | Should -BeFalse
   }
 
   It 'does not interpolate caller metadata into unsupported-store failure logs' {
@@ -187,7 +182,7 @@ Describe 'Secret-read public error privacy' -Tag 'Unit', 'FakeOnly' {
     @{ Label = 'native failure'; NativeExit = 11 },
     @{ Label = 'parse failure'; NativeExit = 0 }
   ) {
-    [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
     $script:nativeExit = $NativeExit
     $script:nativeOutput = if ($Label -eq 'parse failure') {
       '{SYNTHETIC_PRIVATE_BAD_JSON'
@@ -201,9 +196,8 @@ Describe 'Secret-read public error privacy' -Tag 'Unit', 'FakeOnly' {
       $null = Invoke-PrivacyProbe { Get-SecretATAPBitwardenSecretsManager -SecretName 'Fake.Key' }
     }
     $script:tokenSeenByNative | Should -BeExactly 'SYNTHETIC_PRIVATE_DPAPI_TOKEN'
-    $env:BWS_ACCESS_TOKEN | Should -BeNullOrEmpty
+    [Environment]::GetEnvironmentVariables().Contains('BWS_ACCESS_TOKEN') | Should -BeFalse
     Should -Invoke Get-BWSAccessToken -Exactly -Times 1 -Scope It -ParameterFilter { $TokenPurpose -ceq 'ReadOnly' }
-    Should -Invoke Remove-Item -Exactly -Times 1 -Scope It -ParameterFilter { $Path -ceq 'Env:BWS_ACCESS_TOKEN' }
     Should -Invoke bws -Exactly -Times 1 -Scope It
   }
 }

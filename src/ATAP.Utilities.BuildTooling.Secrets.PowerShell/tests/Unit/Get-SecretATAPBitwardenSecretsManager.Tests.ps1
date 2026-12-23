@@ -104,5 +104,25 @@ Describe 'Get-SecretATAPBitwardenSecretsManager' {
     $script:bwsAccessTokenPurposes | Should -Contain 'ReadOnly'
     $env:BWS_ACCESS_TOKEN | Should -BeNullOrEmpty
   }
-}
+
+  Context 'BWS access token cleanup' -Tag 'Unit' {
+    It 'leaves no token it set, and keeps the caller token (WhatIf: <Dry>, preset: <Preset>)' -ForEach @(
+      @{ Dry = $false; Preset = $false }, @{ Dry = $true; Preset = $false }
+      @{ Dry = $false; Preset = $true }, @{ Dry = $true; Preset = $true }
+    ) {
+      $prior = [Environment]::GetEnvironmentVariable('BWS_ACCESS_TOKEN', 'Process')
+      try {
+        [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $(if ($Preset) { '0.test.token' } else { [NullString]::Value }), 'Process')
+        $script:bwsJson = '[{"id":"1","key":"Some.Name","value":"v","projectId":"p1"}]'
+        $WhatIfPreference = $Dry
+
+        Get-SecretATAPBitwardenSecretsManager -SecretName 'Some.Name' | Should -BeExactly 'v'
+
+        Test-Path Env:BWS_ACCESS_TOKEN | Should -Be $Preset
+      } finally {
+        $WhatIfPreference = $false
+        [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', ($prior ?? [NullString]::Value), 'Process')
+      }
+    }
+  }}
 

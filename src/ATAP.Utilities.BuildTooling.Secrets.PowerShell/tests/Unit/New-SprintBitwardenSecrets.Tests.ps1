@@ -167,5 +167,29 @@ Describe 'New-SprintBitwardenSecrets [public]' {
       @($script:bwsCalls | Where-Object { $_ -like 'secret create *' }).Count | Should -Be 2
     }
   }
+
+  Context 'BWS access token cleanup' -Tag 'Unit' {
+    It 'leaves no token it set, and keeps the caller token (preset: <Preset>)' -ForEach @(@{ Preset = $false }, @{ Preset = $true }) {
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $(if ($Preset) { 'test-machine-token' } else { [NullString]::Value }), 'Process')
+
+      New-SprintBitwardenSecrets -SprintNumber '0008' -DeveloperUsername 'tester' -HostList @('localhost') -Databases @('master') -WhatIf | Out-Null
+
+      Test-Path Env:BWS_ACCESS_TOKEN | Should -Be $Preset
+    }
+
+    It 'leaves no token it set after <Label>' -ForEach @(@{ Label = 'an error' }, @{ Label = 'an early pipeline stop' }) {
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
+
+      if ($Label -eq 'an error') {
+        Mock Get-DbConnectionStringSecretDescriptor { throw 'forced failure' }
+        { New-SprintBitwardenSecrets -SprintNumber '0008' -DeveloperUsername 'tester' -HostList @('localhost') -Databases @('master') -Confirm:$false } | Should -Throw '*forced failure*'
+      } else {
+        New-SprintBitwardenSecrets -SprintNumber '0008' -DeveloperUsername 'tester' -HostList @('localhost') -Databases @('master') -Confirm:$false | Select-Object -First 1 | Out-Null
+      }
+
+      Test-Path Env:BWS_ACCESS_TOKEN | Should -BeFalse
+      $script:bwsAccessTokenPurposes | Should -Contain 'ReadWrite'
+    }
+  }
 }
 

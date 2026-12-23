@@ -6,7 +6,7 @@
   CompanyName = 'ATAPUtilities.org'
   Copyright = '(c) Bill Hertzing for ATAPUtilities.org. All rights reserved.'
   Description = 'BuildTooling secrets-provider and Bitwarden Secrets Manager child module.'
-  PowerShellVersion = '7.0'
+  PowerShellVersion = '7.4'
   CompatiblePSEditions = @('Core')
   RequiredModules = @(
     @{ ModuleName = 'ATAP.Utilities.BuildTooling.Common.PowerShell'; ModuleVersion = '0.1.5' },

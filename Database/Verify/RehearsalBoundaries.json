@@ -182,6 +182,12 @@
       "script": "V00056__V6_Ace_First_Device_License.sql",
       "description": "V6 Ace First Device License",
       "checksum": -1385022227
+    },
+    {
+      "version": "00057",
+      "script": "V00057__V6_Ace_Suspended_Account_Roles.sql",
+      "description": "V6 Ace Suspended Account Roles",
+      "checksum": -1219236494
     }
   ],
   "boundaries": [
@@ -388,6 +394,19 @@
           "sha256": "258E75012EAF8B514638EABCD53259A0CB7099BDF4A55F4A925C010B94EFB265"
         }
       ]
+    },
+    {
+      "version": "00057",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6SA57",
+      "sessionContextKey": "ATAP.V6SuspendedAccountRoles57.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_SuspendedAccountRoles_V00057.sql",
+          "sha256": "BD2A10B137780455F78AE22F8747074F0C31B21EF8482D883F8DC1DE47BDC2F1"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
@@ -407,7 +426,8 @@
     "00052",
     "00053",
     "00054",
-    "00055"
+    "00055",
+    "00056"
   ],
   "refusedLineages": [
     {

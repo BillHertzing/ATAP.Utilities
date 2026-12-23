@@ -12,7 +12,7 @@ for the folder's purpose and scope.
 field of [version.json](../Flyway/version.json), not repeated here.
 `version.json` supplies package
 metadata; `SQL/` tracked files are V00010, V00020, V00030 and V00031 through
-V00056 (29 migrations, V6 phase), with no tracked V00060 or V00070 file; and `Data/` holds no tracked
+V00057 (30 migrations, V6 phase), with no tracked V00060 or V00070 file; and `Data/` holds no tracked
 seed CSV; the allowlist lists none. The superseded pre-adoption V3 sequence and
 older lineages are preserved under `Archive/` and are excluded from the Flyway
 location. Publication, promotion, installation, and deployment remain behind
@@ -22,7 +22,7 @@ their later human gates.
 
 - [Flyway/ReleaseNotes.md](../Flyway/ReleaseNotes.md) — release notes for each database package version, including entries for the V6 migrations.
 - [V00041-FirstUser-AceCommander-Runbook.md](V00041-FirstUser-AceCommander-Runbook.md) — draft runbook for the first user, the AceCommander service and the first password on a tier database after the V00041 package is applied. Each step runs separately under that tier's approval.
-- [Verify/V6/](../Verify/V6/) — the 19 verification, test and seed files for the V6 migrations (V00034 through V00056). Migration list and file names are in [Database/Index.md](../Index.md).
+- [Verify/V6/](../Verify/V6/) — the 20 verification, test and seed files for the V6 migrations (V00034 through V00057). Migration list and file names are in [Database/Index.md](../Index.md).
 
 ## Database Pipeline — Cross-Cutting References (in `SolutionDocumentation/`)
 

@@ -1,5 +1,13 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.49 (2026-12-22)
+
+V00057 removes the organization roles of an account that is not active. `Ace.OrganizationRolesAt` returns no role for it,
+and `Ace.SetOrganizationRole` refuses it, also as the creator of a new organization. The roles return with the account.
+A suspended Owner does not count as the last active Owner, so the only active Owner cannot leave (63601).
+Grants, signatures and role history are unchanged. AceCommander 0.1.39 needs this migration.
+Rehearsals accept a V00056 baseline. No previous migration changes. 0.1.48 was published to Experimental only and never installed.
+
 ## 0.1.48 (2026-12-21)
 
 V00056 adds `Ace.RecordFirstDeviceLicense`, which records the first license of an installation that is already enrolled.

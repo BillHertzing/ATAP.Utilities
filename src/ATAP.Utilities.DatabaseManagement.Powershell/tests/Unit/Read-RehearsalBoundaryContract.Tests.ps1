@@ -19,19 +19,19 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   BeforeEach { Mock Write-PSFMessage {} }
 
   Context 'the committed contract' {
-    It 'is the V6 schemaVersion 2 contract and admits the already-applied V00055 package, ends on the V00056 head and pins each V6 boundary' {
+    It 'is the V6 schemaVersion 2 contract and admits the V00056 package, ends on the V00057 head and pins each V6 boundary' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql
       $result.PackageId | Should -BeExactly 'ATAPUtilities.Database'
       $result.SourceDatabaseName | Should -BeExactly 'ATAPUtilities'
       $result.Lineage.Name | Should -BeExactly 'V6'
       $result.Lineage.AdmitEmptyDatabase | Should -BeTrue
-      $result.TargetVersion | Should -BeExactly '00056'
-      ($result.Boundaries.Version -join ',') | Should -BeExactly '00034,00037,00039,00040,00041,00042,00043,00044,00045,00046,00047,00048,00049,00050,00051,00052,00053,00054,00055,00056'
+      $result.TargetVersion | Should -BeExactly '00057'
+      ($result.Boundaries.Version -join ',') | Should -BeExactly '00034,00037,00039,00040,00041,00042,00043,00044,00045,00046,00047,00048,00049,00050,00051,00052,00053,00054,00055,00056,00057'
       $result.Boundaries[0].Kind | Should -BeExactly 'Baseline'
       $result.Boundaries[0].NewMigrations.Count | Should -Be 7
       $result.Boundaries[1].Kind | Should -BeExactly 'BeforeAfter'
       $result.Boundaries[1].NewMigrations.Count | Should -Be 3
-      ($result.AdmittedBaselines -join ',') | Should -BeExactly '00034,00037,00040,00041,00042,00043,00044,00045,00047,00048,00049,00051,00052,00053,00054,00055,empty'
+      ($result.AdmittedBaselines -join ',') | Should -BeExactly '00034,00037,00040,00041,00042,00043,00044,00045,00047,00048,00049,00051,00052,00053,00054,00055,00056,empty'
       foreach ($verifier in @($result.Boundaries.Verifiers)) {
         (Get-FileHash -LiteralPath $verifier.Path -Algorithm SHA256).Hash | Should -BeExactly $verifier.Sha256
         $verifier.Path | Should -BeLike ([IO.Path]::GetFullPath((Join-Path $script:repoRoot 'Database/Verify')) + '*')
@@ -71,7 +71,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
       $result.RefusedLineages[1].Name | Should -BeExactly 'ATAPUtilities-V6-Pre-Rebaseline-0.1.30'
       (($result.RefusedLineages[1].Fingerprints | ForEach-Object { "$($_.Version)=$($_.Checksum)" }) -join ',') | Should -BeExactly '00031=-1902623865,00035=532952976'
     }
-    It 'pins V00038 through V00056 and retains the V00045 Plain boundary before the catalog verifiers' {
+    It 'pins V00038 through V00057 and retains the V00045 Plain boundary before the catalog verifiers' {
       $result = Read-RehearsalBoundaryContract -Path $script:realContract
       ($result.Migrations | Where-Object Version -eq '00038').Checksum | Should -Be 1391833724
       ($result.Migrations | Where-Object Version -eq '00039').Checksum | Should -Be 1752665001
@@ -92,8 +92,9 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
       ($result.Migrations | Where-Object Version -eq '00054').Checksum | Should -Be 1198266095
       ($result.Migrations | Where-Object Version -eq '00055').Checksum | Should -Be -1094406424
       ($result.Migrations | Where-Object Version -eq '00056').Checksum | Should -Be -1385022227
+      ($result.Migrations | Where-Object Version -eq '00057').Checksum | Should -Be -1219236494
       ($result.Boundaries | Where-Object Version -eq '00045').Kind | Should -BeExactly 'Plain'
-      $result.Boundaries[-1].Version | Should -BeExactly '00056'
+      $result.Boundaries[-1].Version | Should -BeExactly '00057'
       $result.Boundaries[-1].Kind | Should -BeExactly 'BeforeAfter'
     }
     It 'binds the V6 baseline verifier to its session key, After marker and the pinned history' {
@@ -131,7 +132,7 @@ Describe 'Read-RehearsalBoundaryContract' -Tag 'Unit' {
   Context 'strict mode (BuildMaster runs the stage under Set-StrictMode -Version Latest)' {
     It 'reads the committed contract under strict mode' {
       Set-StrictMode -Version Latest
-      (Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql).TargetVersion | Should -BeExactly '00056'
+      (Read-RehearsalBoundaryContract -Path $script:realContract -MigrationNames $script:realNames -MigrationsPath $script:realSql).TargetVersion | Should -BeExactly '00057'
     }
     It 'reads a synthetic contract with a verifier-less Plain boundary under strict mode' {
       Set-StrictMode -Version Latest

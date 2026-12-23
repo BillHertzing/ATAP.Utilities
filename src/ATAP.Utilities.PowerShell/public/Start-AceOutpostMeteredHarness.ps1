@@ -68,6 +68,14 @@ function Start-AceOutpostMeteredHarness {
     programs that Codex starts could read it. API credits return with the private Codex API
     gateway (Sprint 0017 Task 17.84). Any inherited OPENAI_API_KEY and CODEX_API_KEY are removed
     from a Codex child's block.
+  .PARAMETER ApiCredits
+    Pays for this Codex session with OpenAI API credits instead of the ChatGPT subscription. Codex
+    sends its model requests to a private gateway in this process, which adds the key; Codex never
+    receives it. Requires Codex, CredentialBridge, an AceOutpost environment, PowerShell 7.6 and the
+    protected binding file with the project, key and monthly limit. Without that file nothing starts.
+    There is no fallback to the subscription. The result has an extra CodexApi property.
+  .PARAMETER CodexApiBindingPath
+    Overrides the path of the binding file. Only with ApiCredits.
   .PARAMETER StateDirectory
     Legacy explicit location of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
     ProxyPort is supplied, both come from the selected AceOutpost environment instead (see
@@ -189,6 +197,11 @@ function Start-AceOutpostMeteredHarness {
     [ValidateNotNullOrEmpty()]
     [string]$ProviderApiKeySecretName,
 
+    [switch]$ApiCredits,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$CodexApiBindingPath,
+
     [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
 
@@ -284,6 +297,33 @@ function Start-AceOutpostMeteredHarness {
     if ($expectedMap -and $NoProxy -ne 'localhost,127.0.0.1,::1') {
       throw 'A digest-bound launcher cannot override the approved loopback NO_PROXY entries.'
     }
+    if ($PSBoundParameters.ContainsKey('CodexApiBindingPath') -and -not $ApiCredits) {
+      throw 'CodexApiBindingPath requires ApiCredits.'
+    }
+    # Checked before the environment, a secret or a process is touched, so that a session cannot
+    # cost anything until the binding file with the monthly limit exists.
+    $codexApiBinding = $null
+    if ($ApiCredits) {
+      if ($Client -ne 'Codex' -or -not $CredentialBridge -or $legacyRoute) {
+        throw 'ApiCredits requires Codex, CredentialBridge and an AceOutpost environment instead of ProxyPort or StateDirectory.'
+      }
+      if ($NoProxy -ne 'localhost,127.0.0.1,::1') {
+        throw 'ApiCredits cannot override the loopback NO_PROXY entries, because Codex must reach the gateway directly.'
+      }
+      foreach ($helperName in 'Resolve-AceOutpostCodexApiBinding', 'Resolve-AceOutpostCodexApiSettings', 'Get-AceOutpostCodexApiArguments', 'Import-AceOutpostCodexApiGatewayType') {
+        if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+        }
+      }
+      $codexApiBindingParameters = @{}
+      if ($PSBoundParameters.ContainsKey('CodexApiBindingPath')) { $codexApiBindingParameters.Path = $CodexApiBindingPath }
+      $codexApiBinding = Resolve-AceOutpostCodexApiBinding @codexApiBindingParameters
+      Import-AceOutpostCodexApiGatewayType
+      $codexApiKeySecretName = 'OpenAI.Codex.API.Key'
+      # Model requests must use the gateway, and the sign-in for the subscription is not needed.
+      # Bill allows chatgpt.com itself for now, but not the names below it (2026-12-22).
+      $codexApiRefusedHosts = [string[]]@('.chatgpt.com', 'api.openai.com', '.api.openai.com', 'auth.openai.com', 'api.github.com', 'raw.githubusercontent.com')
+    }
     if ($RequireCredentialFreeDesktop) {
       if (-not $expectedMap -or -not $ChromiumProxyBridge -or $LaunchMode -ne 'Wait') {
         throw 'RequireCredentialFreeDesktop requires explicit Environment, EnvironmentMapPath, ExpectedEnvironmentMapSha256, ChromiumProxyBridge and LaunchMode Wait.'
@@ -366,6 +406,10 @@ function Start-AceOutpostMeteredHarness {
       }
       if (-not ('ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge' -as [type])) {
         throw 'The required proxy credential bridge type could not be loaded.'
+      }
+      # An older version of this module may have loaded its own type into this process first.
+      if ($ApiCredits -and -not [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge].GetProperty('RefusedHostCounts')) {
+        throw 'This PowerShell process already uses an older proxy credential bridge. Start the API-credit session in a new PowerShell process.'
       }
     }
     if ($expectedMap -and -not ($CredentialBridge -or $ChromiumProxyBridge)) {
@@ -461,6 +505,7 @@ function Start-AceOutpostMeteredHarness {
   process {
     $credential = $username = $secret = $proxyUrl = $null
     $process = $bridge = $reactivationGuard = $null
+    $codexApiGateway = $codexApiKey = $codexApi = $null
     $rootCertificate = $rootChain = $null
 
     try {
@@ -534,6 +579,11 @@ function Start-AceOutpostMeteredHarness {
       }
       if (-not (Test-Path -LiteralPath $resolvedHarnessPath -PathType Leaf)) {
         throw "The $Client harness executable was not found at '$resolvedHarnessPath'."
+      }
+      if ($ApiCredits) {
+        # Checked before a secret is read. The port is a placeholder until the gateway listens.
+        $codexApiSettings = Resolve-AceOutpostCodexApiSettings -HarnessPath $resolvedHarnessPath -WorkingDirectory $WorkingDirectory
+        $null = Get-AceOutpostCodexApiArguments -GatewayPort 1 -ContextWindow $codexApiSettings.ContextWindow -ArgumentList $ArgumentList
       }
 
       # Precondition 3 of 3 - the credential must resolve to a valid pair (packet section 6.2).
@@ -613,7 +663,7 @@ function Start-AceOutpostMeteredHarness {
 
       # A key in the calling process can never turn a subscription launch into a paid one.
       if ($Client -eq 'Codex') {
-        Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo
+        $codexRemovedNames = @(Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo -ApiCredits:$ApiCredits)
       }
       if ($RequireCredentialFreeDesktop -and $Client -eq 'ClaudeDesktop') {
         # The strict Desktop route uses native sign-in, with no ambient provider API credentials.
@@ -686,8 +736,37 @@ function Start-AceOutpostMeteredHarness {
           Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
           $credential = $null
         }
+        if ($ApiCredits) {
+          if ((Resolve-AceOutpostCodexApiBinding -Path $codexApiBinding.Path).BindingSha256 -ne $codexApiBinding.BindingSha256) {
+            throw 'The Codex API binding changed before process creation.'
+          }
+          try {
+            $codexApiKey = Get-SecretATAP -SecretName $codexApiKeySecretName -ErrorAction Stop
+          } catch {
+            throw "The OpenAI key SecretName '$codexApiKeySecretName' could not be resolved."
+          }
+          if ($codexApiKey -is [securestring]) {
+            $codexApiKey = [System.Net.NetworkCredential]::new('', $codexApiKey).Password
+          }
+          # The gateway refuses a key that is not the one the binding file names.
+          $codexApiGateway = [ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway]::new(
+            $ProxyPort, [string]$credential, $rootPem, $resolvedEnvironment.RootCertificateSha256,
+            [string]$codexApiKey, $codexApiBinding.KeySha256,
+            $codexApiBinding.OrganizationId, $codexApiBinding.ProjectId, $codexApiBinding.OrganizationHeader,
+            $codexApiBinding.AllowedModels, $codexApiBinding.AllowedServiceTiers, $codexApiBinding.AllowedHostedTools)
+          $codexApiKey = $null
+          $codexApiGateway.Start()
+          $startInfo.ArgumentList.Clear()
+          foreach ($argument in Get-AceOutpostCodexApiArguments -GatewayPort $codexApiGateway.LocalPort -ContextWindow $codexApiSettings.ContextWindow -ArgumentList $ArgumentList) {
+            $startInfo.ArgumentList.Add($argument)
+          }
+        }
         if ($CredentialBridge) {
-          $bridge = [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
+          $bridge = if ($ApiCredits) {
+            [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential, $codexApiRefusedHosts)
+          } else {
+            [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
+          }
           $bridge.Start()
           $bridgeEndpoint = "http://127.0.0.1:$($bridge.LocalPort)"
           Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
@@ -780,6 +859,14 @@ function Start-AceOutpostMeteredHarness {
             try { $process.Kill($true) } catch { }
             throw "The proxy credential bridge could not bind authorization to the launched process. The harness was terminated: $($_.Exception.Message)"
           }
+          if ($ApiCredits) {
+            try {
+              $codexApiGateway.BindToProcess($processId)
+            } catch {
+              try { $process.Kill($true) } catch { }
+              throw "The Codex API gateway could not be bound to the launched process. Codex was terminated: $($_.Exception.Message)"
+            }
+          }
           if ($LaunchMode -eq 'Wait') {
             $outputTask = $process.StandardOutput.ReadToEndAsync()
             $errorTask = $process.StandardError.ReadToEndAsync()
@@ -792,6 +879,40 @@ function Start-AceOutpostMeteredHarness {
           $exitCode = $process.ExitCode
           $bridgeAcceptedConnectionCount = $bridge.AcceptedConnectionCount
           $bridgeRejectedConnectionCount = $bridge.RejectedConnectionCount
+          if ($ApiCredits) {
+            # Names and counts only: no key, header value or request text.
+            $codexApi = [PSCustomObject]@{
+              Status                 = if ($codexApiGateway.CloseReason -eq 'OrganizationMismatch') { 'Failed' }
+              elseif ($codexApiGateway.ForwardedRequestCount -eq 0) { 'RouteNotExercised' }
+              elseif ($codexApiGateway.AnsweredRequestCount -eq 0) { 'NotAnswered' }
+              else { 'RouteExercised' }
+              BillingProof           = 'NotEvaluated'
+              ProviderKeySecretName  = $codexApiKeySecretName
+              KeyId                  = $codexApiBinding.KeyId
+              OrganizationId         = $codexApiBinding.OrganizationId
+              ProjectId              = $codexApiBinding.ProjectId
+              MonthlyLimitUsd        = $codexApiBinding.MonthlyLimitUsd
+              BindingSha256          = $codexApiBinding.BindingSha256
+              HarnessSha256          = $codexApiSettings.HarnessSha256
+              ContextWindow          = $codexApiSettings.ContextWindow
+              GatewayEndpoint        = "http://127.0.0.1:$($codexApiGateway.LocalPort)/v1"
+              ForwardedRequestCount  = $codexApiGateway.ForwardedRequestCount
+              AnsweredRequestCount   = $codexApiGateway.AnsweredRequestCount
+              RefusedRequestCount    = $codexApiGateway.RefusedRequestCount
+              RefusedConnectionCount = $codexApiGateway.RefusedConnectionCount
+              Refusals               = $codexApiGateway.Refusals
+              FirstRequestId         = $codexApiGateway.FirstRequestId
+              LastRequestId          = $codexApiGateway.LastRequestId
+              ObservedOrganization   = $codexApiGateway.ObservedOrganization
+              CloseReason            = $codexApiGateway.CloseReason
+              ServiceTiers           = $codexApiGateway.ServiceTiers
+              ToolTypes              = $codexApiGateway.ToolTypes
+              RefusedValues          = $codexApiGateway.RefusedValues
+              DroppedHeaders         = $codexApiGateway.DroppedHeaders
+              RefusedHosts           = $bridge.RefusedHostCounts
+              RemovedVariableNames   = $codexRemovedNames
+            }
+          }
         } elseif ($LaunchMode -eq 'Interactive') {
           # The child shares this console; nothing is redirected.
           $process.WaitForExit()
@@ -809,7 +930,7 @@ function Start-AceOutpostMeteredHarness {
         }
       }
 
-      [PSCustomObject]@{
+      $result = [PSCustomObject]@{
         Client                  = $Client
         ClientId                = $clientSetting.ClientId
         LaunchMode              = $LaunchMode
@@ -842,13 +963,19 @@ function Start-AceOutpostMeteredHarness {
         StandardOutput          = $standardOutput
         StandardError           = $standardError
       }
+      if ($ApiCredits) {
+        # Traffic through the proxy bridge does not show that the paid route was used.
+        if ($null -ne $codexApi) { $result.MeteredTrafficObserved = $codexApi.ForwardedRequestCount -gt 0 }
+        $result | Add-Member -NotePropertyName CodexApi -NotePropertyValue $codexApi
+      }
+      $result
     } catch {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "AceOutpost metered harness launch failed: $($_.Exception.Message)"
       throw
     } finally {
       # Scrub the credential and every derivative from this process. The composed values live
       # on in the child's block only, which is the entire point of the design.
-      $credential = $username = $secret = $proxyUrl = $null
+      $credential = $username = $secret = $proxyUrl = $codexApiKey = $null
       $rootCertificateSha256 = $rootCertificateThumbprint = $null
       $composed = $null
       $startInfo = $null
@@ -856,6 +983,11 @@ function Start-AceOutpostMeteredHarness {
       # it was protecting is already gone.
       if ($null -ne $reactivationGuard) { $reactivationGuard.Dispose() }
       if ($null -ne $bridge) { $bridge.Dispose() }
+      if ($null -ne $codexApiGateway) {
+        # Written here so that a failed session also leaves a record of what may have been charged.
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Codex API gateway closed: $($codexApiGateway.ForwardedRequestCount) requests forwarded, $($codexApiGateway.AnsweredRequestCount) answered, last request ID $($codexApiGateway.LastRequestId)."
+        $codexApiGateway.Dispose()
+      }
       if ($null -ne $process -and $LaunchMode -in 'Wait', 'Interactive') { $process.Dispose() }
     }
   }

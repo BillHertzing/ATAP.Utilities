@@ -27,6 +27,8 @@ namespace ATAP.Utilities.PowerShell
         private readonly int upstreamPort;
         private readonly byte[] authorizationHeader;
         private readonly TcpListener listener;
+        private readonly string[] refusedHosts;
+        private readonly SortedDictionary<string, int> refusedHostCounts = new SortedDictionary<string, int>(StringComparer.Ordinal);
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly ManualResetEventSlim rootReady = new ManualResetEventSlim(false);
         private readonly ConcurrentDictionary<int, Task> connections = new ConcurrentDictionary<int, Task>();
@@ -38,7 +40,15 @@ namespace ATAP.Utilities.PowerShell
         private int disposed;
 
         public AceOutpostDesktopProxyBridge(int upstreamPort, string credential)
+            : this(upstreamPort, credential, Array.Empty<string>())
         {
+        }
+
+        // refusedHosts holds lower-case names. A name matches exactly; ".example.com" matches the names below it.
+        // With an empty list the bridge does not look at the address at all.
+        public AceOutpostDesktopProxyBridge(int upstreamPort, string credential, string[] refusedHosts)
+        {
+            this.refusedHosts = refusedHosts ?? throw new ArgumentNullException(nameof(refusedHosts));
             if (upstreamPort < 1 || upstreamPort > 65535)
             {
                 throw new ArgumentOutOfRangeException(nameof(upstreamPort));
@@ -79,6 +89,12 @@ namespace ATAP.Utilities.PowerShell
         public int AcceptedConnectionCount => Volatile.Read(ref acceptedConnectionCount);
 
         public int RejectedConnectionCount => Volatile.Read(ref rejectedConnectionCount);
+
+        // Connections refused because of their address, by entry of the list.
+        public IDictionary<string, int> RefusedHostCounts
+        {
+            get { lock (refusedHostCounts) return new SortedDictionary<string, int>(refusedHostCounts, StringComparer.Ordinal); }
+        }
 
         public void Start()
         {
@@ -191,6 +207,19 @@ namespace ATAP.Utilities.PowerShell
                         if (ContainsProxyAuthorization(header))
                         {
                             Interlocked.Increment(ref rejectedConnectionCount);
+                            return;
+                        }
+
+                        string refusedHost = refusedHosts.Length == 0 ? null : FindRefusedHost(header);
+                        if (refusedHost != null)
+                        {
+                            lock (refusedHostCounts)
+                            {
+                                refusedHostCounts[refusedHost] = refusedHostCounts.TryGetValue(refusedHost, out int count) ? count + 1 : 1;
+                            }
+
+                            byte[] refusal = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            await clientStream.WriteAsync(refusal.AsMemory(), headerTimeout.Token).ConfigureAwait(false);
                             return;
                         }
 
@@ -318,6 +347,18 @@ namespace ATAP.Utilities.PowerShell
                 CryptographicOperations.ZeroMemory(rented);
                 ArrayPool<byte>.Shared.Return(rented);
             }
+        }
+
+        // The matching entry of the list, "(unreadable)" when the address cannot be read, or null.
+        private string FindRefusedHost(byte[] header)
+        {
+            string text = Encoding.ASCII.GetString(header);
+            string[] parts = text.Substring(0, text.IndexOf("\r\n", StringComparison.Ordinal)).Split(' ');
+            if (parts.Length != 3) return "(unreadable)";
+            string address = parts[0] == "CONNECT" ? "https://" + parts[1] + "/" : parts[1];
+            if (!Uri.TryCreate(address, UriKind.Absolute, out Uri uri) || uri.Host.Length == 0) return "(unreadable)";
+            string host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+            return refusedHosts.FirstOrDefault(entry => entry[0] == '.' ? host.EndsWith(entry, StringComparison.Ordinal) : host == entry);
         }
 
         private static bool ContainsProxyAuthorization(byte[] header)

@@ -650,7 +650,7 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
     It 'refuses a provider SecretName in subscription mode' {
       { Invoke-AceOutpostMeteredPrompt -Client Codex -ProviderApiKeySecretName 'Test.Other.API.Key' -Prompt 'p' `
           -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory -Confirm:$false } |
-        Should -Throw -ExpectedMessage '*applies only with -AuthMode ApiKey*'
+        Should -Throw -ExpectedMessage 'ProviderApiKeySecretName is turned off*'
       Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
     }
 

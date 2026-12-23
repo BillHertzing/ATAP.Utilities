@@ -248,7 +248,7 @@ function Invoke-AceOutpostMeteredPrompt {
         throw "AuthMode ApiKey selects the '$apiKeyProfileName' Codex profile itself; remove '$conflictingProfileArgument' from ArgumentList."
       }
     } elseif ($PSBoundParameters.ContainsKey('ProviderApiKeySecretName')) {
-      throw 'ProviderApiKeySecretName applies only with -AuthMode ApiKey.'
+      throw 'ProviderApiKeySecretName is turned off, as is -AuthMode ApiKey. Leave it out to use the ChatGPT subscription.'
     }
 
     $invocationMarkerName = 'ACEOUTPOST_METERED_INVOCATION'

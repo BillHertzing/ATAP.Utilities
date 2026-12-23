@@ -127,11 +127,11 @@ function Invoke-ApplicationReleaseStage {
         $databaseAdmission.NupkgSha256 -ine 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2')) {
       throw 'AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 and 0.1.28 require the exact Production database 0.1.43 admission and Experimental origin feed.'
     }
-    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37', '0.1.38')
+    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37', '0.1.38', '0.1.39')
     $releaseBase = $versionMatch.Groups['base'].Value
     $productionCommander = $productId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
-    if ($productionCommander -or $databaseAdmission.PinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46', '0.1.47')) {
-      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.38') { '0.1.47' } elseif ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+    if ($productionCommander -or $databaseAdmission.PinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46', '0.1.47', '0.1.49')) {
+      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.39') { '0.1.49' } elseif ($releaseBase -ceq '0.1.38') { '0.1.47' } elseif ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
       if (-not $productionCommander -or [string]$context.version -cne $releaseBase -or
           [string]$context.feedVersion -cne $releaseBase -or $context.ceilingTier -cne 'Production' -or
           [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or

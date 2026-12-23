@@ -831,12 +831,12 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
 
     It 'keeps ambient WhatIf out of read-only health and reports cleanup as planned' {
       $script:healthWhatIfPreference = $null
-      $script:healthProcessBwsAccessToken = $null
+      $script:healthHasBwsAccessToken = $null
       $priorProcessBwsAccessToken = [Environment]::GetEnvironmentVariable('BWS_ACCESS_TOKEN', 'Process')
       [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', 'fixture-process-token', 'Process')
       Mock Test-SprintInfrastructureHealth {
         $script:healthWhatIfPreference = [bool]$WhatIfPreference
-        $script:healthProcessBwsAccessToken = [Environment]::GetEnvironmentVariable('BWS_ACCESS_TOKEN', 'Process')
+        $script:healthHasBwsAccessToken = [Environment]::GetEnvironmentVariables().Contains('BWS_ACCESS_TOKEN')
         [PSCustomObject]@{ AllOk = $true; Failures = @() }
       }
 
@@ -844,7 +844,7 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
         $result = Invoke-SprintEndInfrastructureCleanup -GitRoot $TestDrive -Apply -WhatIf -Confirm:$false
 
         $script:healthWhatIfPreference | Should -BeFalse
-        $script:healthProcessBwsAccessToken | Should -BeNullOrEmpty
+        $script:healthHasBwsAccessToken | Should -BeFalse
         [Environment]::GetEnvironmentVariable('BWS_ACCESS_TOKEN', 'Process') | Should -Be 'fixture-process-token'
         $result.Ok | Should -BeTrue
         $result.Applied | Should -BeFalse
@@ -853,7 +853,7 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
         Should -Invoke Clear-BuildMasterSprintVariables -Times 0
         Should -Invoke Set-SprintBoundaryContext -Times 0
       } finally {
-        [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $priorProcessBwsAccessToken, 'Process')
+        [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', ($priorProcessBwsAccessToken ?? [NullString]::Value), 'Process')
       }
     }
   }

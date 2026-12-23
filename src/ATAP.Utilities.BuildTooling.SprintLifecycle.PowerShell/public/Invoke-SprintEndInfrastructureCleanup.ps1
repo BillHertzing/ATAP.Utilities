@@ -222,7 +222,7 @@ function Invoke-SprintEndInfrastructureCleanup {
     $projectProcessBwsRemoval = ($WhatIfPreference -and -not [string]::IsNullOrWhiteSpace($priorProcessBwsAccessToken))
     try {
       if ($projectProcessBwsRemoval) {
-        [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $null, 'Process')
+        [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
       }
       $health = & {
         $WhatIfPreference = $false

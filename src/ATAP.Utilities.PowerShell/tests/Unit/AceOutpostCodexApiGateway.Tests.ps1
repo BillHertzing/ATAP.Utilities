@@ -8,8 +8,8 @@
 
 BeforeAll {
   # A private copy of the type, so that an installed module cannot supply the one under test.
-  $typeFile = Join-Path $PSScriptRoot '..\..\lib\AceOutpostCodexApiGateway.types.ps1'
-  $sourceMatch = [regex]::Match((Get-Content -LiteralPath $typeFile -Raw), "(?s)Add-Type @'\r?\n(?<Source>.*)\r?\n'@")
+  $typeFile = Join-Path $PSScriptRoot '..\..\private\Import-AceOutpostCodexApiGatewayType.ps1'
+  $sourceMatch = [regex]::Match((Get-Content -LiteralPath $typeFile -Raw), "(?s)Add-Type [^\r\n]*@'\r?\n(?<Source>.*)\r?\n'@")
   if (-not $sourceMatch.Success) { throw "Could not extract the C# source from '$typeFile'." }
   Add-Type -TypeDefinition ($sourceMatch.Groups['Source'].Value `
       -replace 'namespace ATAP\.Utilities\.PowerShell', 'namespace ATAP.Utilities.PowerShell.SourceTests' `
@@ -542,6 +542,11 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       @{ Label = 'another spelling of a field'; Code = 'FieldRefused'; Value = '(other)'; Body = '{{0},"Service_Tier":"priority"}' }
       @{ Label = 'storing the session'; Code = 'FieldRefused'; Value = 'store'; Body = '{"model":"model-a","store":true}' }
       @{ Label = 'no store field'; Code = 'FieldRefused'; Value = 'store'; Body = '{"model":"model-a"}' }
+      # Rule 3
+      @{ Label = 'another model'; Code = 'ModelRefused'; Value = 'gpt-0.1-mini'; Body = '{"model":"gpt-0.1-mini","store":false}' }
+      @{ Label = 'a model that is a sentence'; Code = 'ModelRefused'; Value = '(other)'; Body = '{"model":"some private text","store":false}' }
+      @{ Label = 'a model with a line break'; Code = 'ModelRefused'; Value = '(other)'; Body = '{"model":"model-a\n","store":false}' }
+      @{ Label = 'no model'; Code = 'ModelRefused'; Value = '(other)'; Body = '{"store":false}' }
       # Rule 4
       @{ Label = 'priority service'; Code = 'ServiceTierRefused'; Value = 'priority'; Body = '{{0},"service_tier":"priority"}' }
       @{ Label = 'fast service'; Code = 'ServiceTierRefused'; Value = 'fast'; Body = '{{0},"service_tier":"fast"}' }
@@ -558,10 +563,16 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       # Rule 6
       @{ Label = 'tools that are not a list'; Code = 'ToolRefused'; Value = 'tools'; Body = '{{0},"tools":{"type":"web_search"}}' }
       @{ Label = 'item tools that are not a list'; Code = 'ToolRefused'; Value = 'tools'; Body = '{{0},"input":[{"type":"additional_tools","tools":{"type":"web_search"}}]}' }
-      @{ Label = 'a reference to an earlier item'; Code = 'ToolRefused'; Value = 'item_reference'; Body = '{{0},"input":[{"type":"item_reference","id":"i"}]}' }
-      @{ Label = 'a reference without a type'; Code = 'FieldRefused'; Value = 'input'; Body = '{{0},"input":[{"id":"i"}]}' }
+      @{ Label = 'a reference to an earlier item'; Code = 'ItemRefused'; Value = 'item_reference'; Body = '{{0},"input":[{"type":"item_reference","id":"i"}]}' }
+      @{ Label = 'a reference without a type'; Code = 'ItemRefused'; Value = '(other)'; Body = '{{0},"input":[{"id":"i"}]}' }
+      @{ Label = 'an item that is text'; Code = 'ItemRefused'; Value = '(other)'; Body = '{{0},"input":["hello"]}' }
+      @{ Label = 'an unknown item after a known one'; Code = 'ItemRefused'; Value = 'new_item'; Body = '{{0},"input":[{"type":"message"},{"type":"new_item","add_tools":[{"type":"web_search"}]}]}' }
+      @{ Label = 'a program item'; Code = 'ItemRefused'; Value = 'program'; Body = '{{0},"input":[{"type":"program","code":"1"}]}' }
+      @{ Label = 'another casing of an item type'; Code = 'ItemRefused'; Value = '(other)'; Body = '{{0},"input":[{"type":"Message"}]}' }
+      @{ Label = 'harmless tools in a message'; Code = 'ToolRefused'; Value = 'message'; Body = '{{0},"input":[{"type":"message","tools":[{"type":"function"}]}]}' }
       @{ Label = 'input that is an object'; Code = 'FieldRefused'; Value = 'input'; Body = '{{0},"input":{"type":"additional_tools"}}' }
       @{ Label = 'tools in a configuration update'; Code = 'ToolRefused'; Value = 'configuration_update'; Body = '{{0},"input":[{"type":"configuration_update","tools":[]}]}' }
+      @{ Label = 'a model in a configuration update'; Code = 'ToolRefused'; Value = 'configuration_update'; Body = '{{0},"input":[{"type":"configuration_update","model":"model-c"}]}' }
       @{ Label = 'pro reasoning in a configuration update'; Code = 'FieldRefused'; Value = 'mode'; Body = '{{0},"input":[{"type":"configuration_update","reasoning":{"effort":"low","mode":"pro"}}]}' }
       @{ Label = 'a reasoning summary in a configuration update'; Code = 'FieldRefused'; Value = 'summary'; Body = '{{0},"input":[{"type":"configuration_update","reasoning":{"effort":"low","summary":"auto"}}]}' }
       # Rule 7
@@ -602,7 +613,7 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
         "{{0},`"tools`":$tools}"
         "{{0},`"input`":[{`"type`":`"message`",`"role`":`"user`"},{`"type`":`"additional_tools`",`"tools`":$tools}]}"
         "{{0},`"input`":[{`"type`":`"tool_search_output`",`"tools`":$tools}]}"
-        "{{0},`"input`":[{`"type`":`"new_item`",`"tools`":$tools}]}"
+        "{{0},`"tools`":[{`"type`":`"namespace`",`"tools`":[]},{`"type`":`"$_`"}]}"
         "{{0},`"tools`":[{`"type`":`"namespace`",`"tools`":$tools}]}"
       )
       foreach ($body in $places) { Send-TestBody $gateway $body | Should -Match '"code":"ToolRefused"' -Because $body }
@@ -627,6 +638,25 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       $sent = $Body.Replace('{0}', '"model":"model-a","store":false')
       @($script:upstream.Requests)[0].Body | Should -BeExactly $sent.Insert($sent.IndexOf('{') + 1, '"service_tier":"default",')
       $gateway.RefusedValues.Count | Should -Be 0
+    }
+
+    It 'accepts the item type <_>' -ForEach @(
+      'additional_tools', 'message', 'agent_message', 'reasoning', 'local_shell_call', 'function_call', 'function_call_output', 'tool_search_call',
+      'tool_search_output', 'custom_tool_call', 'custom_tool_call_output', 'web_search_call', 'image_generation_call', 'compaction',
+      'configuration_update', 'compaction_trigger', 'context_compaction'
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      Send-TestBody $gateway "{{0},`"input`":[{`"type`":`"$_`"}]}" | Should -Match '^HTTP/1\.1 200 '
+      $gateway.RefusedValues.Count | Should -Be 0
+    }
+
+    It 'records a refused model name of <Length> characters as <Recorded>' -ForEach @(
+      @{ Length = 64; Recorded = 'x' * 64 }
+      @{ Length = 65; Recorded = '(other)' }
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      $null = Send-TestRequest $gateway @{ Body = "{`"model`":`"$('x' * $Length)`",`"store`":false}" }
+      $gateway.RefusedValues.Keys | Should -BeExactly "ModelRefused: $Recorded"
     }
 
     It 'leaves a request that names the standard tier as it is' {
@@ -905,7 +935,8 @@ Start-Sleep -Seconds 60
       $portFile = Join-Path $TestDrive 'launcher-port.txt'
       $launcher = Join-Path $TestDrive 'launcher.ps1'
       Set-Content -LiteralPath $launcher -Value @"
-. '$((Resolve-Path (Join-Path $PSScriptRoot '..\..\lib\AceOutpostCodexApiGateway.types.ps1')).Path)'
+. '$((Resolve-Path (Join-Path $PSScriptRoot '..\..\private\Import-AceOutpostCodexApiGatewayType.ps1')).Path)'
+Import-AceOutpostCodexApiGatewayType
 `$gateway = [ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway]::new($($script:upstream.Port), 'test-user:test-secret', '$($script:rootPem)', '$($script:rootSha256)',
   '$($script:key)', '$($script:keySha256)', 'org-test', 'proj_test', '', [string[]]@('model-a'), [string[]]@('default'), [string[]]@())
 `$gateway.Start()

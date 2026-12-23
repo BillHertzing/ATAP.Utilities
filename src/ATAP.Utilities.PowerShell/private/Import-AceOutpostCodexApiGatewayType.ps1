@@ -1,5 +1,32 @@
-if (-not ('ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway' -as [type])) {
-  Add-Type @'
+function Import-AceOutpostCodexApiGatewayType {
+  <#
+  .SYNOPSIS
+    Compiles the C# type of the private OpenAI gateway for API-credit Codex sessions.
+  .DESCRIPTION
+    Call this just before a gateway is created. The type is not in lib, whose types are compiled at
+    every import of the module: it needs .NET 10 (JsonDocumentOptions.AllowDuplicateProperties), and on
+    an older PowerShell the import would fail for users who never start a gateway.
+
+    A second call in the same process does nothing.
+  .OUTPUTS
+    None. Afterwards [ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway] exists.
+  #>
+  [CmdletBinding()]
+  [OutputType([void])]
+  param()
+
+  begin {
+    $fn = 'Import-AceOutpostCodexApiGatewayType'
+    $mn = 'ATAP.Utilities.PowerShell'
+  }
+
+  process {
+    if ('ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway' -as [type]) { return }
+    if ($PSVersionTable.PSVersion -lt '7.6') {
+      throw "An API-credit Codex session needs PowerShell 7.6 or later. This is PowerShell $($PSVersionTable.PSVersion)."
+    }
+
+    Add-Type -ErrorAction Stop -TypeDefinition @'
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -75,6 +102,14 @@ namespace ATAP.Utilities.PowerShell
             "include", "prompt_cache_key", "prompt_cache_options", "text", "client_metadata", "request_country"
         };
         private static readonly string[] AllowedReasoningFields = { "effort", "summary", "context" }; // [SRC]
+        // [SRC] ResponseItem, all 17 types.
+        private static readonly HashSet<string> AllowedItemTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "additional_tools", "message", "agent_message", "reasoning", "local_shell_call", "function_call", "function_call_output",
+            "tool_search_call", "tool_search_output", "custom_tool_call", "custom_tool_call_output", "web_search_call",
+            "image_generation_call", "compaction", "configuration_update", "compaction_trigger", "context_compaction"
+        };
+        private static readonly string[] ItemTypesWithTools = { "additional_tools", "tool_search_output" }; // [SRC]
         private static readonly string[] AllowedUpdateFields = { "type", "id", "reasoning" }; // [SRC]
         private static readonly string[] AllowedUpdateReasoningFields = { "effort" }; // [SRC]
         private static readonly string[] AllowedToolChoices = { "auto", "none", "required" }; // [DOC]; Codex sends auto [SRC]
@@ -84,6 +119,7 @@ namespace ATAP.Utilities.PowerShell
         private static readonly string[] KnownHostedTools = { "image_generation", "web_search" }; // [DOC]
         private const int MaximumRecordedNames = 32;
         private static readonly Regex PlainName = new Regex(@"\A[a-z0-9_]{1,64}\z", RegexOptions.CultureInvariant);
+        private static readonly Regex PlainModelName = new Regex(@"\A[a-z0-9_.\-]{1,64}\z", RegexOptions.CultureInvariant);
         private static readonly Regex PlainHeaderName = new Regex(@"\A[a-z0-9_\-]{1,64}\z", RegexOptions.CultureInvariant);
 
         private static readonly HashSet<string> ReturnedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -223,13 +259,14 @@ namespace ATAP.Utilities.PowerShell
         // The records below hold names and counts, never content. "(other)" stands for a name in an
         // unexpected form, and for every new name once a record is full.
 
-        // Tier that Codex asked for, or "(absent)" -> number of requests, also refused ones.
+        // Tier that Codex asked for, or "(absent)" -> number of requests, also those refused for their tier
+        // or later. A request refused earlier, for its fields, model or store, is not counted.
         public IDictionary<string, int> ServiceTiers => Copy(serviceTiers);
 
         // Type of each tool that was checked -> number of times. The tool's own name is not recorded.
         public IDictionary<string, int> ToolTypes => Copy(toolTypes);
 
-        // "Refusal code: field, tier or tool type" -> number of times.
+        // "Refusal code: field, model, tier, item type or tool type" -> number of times.
         public IDictionary<string, int> RefusedValues => Copy(refusedValues);
 
         // Name of a header that was not passed on -> number of times.
@@ -346,7 +383,7 @@ namespace ATAP.Utilities.PowerShell
                     {
                         Interlocked.Increment(ref refusedRequestCount);
                         Count(refusal.Code);
-                        if (refusal.Detail != null) Record(refusedValues, refusal.Detail, PlainName, refusal.Code + ": ");
+                        if (refusal.Detail != null) Record(refusedValues, refusal.Detail, refusal.Code == "ModelRefused" ? PlainModelName : PlainName, refusal.Code + ": ");
                         await AnswerRefusalAsync(caller, stream, refusal, token).ConfigureAwait(false);
                     }
                 }
@@ -714,7 +751,7 @@ namespace ATAP.Utilities.PowerShell
                     CheckFields(root, AllowedFields);
 
                     string model = Text(root, "model");
-                    if (model == null || !allowedModels.Contains(model)) throw new Refusal(403, "ModelRefused");
+                    if (model == null || !allowedModels.Contains(model)) throw Refused("ModelRefused", model);
 
                     // OpenAI stores the session when store is absent.
                     if (!root.TryGetProperty("store", out JsonElement store) || store.ValueKind != JsonValueKind.False) throw Refused("FieldRefused", "store");
@@ -772,25 +809,28 @@ namespace ATAP.Utilities.PowerShell
             return result;
         }
 
-        // With its default model Codex sends its tools here and not in the top-level list [T3], so any
-        // item with a tools field is checked, whatever its type.
+        // With its default model Codex sends its tools here and not in the top-level list [T3]. An unknown
+        // type could carry a tool or refer to content that the gateway cannot see. So could an item
+        // without a type, which OpenAI accepts [DOC] and Codex never sends [SRC].
         private void CheckInput(JsonElement input)
         {
             if (input.ValueKind == JsonValueKind.String) return;
             if (input.ValueKind != JsonValueKind.Array) throw Refused("FieldRefused", "input");
             foreach (JsonElement item in input.EnumerateArray())
             {
-                // Without a type, an item can be a reference to content that the gateway cannot see [DOC].
                 string type = item.ValueKind == JsonValueKind.Object ? Text(item, "type") : null;
-                if (type == null) throw Refused("FieldRefused", "input");
-                if (type == "item_reference") throw Refused("ToolRefused", type);
+                if (type == null || !AllowedItemTypes.Contains(type)) throw Refused("ItemRefused", type);
                 if (type == "configuration_update")
                 {
                     if (item.EnumerateObject().Any(p => !AllowedUpdateFields.Contains(p.Name))) throw Refused("ToolRefused", type);
                     if (item.TryGetProperty("reasoning", out JsonElement reasoning)) CheckObject(reasoning, type, AllowedUpdateReasoningFields);
                 }
 
-                if (item.TryGetProperty("tools", out JsonElement tools)) CheckTools(tools, true);
+                if (item.TryGetProperty("tools", out JsonElement tools))
+                {
+                    if (!ItemTypesWithTools.Contains(type)) throw Refused("ToolRefused", type);
+                    CheckTools(tools, true);
+                }
             }
         }
 
@@ -1106,4 +1146,9 @@ namespace ATAP.Utilities.PowerShell
     }
 }
 '@
+    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'The Codex API gateway type is compiled.'
+  }
+
+  end {
+  }
 }

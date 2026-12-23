@@ -600,8 +600,8 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
     }
   }
 
-  # Codex-Api-Token plan unit U4. The core is mocked: these tests check only what the adapter
-  # hands the core. The core's own key handling is covered by
+  # The core is mocked: these tests check that API-key mode is refused before the core is called.
+  # The core's own refusal is covered by
   # Start-AceOutpostMeteredHarness.ProviderApiKey.Tests.ps1.
   Context 'Codex AuthMode (API-key mode)' {
 
@@ -620,29 +620,22 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
       $result.ProviderApiKeySecretName | Should -BeNullOrEmpty
     }
 
-    It 'places --profile apikey right after exec, before caller arguments, and forwards the default SecretName' {
-      $result = Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
-        -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false -ArgumentList @('a1', 'a2')
-      Should -Invoke Start-AceOutpostMeteredHarness -Times 1 -Exactly -ParameterFilter {
-        $ProviderApiKeySecretName -ceq 'OpenAI.Codex.API.Key' -and
-        ($ArgumentList -join '|') -ceq 'exec|--profile|apikey|a1|a2|--|p'
-      }
-      $result.AuthMode | Should -Be 'ApiKey'
-      $result.ProviderApiKeySecretName | Should -Be 'OpenAI.Codex.API.Key'
+    It 'refuses ApiKey mode for <Client> before calling the core' -ForEach @(
+      @{ Client = 'Codex'; Extra = @{} }
+      @{ Client = 'Codex'; Extra = @{ ProviderApiKeySecretName = 'Test.Other.API.Key' } }
+      @{ Client = 'Codex'; Extra = @{ WhatIf = $true } }
+      @{ Client = 'ClaudeCode'; Extra = @{} }
+    ) {
+      { Invoke-AceOutpostMeteredPrompt -Client $Client -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
+          -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false @Extra } |
+        Should -Throw -ExpectedMessage 'AuthMode ApiKey is turned off*'
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
     }
 
-    It 'forwards a caller-supplied SecretName untouched' {
-      $null = Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -ProviderApiKeySecretName 'Test.Other.API.Key' `
-        -Prompt 'p' -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false
-      Should -Invoke Start-AceOutpostMeteredHarness -Times 1 -Exactly -ParameterFilter {
-        $ProviderApiKeySecretName -ceq 'Test.Other.API.Key'
-      }
-    }
-
-    It 'refuses ApiKey mode for ClaudeCode before calling the core' {
-      { Invoke-AceOutpostMeteredPrompt -Client ClaudeCode -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
+    It 'refuses ApiKey mode in any casing' {
+      { Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode apikey -Prompt 'p' -ProxyPort $script:proxyPort `
           -StateDirectory $script:stateDirectory -Confirm:$false } |
-        Should -Throw -ExpectedMessage '*supported only for the Codex client*'
+        Should -Throw -ExpectedMessage 'AuthMode ApiKey is turned off*'
       Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
     }
 
@@ -653,31 +646,5 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
       Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
     }
 
-    It 'refuses a caller profile argument (<_>) in ApiKey mode' -ForEach @('-p', '--profile', '--PROFILE', '--profile=other') {
-      { Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
-          -StateDirectory $script:stateDirectory -Confirm:$false -ArgumentList @($_, 'other') } |
-        Should -Throw -ExpectedMessage '*selects the*profile itself*'
-      Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
-    }
-
-    It 'refuses a near-variant profile or provider override (<Label>) in ApiKey mode' -ForEach @(
-      @{ Label = 'attached -p'; Arguments = @('-papikey2') }
-      @{ Label = '-c profile'; Arguments = @('-c', 'profile=other') }
-      @{ Label = '--config model_provider'; Arguments = @('--config', 'model_provider=openai') }
-      @{ Label = '--config= model_providers'; Arguments = @('--config=model_providers.openai-api.env_key="X"') }
-      @{ Label = 'attached -c'; Arguments = @('-cprofile=other') }
-      @{ Label = 'spaced key'; Arguments = @('-c', ' Model_Provider = "openai"') }
-    ) {
-      { Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
-          -StateDirectory $script:stateDirectory -Confirm:$false -ArgumentList $Arguments } |
-        Should -Throw -ExpectedMessage '*selects the*profile itself*'
-      Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
-    }
-
-    It 'still allows unrelated config overrides in ApiKey mode' {
-      $null = Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
-        -StateDirectory $script:stateDirectory -Confirm:$false -ArgumentList @('-c', 'model_reasoning_effort=low', '--config=sandbox_mode="read-only"')
-      Should -Invoke Start-AceOutpostMeteredHarness -Times 1 -Exactly
-    }
   }
 }

@@ -159,12 +159,11 @@ Describe 'Start-AceOutpostMeteredHarness environment selection' -Tag 'Unit' {
       $caught.Exception.Message | Should -Not -Match 'fixture-sensitive-proxy-sentinel'
     }
 
-    It 'sanitizes an API resolver exception and refuses before a selected billing mode can fall back' {
-      Mock Get-SecretATAP { throw 'fixture-sensitive-api-sentinel' } -ParameterFilter { $SecretName -eq 'Fixture.ApiKey' }
-      $caught = $null
-      try { Start-AceOutpostMeteredHarness @script:launch -ProviderApiKeySecretName 'Fixture.ApiKey' } catch { $caught = $_ }
-      $caught.Exception.Message | Should -Match 'provider API key SecretName.*Refusing to start.*API-key mode'
-      $caught.Exception.Message | Should -Not -Match 'fixture-sensitive-api-sentinel'
+    It 'refuses a provider key SecretName before environment resolution and before any secret is read' {
+      { Start-AceOutpostMeteredHarness @script:launch -ProviderApiKeySecretName 'Fixture.ApiKey' } |
+        Should -Throw 'ProviderApiKeySecretName is turned off*'
+      Should -Invoke Resolve-AceOutpostInterceptionEnvironment -Times 0 -Exactly
+      Should -Invoke Get-SecretATAP -Times 0 -Exactly
     }
 
     It 'refuses strict packaged Desktop activation without private bootstrap before resolution' {

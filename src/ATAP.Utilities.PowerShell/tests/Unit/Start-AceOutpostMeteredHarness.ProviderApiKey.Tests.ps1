@@ -1,16 +1,11 @@
 # tests/Unit/Start-AceOutpostMeteredHarness.ProviderApiKey.Tests.ps1
 #
-# Codex API-key mode (Sprint 0017, Codex-Api-Token plan unit U2). Covers the
-# ProviderApiKeySecretName parameter of the shared launch core:
-#   - the resolved key reaches the child's block as OPENAI_API_KEY and nowhere else;
-#   - inherited OPENAI_API_KEY / CODEX_API_KEY never flow into a Codex child, in either mode;
-#   - an empty secret refuses the launch before CreateProcess;
-#   - the parameter is refused for non-Codex clients and packaged desktop launches;
-#   - the value never appears in the returned object.
+# Sprint 0017 Task 17.84: the core never puts an OpenAI API key in a child's environment.
+#   - ProviderApiKeySecretName is refused for every client, before any secret is read;
+#   - inherited OPENAI_API_KEY / CODEX_API_KEY never flow into a Codex child.
 #
-# No live provider traffic: the child is pwsh running a probe that records only whether each
-# key name is present and whether it equals the fake sentinel, never a value. Every key used
-# here is an obviously fake literal.
+# No provider traffic: the child is pwsh running a probe that records only whether each key
+# name is present, never a value. Every key used here is an obviously fake literal.
 
 #Requires -Module @{ ModuleName = 'Pester'; ModuleVersion = '6.2.0' }
 
@@ -27,7 +22,6 @@ BeforeAll {
   Set-Content -LiteralPath (Join-Path $script:stateDirectory 'AceOutpost-Interception-Root.pem') -Value 'test-root-placeholder'
 
   $script:providerSecretName = 'Test.Codex.Provider.API.Key'
-  $script:emptySecretName = 'Test.Codex.Empty.API.Key'
   $script:fakeProviderKey = 'fake-provider-key-for-unit-tests'
   $script:fakeInheritedKey = 'fake-inherited-key-for-unit-tests'
   $script:resolvedNames = [System.Collections.Generic.List[string]]::new()
@@ -36,7 +30,6 @@ BeforeAll {
     $script:resolvedNames.Add($SecretName)
     switch ($SecretName) {
       $script:providerSecretName { return $script:fakeProviderKey }
-      $script:emptySecretName { return '' }
       default { return 'test-user:test-secret' }
     }
   }
@@ -107,36 +100,6 @@ AfterAll {
 
 Describe 'Start-AceOutpostMeteredHarness ProviderApiKeySecretName' -Tag 'Unit' {
 
-  It 'places the resolved key in the child block as OPENAI_API_KEY and reports only the name' {
-    $probe = Invoke-KeyProbe -Extra @{ ProviderApiKeySecretName = $script:providerSecretName }
-
-    $probe.Result.ExitCode | Should -Be 0
-    $probe.Captured.OPENAI_API_KEY.Present | Should -BeTrue
-    $probe.Captured.OPENAI_API_KEY.IsProviderKey | Should -BeTrue
-    $probe.Captured.CODEX_API_KEY.Present | Should -BeFalse
-    $probe.Result.ProviderApiKeySecretName | Should -Be $script:providerSecretName
-    $probe.Result.ProviderApiKeyInjected | Should -BeTrue
-    ($probe.Result | ConvertTo-Json -Depth 4) | Should -Not -Match ([regex]::Escape($script:fakeProviderKey))
-    $script:resolvedNames | Should -Contain $script:providerSecretName
-  }
-
-  It 'never writes the key to this process or to the User or Machine scope' {
-    $null = Invoke-KeyProbe -Extra @{ ProviderApiKeySecretName = $script:providerSecretName }
-
-    foreach ($scope in 'Process', 'User', 'Machine') {
-      [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', $scope) | Should -Not -Be $script:fakeProviderKey
-    }
-  }
-
-  It 'replaces inherited OPENAI_API_KEY and removes inherited CODEX_API_KEY in API-key mode' {
-    Invoke-WithInheritedKeys {
-      $script:probe = Invoke-KeyProbe -Extra @{ ProviderApiKeySecretName = $script:providerSecretName }
-    }
-    $script:probe.Captured.OPENAI_API_KEY.IsProviderKey | Should -BeTrue
-    $script:probe.Captured.OPENAI_API_KEY.IsInheritedKey | Should -BeFalse
-    $script:probe.Captured.CODEX_API_KEY.Present | Should -BeFalse
-  }
-
   It 'removes inherited API keys from a subscription-mode Codex child' {
     Invoke-WithInheritedKeys {
       $script:probe = Invoke-KeyProbe
@@ -147,30 +110,22 @@ Describe 'Start-AceOutpostMeteredHarness ProviderApiKeySecretName' -Tag 'Unit' {
     $script:probe.Result.ProviderApiKeySecretName | Should -BeNullOrEmpty
   }
 
-  It 'refuses the launch before CreateProcess when the secret resolves empty' {
-    $outPath = Join-Path $TestDrive 'empty-key.json'
+  It 'refuses the parameter for <Client> <Label> before any secret is read or process started' -ForEach @(
+    @{ Client = 'Codex'; Label = 'console'; Extra = @{} }
+    @{ Client = 'Codex'; Label = 'with the credential bridge'; Extra = @{ CredentialBridge = $true } }
+    @{ Client = 'Codex'; Label = 'desktop'; Extra = @{ ChromiumProxyBridge = $true } }
+    @{ Client = 'ClaudeCode'; Label = 'console'; Extra = @{ CredentialBridge = $true } }
+    @{ Client = 'ClaudeDesktop'; Label = 'desktop'; Extra = @{ ChromiumProxyBridge = $true } }
+  ) {
+    $script:resolvedNames.Clear()
+    $outPath = Join-Path $TestDrive ("refused-{0}.json" -f [guid]::NewGuid().ToString('N'))
     {
-      Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait -ProxyPort $script:proxyPort `
+      Start-AceOutpostMeteredHarness -Client $Client -LaunchMode Wait -ProxyPort $script:proxyPort `
         -StateDirectory $script:stateDirectory -HarnessPath $script:pwshPath `
-        -ProviderApiKeySecretName $script:emptySecretName `
-        -ArgumentList @('-NonInteractive', '-File', $script:stubPath, $outPath, 'x', 'y') -Confirm:$false
-    } | Should -Throw -ExpectedMessage "*'$($script:emptySecretName)' did not resolve*"
+        -ProviderApiKeySecretName $script:providerSecretName `
+        -ArgumentList @('-NonInteractive', '-File', $script:stubPath, $outPath, 'x', 'y') -Confirm:$false @Extra
+    } | Should -Throw -ExpectedMessage 'ProviderApiKeySecretName is turned off*'
+    $script:resolvedNames.Count | Should -Be 0
     Test-Path -LiteralPath $outPath | Should -BeFalse
-  }
-
-  It 'refuses the parameter for a non-Codex client' {
-    {
-      Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait -ProxyPort $script:proxyPort `
-        -StateDirectory $script:stateDirectory -HarnessPath $script:pwshPath `
-        -ProviderApiKeySecretName $script:providerSecretName -Confirm:$false
-    } | Should -Throw -ExpectedMessage '*supported only for the Codex client*'
-  }
-
-  It 'refuses the parameter for a packaged desktop launch' {
-    {
-      Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait -ProxyPort $script:proxyPort `
-        -StateDirectory $script:stateDirectory -HarnessPath $script:pwshPath -ChromiumProxyBridge `
-        -ProviderApiKeySecretName $script:providerSecretName -Confirm:$false
-    } | Should -Throw -ExpectedMessage '*packaged desktop launches cannot use it*'
   }
 }

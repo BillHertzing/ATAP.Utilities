@@ -72,17 +72,11 @@ function Invoke-AceOutpostMeteredPrompt {
   .PARAMETER CredentialSecretName
     SecretName passed through to the core when bound, untouched. This function never resolves it.
   .PARAMETER AuthMode
-    Codex only. Subscription (the default) runs Codex on its existing ChatGPT sign-in, exactly as
-    before this parameter existed. ApiKey runs Codex on OpenAI API credits: the adapter places
-    '--profile', 'apikey' right after 'exec' and passes ProviderApiKeySecretName to the core, which
-    resolves the key and gives it only to the child as OPENAI_API_KEY. The 'apikey' profile
-    ($CODEX_HOME\apikey.config.toml, rendered from SharedVSCode) selects the 'openai-api'
-    provider that reads that variable. ApiKey mode spends API credits; callers opt in explicitly.
-    The traffic is still metered by AIProxy on the api.openai.com route.
+    Subscription (the default) runs Codex on its existing ChatGPT sign-in. ApiKey is refused: it
+    put the OpenAI API key in the environment of Codex, where the programs that Codex starts could
+    read it. API credits return with the private Codex API gateway (Sprint 0017 Task 17.84).
   .PARAMETER ProviderApiKeySecretName
-    SecretName of the OpenAI API key used in ApiKey mode. Defaults to 'OpenAI.Codex.API.Key'.
-    Passed to the core untouched; this function never resolves it. Binding it in Subscription
-    mode is refused.
+    Has no effect while ApiKey mode is refused. Binding it is refused in Subscription mode too.
   .PARAMETER StateDirectory
     Legacy explicit directory of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
     ProxyPort is bound, the selected AceOutpost environment supplies the port and PEM instead, and
@@ -116,11 +110,6 @@ function Invoke-AceOutpostMeteredPrompt {
     Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt $prompt --model o4-mini
 
     Passes a harness flag through the remaining-arguments vector without interpreting it.
-  .EXAMPLE
-    Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode ApiKey -Prompt 'Reply OK'
-
-    Runs one metered Codex prompt billed to OpenAI API credits instead of the ChatGPT
-    subscription. The key is resolved from 'OpenAI.Codex.API.Key' by the core.
   .NOTES
     Ratified design: Task15.190.a-SharedLaunchCoreDecisionPacket.md sections 4.1, 4.4, 5.2, 6, and
     7 Q1/Q3. Coverage narrowing: Task15.190.f-ChildProcessDirectionCharacterization.md sections
@@ -192,6 +181,11 @@ function Invoke-AceOutpostMeteredPrompt {
     $fn = 'Invoke-AceOutpostMeteredPrompt'
     $mn = 'ATAP.Utilities.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
+
+    # Refused before anything else, so that no environment, secret or process is touched.
+    if ($AuthMode -eq 'ApiKey') {
+      throw 'AuthMode ApiKey is turned off: it would put the OpenAI API key in the environment of Codex, where the programs that Codex starts could read it. Leave out -AuthMode to use the ChatGPT subscription. API credits return with the private Codex API gateway (Sprint 0017 Task 17.84).'
+    }
 
     # Helper-load fallback for running this file from source without the module imported.
     if (-not (Get-Command -Name 'Start-AceOutpostMeteredHarness' -ErrorAction SilentlyContinue)) {

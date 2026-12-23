@@ -64,15 +64,10 @@ function Start-AceOutpostMeteredHarness {
     Only a name is accepted; there is deliberately no credential, password, or proxy-URL
     parameter, so the sole credential path is the approved secret store.
   .PARAMETER ProviderApiKeySecretName
-    Codex console harnesses only. SecretName of an OpenAI API key, resolved through
-    Get-SecretATAP after the proxy credential and placed only in the child's block as
-    OPENAI_API_KEY. The caller must select and verify the provider that reads the key (for
-    Codex, the qualified API profile and shell-environment policy). The child environment alone
-    does not prove which provider/account is selected or what tool subprocesses can inherit.
-    An empty or missing secret refuses the launch; there is no fallback to the subscription.
-    When this parameter is not bound, any inherited OPENAI_API_KEY and CODEX_API_KEY are
-    removed from a Codex child's block. The value is never
-    returned, logged, or persisted; only the name appears in the output.
+    Refused for every client. It put the OpenAI API key in the environment of Codex, where the
+    programs that Codex starts could read it. API credits return with the private Codex API
+    gateway (Sprint 0017 Task 17.84). Any inherited OPENAI_API_KEY and CODEX_API_KEY are removed
+    from a Codex child's block.
   .PARAMETER StateDirectory
     Legacy explicit location of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
     ProxyPort is supplied, both come from the selected AceOutpost environment instead (see
@@ -259,6 +254,11 @@ function Start-AceOutpostMeteredHarness {
     $fn = 'Start-AceOutpostMeteredHarness'
     $mn = 'ATAP.Utilities.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
+
+    # Refused before anything else, so that no environment, secret or process is touched.
+    if ($PSBoundParameters.ContainsKey('ProviderApiKeySecretName')) {
+      throw 'ProviderApiKeySecretName is turned off: it would put the OpenAI API key in the environment of Codex, where the programs that Codex starts could read it. Leave it out to use the ChatGPT subscription. API credits return with the private Codex API gateway (Sprint 0017 Task 17.84).'
+    }
 
     # ClaudeDesktop is a separate client from ClaudeCode even though both are Claude and both
     # trust the root through NODE_EXTRA_CA_CERTS. They are distinct ClientIds so the proxy

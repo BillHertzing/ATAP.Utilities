@@ -5,9 +5,16 @@
 - Fixed `Invoke-GitCommit` dropping the source deletion of a staged `git mv`.
   Path discovery now uses `git diff --name-only --no-renames`, so both sides of a
   rename are listed (Ace commits 893eab7 and 8c2e954 lost their deletions).
-- A rename is kept in one commit. An explicit group that names either side also
-  stages the other side. Automatic grouping files the source under the
-  destination's scope.
+- A rename is kept in one commit. An explicit group that names only one side
+  stops and names both paths, because Git also pairs unrelated files that look
+  alike; `-AcceptRenamePartner` adds the other side. Automatic grouping files the
+  source under the destination's scope.
+- Git's warnings, such as the line-ending warning, no longer enter the parsed
+  path lists. Git's error text is still shown when a command fails.
+- A group path that names a changed file or folder is taken literally, and paths
+  are staged literally, so `x[1].txt` no longer selects `x1.txt`.
+- `-WhatIf` no longer unstages. Names with accented letters and a subfolder as
+  `-RepoPath` work.
 - Added three Pester cases for a `git mv`: within one scope, across scopes, and
   an explicit group naming only the destination. The unfixed function fails all three.
 - Aligned the manifest `ModuleVersion` with `version.json`.

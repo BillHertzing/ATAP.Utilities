@@ -35,6 +35,12 @@ function Invoke-GitCommit {
     Allows a single supplied -Message to commit a working tree that spans more
     than one detected path scope.
 
+.PARAMETER AcceptRenamePartner
+    Applies to -Groups. Git pairs a new path with a deleted path that looks like
+    it, whether the move was yours or not. When a group lists only one side of
+    such a pair, the function stops and names both paths. With this switch it
+    adds the unlisted side to the group instead.
+
 .PARAMETER CoAuthorFooter
     Co-authorship footer appended to every commit message when no Co-Authored-By
     footer is already present.
@@ -79,6 +85,9 @@ function Invoke-GitCommit {
     [switch] $ForceSingleCommit,
 
     [Parameter(Mandatory = $false)]
+    [switch] $AcceptRenamePartner,
+
+    [Parameter(Mandatory = $false)]
     [ValidateNotNullOrEmpty()]
     [string] $CoAuthorFooter = 'Co-Authored-By: AI Commit Agent <ai-commit-agent@users.noreply.github.com>'
   )
@@ -87,6 +96,35 @@ function Invoke-GitCommit {
     $fn = $MyInvocation.MyCommand.Name
     $mn = $MyInvocation.MyCommand.ModuleName
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Entering function'
+
+    function Invoke-GitCommitQuery {
+      # Runs a git command whose output is parsed. Git writes warnings, such as the
+      # line-ending warning, to the error stream; they must never become part of a
+      # path list. The error text is kept apart and returned for failure messages.
+      param(
+        [Parameter(Mandatory)]
+        [string[]] $Arguments
+      )
+
+      $previousEncoding = [Console]::OutputEncoding
+      try {
+        # Git writes paths as UTF-8.
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $records = @(& git @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+      } finally {
+        [Console]::OutputEncoding = $previousEncoding
+      }
+
+      $output = @($records | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
+      $errorText = @($records | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
+
+      return [PSCustomObject]@{
+        ExitCode = $exitCode
+        Output = $output
+        ErrorText = ($errorText -join [Environment]::NewLine)
+      }
+    }
 
     function ConvertTo-GitCommitRelativePath {
       param(
@@ -127,17 +165,17 @@ function Invoke-GitCommit {
       # --no-renames: with rename detection (git's default) --name-only lists only the
       # destination of a staged `git mv`, so the reset-and-add below would drop the
       # source deletion. Listing both sides keeps the deletion in the commit.
-      $trackedChanges = @(& git diff --name-only --no-renames HEAD -- 2>&1)
-      if ($LASTEXITCODE -ne 0) {
-        throw "git diff failed while gathering changed paths. $($trackedChanges -join [Environment]::NewLine)"
+      $trackedChanges = Invoke-GitCommitQuery -Arguments @('diff', '--name-only', '--no-renames', '-z', 'HEAD', '--')
+      if ($trackedChanges.ExitCode -ne 0) {
+        throw "git diff failed while gathering changed paths. $($trackedChanges.ErrorText)"
       }
 
-      $untrackedChanges = @(& git ls-files --others --exclude-standard 2>&1)
-      if ($LASTEXITCODE -ne 0) {
-        throw "git ls-files failed while gathering untracked paths. $($untrackedChanges -join [Environment]::NewLine)"
+      $untrackedChanges = Invoke-GitCommitQuery -Arguments @('ls-files', '--others', '--exclude-standard', '-z')
+      if ($untrackedChanges.ExitCode -ne 0) {
+        throw "git ls-files failed while gathering untracked paths. $($untrackedChanges.ErrorText)"
       }
 
-      $all = @($trackedChanges) + @($untrackedChanges) |
+      $all = @(((@($trackedChanges.Output) -join "`n") -split "`0") + ((@($untrackedChanges.Output) -join "`n") -split "`0")) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
         ForEach-Object { ConvertTo-GitCommitRelativePath -Path ([string]$_) } |
         Sort-Object -Unique
@@ -147,16 +185,16 @@ function Invoke-GitCommit {
 
     function Get-GitCommitRenamePair {
       # Returns Pairs, a case-insensitive map from each side of a detected rename to the
-      # other side, and Destinations, the rename targets. A commit group that selects one
-      # side of a rename then also carries its partner.
+      # other side, and Destinations, the rename targets. A commit group that selects only
+      # one side of a pair is refused unless the caller accepts the other side.
       $pairs = @{}
       $destinations = [System.Collections.Generic.List[string]]::new()
-      $raw = @(& git -c core.quotePath=false diff --name-status -M -z HEAD -- 2>&1)
-      if ($LASTEXITCODE -ne 0) {
-        throw "git diff failed while gathering renamed paths. $($raw -join [Environment]::NewLine)"
+      $raw = Invoke-GitCommitQuery -Arguments @('diff', '--name-status', '-M', '-z', 'HEAD', '--')
+      if ($raw.ExitCode -ne 0) {
+        throw "git diff failed while gathering renamed paths. $($raw.ErrorText)"
       }
 
-      $fields = @(($raw -join "`n") -split "`0")
+      $fields = @((@($raw.Output) -join "`n") -split "`0")
       $index = 0
       while ($index -lt $fields.Count) {
         $statusField = $fields[$index].Trim()
@@ -292,7 +330,12 @@ function Invoke-GitCommit {
         [Parameter(Mandatory)]
         [string[]] $ChangedPaths,
 
-        [hashtable] $RenamePairs = @{}
+        [hashtable] $RenamePairs = @{},
+
+        [string[]] $RenameDestinations = @(),
+
+        [Parameter(Mandatory)]
+        [string] $Root
       )
 
       $specs = @(ConvertTo-GitCommitGroupSpec -InputGroups $InputGroups)
@@ -311,20 +354,42 @@ function Invoke-GitCommit {
           throw "Commit group '$($spec.Name)' must include a Conventional Commit message."
         }
 
-        $matched = @($ChangedPaths | Where-Object {
-          $path = $_
-          @($spec.Patterns | Where-Object { Test-GitCommitPathPattern -Path $path -Pattern $_ }).Count -gt 0
+        # A pattern that names a changed file or folder is taken literally, so that
+        # 'x[1].txt' never selects 'x1.txt'. Only other patterns are used as globs.
+        $matched = @(foreach ($pattern in $spec.Patterns) {
+          $literal = ConvertTo-GitCommitRelativePath -Path $pattern
+          $exact = @($ChangedPaths | Where-Object {
+            $_ -eq $literal -or $_.StartsWith("$($literal.TrimEnd('/'))/", [System.StringComparison]::OrdinalIgnoreCase)
+          })
+          if ($exact.Count -gt 0) {
+            $exact
+          } elseif (-not ($literal -match '\[' -and (Test-Path -LiteralPath (Join-Path $Root $literal)))) {
+            $ChangedPaths | Where-Object { Test-GitCommitPathPattern -Path $_ -Pattern $pattern }
+          }
         })
+        $matched = @($matched | Sort-Object -Unique)
 
         if ($matched.Count -eq 0) {
           throw "Commit group '$($spec.Name)' did not match any changed paths."
         }
 
-        # A rename is one change: when a group selects either side, include the other.
-        $partners = @($matched | Where-Object { $RenamePairs.ContainsKey($_) } |
-          ForEach-Object { $RenamePairs[$_] } |
-          Where-Object { $ChangedPaths -contains $_ -and $matched -notcontains $_ })
-        $matched = @(@($matched) + $partners | Sort-Object -Unique)
+        # A rename is one change, but Git also pairs unrelated files that look alike.
+        # Never add an unlisted path without the caller's consent.
+        $unlisted = @($matched | Where-Object { $RenamePairs.ContainsKey($_) } |
+          Where-Object { $ChangedPaths -contains $RenamePairs[$_] -and $matched -notcontains $RenamePairs[$_] })
+        if ($unlisted.Count -gt 0) {
+          if (-not $AcceptRenamePartner) {
+            $pairList = @($unlisted | ForEach-Object { "listed '$_', not listed '$($RenamePairs[$_])'" }) -join '; '
+            $restoreList = @($unlisted | ForEach-Object {
+              $newFile = if ($RenameDestinations -contains $_) { $_ } else { $RenamePairs[$_] }
+              "git restore --staged -- '$($newFile -replace "'", "''")'"
+            }) -join '; '
+            throw "Commit group '$($spec.Name)' lists one side of a rename: $pairList. Git pairs files that look alike, so check that the other path is yours. If it is, list both paths or pass -AcceptRenamePartner. If it is not yours, unstage the new file with $restoreList, then repeat the call."
+          }
+          $partners = @($unlisted | ForEach-Object { $RenamePairs[$_] })
+          Write-Information "Adding rename partner(s) to group '$($spec.Name)': $($partners -join ', ')" -InformationAction Continue
+          $matched = @(@($matched) + $partners | Sort-Object -Unique)
+        }
 
         foreach ($path in $matched) {
           if ($assigned.Contains($path)) {
@@ -494,7 +559,8 @@ function Invoke-GitCommit {
           throw "git reset failed before staging group '$($Plan.Name)'."
         }
 
-        & git add -- @($Plan.Paths) 2>&1 | Out-Null
+        # Literal pathspecs: '[' in a file name is not a wildcard.
+        & git --literal-pathspecs add -- @($Plan.Paths) 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) {
           throw "git add failed for group '$($Plan.Name)'."
         }
@@ -509,6 +575,8 @@ function Invoke-GitCommit {
           throw "git commit failed for group '$($Plan.Name)' with exit code $LASTEXITCODE."
         }
 
+        $commitState.Committed++
+
         $result = & git log --oneline -1 2>&1
         Write-Information "Committed group '$($Plan.Name)': $result" -InformationAction Continue
       }
@@ -519,11 +587,13 @@ function Invoke-GitCommit {
     try {
       Push-Location $RepoPath
 
-      $repoRoot = (& git rev-parse --show-toplevel 2>&1)
-      if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
-        throw "RepoPath '$RepoPath' is not inside a git worktree. $repoRoot"
+      $topLevel = Invoke-GitCommitQuery -Arguments @('rev-parse', '--show-toplevel')
+      $repoRoot = ([string](@($topLevel.Output) | Select-Object -First 1)).Trim()
+      if ($topLevel.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
+        throw "RepoPath '$RepoPath' is not inside a git worktree. $($topLevel.ErrorText)"
       }
-      $repoRoot = [string]$repoRoot.Trim()
+      # Every path below is relative to the root, also when RepoPath is a subfolder.
+      Set-Location -LiteralPath $repoRoot
 
       $status = & git status --short 2>&1
       $log = & git log --oneline -5 2>&1
@@ -551,7 +621,7 @@ function Invoke-GitCommit {
 
       $hasExplicitGroups = ($Groups.Count -gt 0)
       if ($hasExplicitGroups) {
-        $plans = @(Resolve-GitCommitExplicitGroupPlan -InputGroups $Groups -ChangedPaths $changedPaths -RenamePairs $renameInfo.Pairs)
+        $plans = @(Resolve-GitCommitExplicitGroupPlan -InputGroups $Groups -ChangedPaths $changedPaths -RenamePairs $renameInfo.Pairs -RenameDestinations $renameInfo.Destinations -Root $repoRoot)
       } else {
         $plans = @(Resolve-GitCommitAutomaticGroupPlan -ChangedPaths $changedPaths -RenamePairs $renameInfo.Pairs -RenameDestinations $renameInfo.Destinations)
         if ($plans.Count -gt 1 -and -not $ForceSingleCommit) {
@@ -570,13 +640,17 @@ function Invoke-GitCommit {
         }
       }
 
+      $commitState = @{ Committed = 0 }
       foreach ($plan in $plans) {
         Invoke-GitCommitForPlan -Plan $plan -Path $repoRoot
       }
 
-      & git reset --mixed --quiet 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) {
-        throw 'git reset failed after commit completion.'
+      # Nothing committed (-WhatIf or declined): leave the caller's staging alone.
+      if ($commitState.Committed -gt 0) {
+        & git reset --mixed --quiet 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+          throw 'git reset failed after commit completion.'
+        }
       }
     } catch {
       $errorMessage = "Invoke-GitCommit failed: $($_.Exception.Message)"

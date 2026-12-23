@@ -1,0 +1,635 @@
+# Sprint 0017 Task 17.84: the private gateway that adds the OpenAI key for one Codex process.
+#
+# Tests T1 (request rules), T2 (caller check) and T7 (lifetime) of the design. No Codex and no
+# provider traffic: the upstream is a stand-in AceOutpost listener on 127.0.0.1 with a disposable
+# certificate for api.openai.com. The gateway has no other way out. Every key here is made up.
+
+#Requires -Module @{ ModuleName = 'Pester'; ModuleVersion = '6.2.0' }
+
+BeforeAll {
+  # A private copy of the type, so that an installed module cannot supply the one under test.
+  $typeFile = Join-Path $PSScriptRoot '..\..\lib\AceOutpostCodexApiGateway.types.ps1'
+  $sourceMatch = [regex]::Match((Get-Content -LiteralPath $typeFile -Raw), "(?s)Add-Type @'\r?\n(?<Source>.*)\r?\n'@")
+  if (-not $sourceMatch.Success) { throw "Could not extract the C# source from '$typeFile'." }
+  Add-Type -TypeDefinition ($sourceMatch.Groups['Source'].Value `
+      -replace 'namespace ATAP\.Utilities\.PowerShell', 'namespace ATAP.Utilities.PowerShell.SourceTests' `
+      -replace 'AceOutpostCodexApiGateway', 'CodexApiGatewayUnderTest')
+
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ATAP.Utilities.PowerShell.SourceTests
+{
+    public sealed class SeenRequest
+    {
+        public string Connect;
+        public string Head;
+        public string Body;
+    }
+
+    // Plays the AceOutpost listener and, behind it, api.openai.com. It never opens a connection.
+    public sealed class StandInAceOutpost : IDisposable
+    {
+        private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+        private readonly X509Certificate2 certificate;
+        public readonly ConcurrentQueue<SeenRequest> Requests = new ConcurrentQueue<SeenRequest>();
+        public readonly ConcurrentQueue<string> Connects = new ConcurrentQueue<string>();
+        public readonly ManualResetEventSlim SendRest = new ManualResetEventSlim(true);
+        public readonly ManualResetEventSlim GatewayLeft = new ManualResetEventSlim(false);
+        public string ConnectAnswer = "HTTP/1.1 200 Connection Established\r\n\r\n";
+        public string Head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nx-request-id: req_test1\r\nopenai-organization: test-org\r\nSet-Cookie: a=b\r\n";
+        public string First = "data: one\n\n";
+        public string Rest = "data: two\n\n";
+        public bool CutOff;
+
+        public StandInAceOutpost(X509Certificate2 certificate) { this.certificate = certificate; listener.Start(); _ = Accept(); }
+        public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        private async Task Accept()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(); } catch { return; }
+                _ = Task.Run(() => Handle(client));
+            }
+        }
+
+        private void Handle(TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    NetworkStream plain = client.GetStream();
+                    string connect = ReadHead(plain);
+                    Connects.Enqueue(connect);
+                    plain.Write(Encoding.ASCII.GetBytes(ConnectAnswer));
+                    using (SslStream tls = new SslStream(plain))
+                    {
+                        tls.AuthenticateAsServer(certificate);
+                        string head = ReadHead(tls);
+                        int length = 0;
+                        foreach (string line in head.Split("\r\n"))
+                            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) length = int.Parse(line.Substring(15));
+                        byte[] body = new byte[length];
+                        tls.ReadExactly(body);
+                        Requests.Enqueue(new SeenRequest { Connect = connect, Head = head, Body = Encoding.UTF8.GetString(body) });
+                        int total = Encoding.UTF8.GetByteCount(First + Rest);
+                        tls.Write(Encoding.UTF8.GetBytes(Head + "Content-Length: " + total + "\r\n\r\n" + First));
+                        tls.Flush();
+                        if (CutOff) return;
+                        if (!SendRest.IsSet)
+                        {
+                            Task<int> gone = tls.ReadAsync(new byte[1], 0, 1);
+                            Task.Run(() => { try { gone.Wait(); } catch { } GatewayLeft.Set(); });
+                        }
+                        SendRest.Wait(20000);
+                        tls.Write(Encoding.UTF8.GetBytes(Rest));
+                        tls.Flush();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static string ReadHead(Stream stream)
+        {
+            StringBuilder text = new StringBuilder();
+            while (text.Length < 70000)
+            {
+                int value = stream.ReadByte();
+                if (value < 0) throw new EndOfStreamException();
+                text.Append((char)value);
+                if (value == 10 && text.Length >= 4 && text.ToString(text.Length - 4, 4) == "\r\n\r\n") return text.ToString();
+            }
+            throw new InvalidDataException();
+        }
+
+        public void Dispose() { SendRest.Set(); listener.Stop(); }
+    }
+
+    // Carries bytes between a caller and the gateway from inside the test process.
+    public sealed class Carrier : IDisposable
+    {
+        private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+        public Carrier(int target)
+        {
+            listener.Start();
+            _ = Task.Run(async () =>
+            {
+                while (true)
+                {
+                    TcpClient a;
+                    try { a = await listener.AcceptTcpClientAsync(); } catch { return; }
+                    TcpClient b = new TcpClient(); b.Connect(IPAddress.Loopback, target);
+                    _ = a.GetStream().CopyToAsync(b.GetStream());
+                    _ = b.GetStream().CopyToAsync(a.GetStream()).ContinueWith(_ => { a.Close(); b.Close(); });
+                }
+            });
+        }
+        public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+        public void Dispose() { listener.Stop(); }
+    }
+}
+'@
+
+  $script:key = 'made-up-key-for-unit-tests-only'
+  $script:keySha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($script:key)))
+
+  function New-TestAuthority([string]$Name) {
+    $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$Name", $rsa, 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $request.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $false, 0, $true))
+    $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddHours(-1), [DateTimeOffset]::UtcNow.AddHours(4))
+  }
+
+  function New-TestServerCertificate($Issuer, [string]$DnsName) {
+    $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$DnsName", $rsa, 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $names = [System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+    $names.AddDnsName($DnsName)
+    $request.CertificateExtensions.Add($names.Build())
+    $issued = $request.Create($Issuer, [DateTimeOffset]::UtcNow.AddMinutes(-30), [DateTimeOffset]::UtcNow.AddHours(2), [guid]::NewGuid().ToByteArray())
+    $withKey = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($issued, $rsa)
+    # Windows TLS cannot use a key that exists only in memory. This one is removed on Dispose.
+    [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($withKey.Export('Pfx'))
+  }
+
+  $script:root = New-TestAuthority 'Test Interception Root'
+  $script:otherRoot = New-TestAuthority 'Test Other Root'
+  $script:serverCertificate = New-TestServerCertificate $script:root 'api.openai.com'
+  $script:rootSha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($script:root.RawData))
+  $script:rootPem = Join-Path $TestDrive 'root.pem'
+  Set-Content -LiteralPath $script:rootPem -Value $script:root.ExportCertificatePem() -NoNewline
+
+  function New-TestGateway {
+    param([int]$ProxyPort = $script:upstream.Port, [hashtable]$With = @{}, [int]$BindTo = 0)
+    $value = @{ Credential = 'test-user:test-secret'; Pem = $script:rootPem; RootSha256 = $script:rootSha256; Key = $script:key
+      KeySha256 = $script:keySha256; Organization = 'org-test'; Project = 'proj_test'; OrganizationHeader = ''; Models = [string[]]@('model-a', 'model-b') }
+    foreach ($name in $With.Keys) { $value[$name] = $With[$name] }
+    $gateway = [ATAP.Utilities.PowerShell.SourceTests.CodexApiGatewayUnderTest]::new($ProxyPort, $value.Credential, $value.Pem, $value.RootSha256,
+      $value.Key, $value.KeySha256, $value.Organization, $value.Project, $value.OrganizationHeader, $value.Models)
+    $script:gateways.Add($gateway)
+    $gateway.Start()
+    if ($BindTo) { $gateway.BindToProcess($BindTo) }
+    $gateway
+  }
+
+  function New-TestRequest {
+    param([int]$Port, [string]$Line = 'POST /v1/responses HTTP/1.1', [string]$Body = '{"model":"model-a","input":[]}',
+      [string[]]$Headers = @(), [string[]]$Without = @())
+    $standard = [ordered]@{ 'Host' = "127.0.0.1:$Port"; 'Content-Type' = 'application/json'; 'Content-Length' = [Text.Encoding]::UTF8.GetByteCount($Body) }
+    $lines = @($Line) + @($standard.Keys | Where-Object { $_ -notin $Without } | ForEach-Object { "${_}: $($standard[$_])" }) + $Headers
+    ($lines -join "`r`n") + "`r`n`r`n" + $Body
+  }
+
+  # Sends the text and returns everything that comes back until the connection closes.
+  function Send-TestText {
+    param([int]$Port, [string]$Text)
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+      $client.Connect([System.Net.IPAddress]::Loopback, $Port)
+      $stream = $client.GetStream()
+      $stream.ReadTimeout = 15000
+      $received = [System.IO.MemoryStream]::new()
+      try {
+        $stream.Write([Text.Encoding]::UTF8.GetBytes($Text))
+        $stream.CopyTo($received)
+      } catch [System.IO.IOException] { }
+      [Text.Encoding]::UTF8.GetString($received.ToArray())
+    } finally { $client.Dispose() }
+  }
+
+  # Fails instead of waiting for ever when the connection ends early.
+  function Read-TestPart([System.IO.Stream]$Stream) {
+    $buffer = [byte[]]::new(4096)
+    $count = $Stream.Read($buffer, 0, $buffer.Length)
+    if ($count -eq 0) { throw 'The connection closed before the expected text arrived.' }
+    [Text.Encoding]::UTF8.GetString($buffer, 0, $count)
+  }
+
+  function Send-TestRequest {
+    param($Gateway, [hashtable]$With = @{})
+    Send-TestText -Port $Gateway.LocalPort -Text (New-TestRequest -Port $Gateway.LocalPort @With)
+  }
+
+  function Wait-Until([scriptblock]$Condition, [int]$Seconds = 15) {
+    $deadline = [datetime]::UtcNow.AddSeconds($Seconds)
+    while (-not (& $Condition)) {
+      if ([datetime]::UtcNow -gt $deadline) { return $false }
+      Start-Sleep -Milliseconds 25
+    }
+    $true
+  }
+
+  function Test-PortOpen([int]$Port) {
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try { $client.Connect([System.Net.IPAddress]::Loopback, $Port); $true } catch { $false } finally { $client.Dispose() }
+  }
+
+  # An ordinary program: waits for a file that holds a port, sends one valid request there and
+  # writes the answer. With -Depth it asks a program that it starts to do so.
+  $script:pwshPath = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+  $script:callerPath = Join-Path $TestDrive 'caller.ps1'
+  Set-Content -LiteralPath $script:callerPath -Value @'
+param([string]$Go, [string]$Out, [int]$Depth = 0)
+if ($Depth -gt 0) {
+  & (Get-Process -Id $PID).Path -NoLogo -NonInteractive -File $PSCommandPath $Go $Out ($Depth - 1)
+  Start-Sleep -Seconds 60
+  return
+}
+[System.IO.File]::WriteAllText("$Go.ready", '')
+while (-not (Test-Path -LiteralPath $Go)) { Start-Sleep -Milliseconds 25 }
+Start-Sleep -Milliseconds 50
+$port = [int](Get-Content -LiteralPath $Go -Raw)
+$body = '{"model":"model-a","input":[]}'
+$text = "POST /v1/responses HTTP/1.1`r`nHost: 127.0.0.1:$port`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`n`r`n$body"
+$client = [System.Net.Sockets.TcpClient]::new()
+$client.Connect([System.Net.IPAddress]::Loopback, $port)
+$stream = $client.GetStream()
+$memory = [System.IO.MemoryStream]::new()
+try { $stream.Write([Text.Encoding]::UTF8.GetBytes($text)); $stream.CopyTo($memory) } catch { }
+[System.IO.File]::WriteAllText("$Out.part", 'ANSWER:' + [Text.Encoding]::UTF8.GetString($memory.ToArray()))
+[System.IO.File]::Move("$Out.part", $Out)
+Start-Sleep -Seconds 60
+'@
+
+  function Start-TestCaller([int]$Depth = 0) {
+    $base = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+    $process = Start-Process -FilePath $script:pwshPath -WindowStyle Hidden -PassThru -ArgumentList @(
+      '-NoLogo', '-NonInteractive', '-File', "`"$($script:callerPath)`"", "`"$base.go`"", "`"$base.out`"", $Depth)
+    $script:processes.Add($process)
+    [pscustomobject]@{ Process = $process; Id = $process.Id; Go = "$base.go"; Out = "$base.out" }
+  }
+
+  function Get-CallerAnswer($Caller, [int]$Port) {
+    [System.IO.File]::WriteAllText($Caller.Go, "$Port")
+    if (-not (Wait-Until { Test-Path -LiteralPath $Caller.Out } 45)) { throw 'The test caller did not answer.' }
+    [System.IO.File]::ReadAllText($Caller.Out)
+  }
+}
+
+Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
+  BeforeEach {
+    $script:gateways = [System.Collections.Generic.List[object]]::new()
+    $script:processes = [System.Collections.Generic.List[object]]::new()
+    $script:upstream = [ATAP.Utilities.PowerShell.SourceTests.StandInAceOutpost]::new($script:serverCertificate)
+  }
+  AfterEach {
+    foreach ($gateway in $script:gateways) { $gateway.Dispose() }
+    foreach ($process in $script:processes) { if (-not $process.HasExited) { $process.Kill($true) }; $process.Dispose() }
+    $script:upstream.Dispose()
+  }
+  AfterAll {
+    foreach ($certificate in $script:root, $script:otherRoot, $script:serverCertificate) { $certificate.Dispose() }
+  }
+
+  Context 'T1 request rules' {
+    It 'sends a valid request to api.openai.com through AceOutpost and returns the answer' {
+      $gateway = New-TestGateway -BindTo $PID
+      $answer = Send-TestRequest $gateway
+      $answer | Should -Match '^HTTP/1\.1 200 '
+      $answer | Should -Match 'Transfer-Encoding: chunked'
+      $answer | Should -Match '(?s)data: one.*data: two.*\r\n0\r\n\r\n$'
+      $answer | Should -Match 'x-request-id: req_test1'
+      $answer | Should -Not -Match 'Set-Cookie|openai-organization'
+      $seen = @($script:upstream.Requests)
+      $seen.Count | Should -Be 1
+      $seen[0].Connect | Should -Match '^CONNECT api\.openai\.com:443 HTTP/1\.1\r\n'
+      $seen[0].Connect | Should -Match 'Proxy-Authorization: Basic dGVzdC11c2VyOnRlc3Qtc2VjcmV0\r\n'
+      $seen[0].Head | Should -Match '^POST /v1/responses HTTP/1\.1\r\n'
+      $seen[0].Head | Should -Match '\r\nHost: api\.openai\.com\r\n'
+      $seen[0].Body | Should -BeExactly '{"model":"model-a","input":[]}'
+      $gateway.ForwardedRequestCount | Should -Be 1
+      $gateway.AnsweredRequestCount | Should -Be 1
+      $gateway.FirstRequestId | Should -Be 'req_test1'
+      $gateway.ObservedOrganization | Should -Be 'test-org'
+      $gateway.Refusals.Count | Should -Be 0
+    }
+
+    It 'replaces sign-in, account and project headers and keeps the others' {
+      $gateway = New-TestGateway -BindTo $PID
+      $null = Send-TestRequest $gateway @{ Headers = @(
+          'authorization: Bearer caller-value', 'OpenAI-Organization: caller-value', 'openai-project: caller-value', 'ChatGPT-Account-ID: caller-value',
+          'Cookie: caller-value', 'Proxy-Authorization: caller-value', 'x-api-key: caller-value', 'api-key: caller-value',
+          'X-Forwarded-For: caller-value', 'Connection: x-hop', 'x-hop: caller-value', 'Accept: text/event-stream', 'User-Agent: codex-test', 'x-codex-test: kept') }
+      $head = @($script:upstream.Requests)[0].Head
+      $head | Should -Not -Match 'caller-value'
+      @([regex]::Matches($head, "(?m)^Authorization: Bearer $([regex]::Escape($script:key))\r$")).Count | Should -Be 1
+      @([regex]::Matches($head, '(?im)^authorization:')).Count | Should -Be 1
+      $head | Should -Match '(?m)^OpenAI-Organization: org-test\r$'
+      $head | Should -Match '(?m)^OpenAI-Project: proj_test\r$'
+      $head | Should -Match '(?m)^x-codex-test: kept\r$'
+      $head | Should -Match '(?m)^User-Agent: codex-test\r$'
+      $head | Should -Match '(?m)^Accept: text/event-stream\r$'
+    }
+
+    It 'accepts a chunked request body' {
+      $gateway = New-TestGateway -BindTo $PID
+      $text = New-TestRequest -Port $gateway.LocalPort -Without 'Content-Length' -Headers 'Transfer-Encoding: chunked' -Body "10`r`n{`"model`":`"model-`r`n4`r`nb`" }`r`n0`r`n`r`n"
+      Send-TestText -Port $gateway.LocalPort -Text $text | Should -Match '^HTTP/1\.1 200 '
+      @($script:upstream.Requests)[0].Body | Should -BeExactly '{"model":"model-b" }'
+    }
+
+    It 'refuses <Label> without contacting AceOutpost' -ForEach @(
+      @{ Label = 'GET /v1/models'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'GET /v1/models HTTP/1.1' } }
+      @{ Label = 'another method'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'GET /v1/responses HTTP/1.1' } }
+      @{ Label = 'another path'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'POST /v1/responses/compact HTTP/1.1' } }
+      @{ Label = 'a query'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'POST /v1/responses?a=b HTTP/1.1' } }
+      @{ Label = 'a full address'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'POST https://chatgpt.com/v1/responses HTTP/1.1' } }
+      @{ Label = 'CONNECT'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'CONNECT chatgpt.com:443 HTTP/1.1' } }
+      @{ Label = 'HTTP/1.0'; Code = 'PathRefused'; Status = 403; With = @{ Line = 'POST /v1/responses HTTP/1.0' } }
+      @{ Label = 'another host name'; Code = 'HostRefused'; Status = 400; With = @{ Without = 'Host'; Headers = 'Host: example.test' } }
+      @{ Label = 'two host names'; Code = 'HostRefused'; Status = 400; With = @{ Headers = 'Host: example.test' } }
+      @{ Label = 'both length headers'; Code = 'LengthInvalid'; Status = 400; With = @{ Headers = 'Transfer-Encoding: chunked' } }
+      @{ Label = 'a repeated length'; Code = 'LengthInvalid'; Status = 400; With = @{ Headers = 'Content-Length: 5' } }
+      @{ Label = 'no length'; Code = 'LengthInvalid'; Status = 400; With = @{ Without = 'Content-Length' } }
+      @{ Label = 'a signed length'; Code = 'LengthInvalid'; Status = 400; With = @{ Without = 'Content-Length'; Headers = 'Content-Length: +30' } }
+      @{ Label = 'another transfer encoding'; Code = 'LengthInvalid'; Status = 400; With = @{ Without = 'Content-Length'; Headers = 'Transfer-Encoding: gzip, chunked' } }
+      @{ Label = 'a bad chunk size'; Code = 'LengthInvalid'; Status = 400; With = @{ Without = 'Content-Length'; Headers = 'Transfer-Encoding: chunked'; Body = "zz`r`n" } }
+      @{ Label = 'a body that is too large'; Code = 'BodyTooLarge'; Status = 413; With = @{ Without = 'Content-Length'; Headers = 'Content-Length: 99999999999' } }
+      @{ Label = 'very large headers'; Code = 'HeadersTooLarge'; Status = 431; With = @{ Headers = "x-large: $('a' * 70000)" } }
+      @{ Label = 'a folded header'; Code = 'HeadersInvalid'; Status = 400; With = @{ Headers = 'x-a: 1', ' folded' } }
+      @{ Label = 'a space before the colon'; Code = 'HeadersInvalid'; Status = 400; With = @{ Headers = 'Content-Length : 5' } }
+      @{ Label = 'a single line feed in a header'; Code = 'HeadersInvalid'; Status = 400; With = @{ Headers = "x-a: 1`nAuthorization: x" } }
+      @{ Label = 'another content type'; Code = 'ContentTypeRefused'; Status = 415; With = @{ Without = 'Content-Type'; Headers = 'Content-Type: text/plain' } }
+      @{ Label = 'a compressed body'; Code = 'EncodingRefused'; Status = 415; With = @{ Headers = 'Content-Encoding: zstd' } }
+      @{ Label = 'a body that is not JSON'; Code = 'BodyInvalid'; Status = 400; With = @{ Body = 'model=model-a' } }
+      @{ Label = 'a JSON array'; Code = 'BodyInvalid'; Status = 400; With = @{ Body = '[{"model":"model-a"}]' } }
+      @{ Label = 'an empty body'; Code = 'BodyInvalid'; Status = 400; With = @{ Body = '' } }
+      @{ Label = 'another model'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":"model-c"}' } }
+      @{ Label = 'another casing of a model'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":"MODEL-A"}' } }
+      @{ Label = 'no model'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"input":[]}' } }
+      @{ Label = 'a model that is not text'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":["model-a"]}' } }
+      @{ Label = 'two models'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":"model-c","\u006dodel":"model-a"}' } }
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      $answer = Send-TestRequest $gateway $With
+      $answer | Should -Match "^HTTP/1\.1 $Status "
+      $answer | Should -Match "`"code`":`"$Code`""
+      $gateway.Refusals[$Code] | Should -Be 1
+      $gateway.RefusedRequestCount | Should -Be 1
+      $gateway.ForwardedRequestCount | Should -Be 0
+      $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    It 'answers OpenAI status <Status> with <Expected> and never passes on its text' -ForEach @(
+      @{ Status = 401; Expected = 403; Code = 'UpstreamAuthRefused' }
+      @{ Status = 403; Expected = 403; Code = 'UpstreamAuthRefused' }
+      @{ Status = 400; Expected = 400; Code = 'invalid_thing' }
+      @{ Status = 429; Expected = 429; Code = 'invalid_thing' }
+      @{ Status = 503; Expected = 503; Code = 'invalid_thing' }
+      @{ Status = 307; Expected = 502; Code = 'RedirectRefused' }
+    ) {
+      $script:upstream.Head = "HTTP/1.1 $Status Test`r`nContent-Type: application/json`r`nLocation: https://chatgpt.com/v1/responses`r`nWWW-Authenticate: Bearer`r`nretry-after: 7`r`n"
+      $script:upstream.First = '{"error":{"message":"Incorrect API key provided: made-up*only","code":"invalid_thing"'
+      $script:upstream.Rest = '}}'
+      $gateway = New-TestGateway -BindTo $PID
+      $answer = Send-TestRequest $gateway
+      $answer | Should -Match "^HTTP/1\.1 $Expected "
+      $answer | Should -Match "`"code`":`"$Code`""
+      $answer | Should -Not -Match 'Incorrect|made-up|Location|WWW-Authenticate'
+      if ($Status -eq 429) { $answer | Should -Match 'retry-after: 7' }
+      $script:upstream.Connects.Count | Should -Be 1 -Because 'nothing is retried or followed'
+    }
+
+    It 'does not pass on an error code that is not a plain name' {
+      $script:upstream.Head = "HTTP/1.1 400 Test`r`n"
+      $script:upstream.First = '{"error":{"code":"sk-Secret123"}}'
+      $script:upstream.Rest = ''
+      Send-TestRequest (New-TestGateway -BindTo $PID) | Should -Match '"code":"Upstream400"'
+    }
+
+    It 'refuses when AceOutpost <Label>' -ForEach @(
+      @{ Label = 'does not answer'; Case = 'Stopped' }
+      @{ Label = 'refuses the connection'; Case = 'Refused' }
+      @{ Label = 'shows a certificate from another root'; Case = 'OtherRoot' }
+      @{ Label = 'shows a certificate for another name'; Case = 'OtherName' }
+    ) {
+      $extra = $null
+      try {
+        $issuer = if ($Case -eq 'OtherRoot') { $script:otherRoot } else { $script:root }
+        $name = if ($Case -eq 'OtherName') { 'chatgpt.com' } else { 'api.openai.com' }
+        $extra = New-TestServerCertificate $issuer $name
+        $script:upstream.Dispose()
+        $script:upstream = [ATAP.Utilities.PowerShell.SourceTests.StandInAceOutpost]::new($extra)
+        if ($Case -eq 'Refused') { $script:upstream.ConnectAnswer = "HTTP/1.1 407 Proxy Authentication Required`r`n`r`n" }
+        $gateway = New-TestGateway -BindTo $PID
+        if ($Case -eq 'Stopped') { $script:upstream.Dispose() }
+        $answer = Send-TestRequest $gateway
+        $answer | Should -Match '^HTTP/1\.1 502 '
+        $answer | Should -Match '"code":"UpstreamUnavailable"'
+        $script:upstream.Requests.Count | Should -Be 0 -Because 'the key must not be sent'
+        $gateway.AnsweredRequestCount | Should -Be 0
+      } finally { if ($null -ne $extra) { $extra.Dispose() } }
+    }
+
+    It 'passes on the first part of an answer before the rest exists' {
+      $script:upstream.SendRest.Reset()
+      $gateway = New-TestGateway -BindTo $PID
+      $client = [System.Net.Sockets.TcpClient]::new()
+      try {
+        $client.Connect([System.Net.IPAddress]::Loopback, $gateway.LocalPort)
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = 10000
+        $stream.Write([Text.Encoding]::UTF8.GetBytes((New-TestRequest -Port $gateway.LocalPort)))
+        $text = ''
+        while ($text -notmatch 'data: one') { $text += Read-TestPart $stream }
+        $text | Should -Not -Match 'data: two'
+        $script:upstream.SendRest.Set()
+        while ($text -notmatch '0\r\n\r\n$') { $text += Read-TestPart $stream }
+        $text | Should -Match 'data: two'
+      } finally { $client.Dispose() }
+    }
+
+    It 'does not mark an answer that was cut off as complete' {
+      $script:upstream.CutOff = $true
+      $answer = Send-TestRequest (New-TestGateway -BindTo $PID)
+      $answer | Should -Match 'data: one'
+      $answer | Should -Not -Match '0\r\n\r\n$'
+    }
+
+    It 'ends the OpenAI request when the caller leaves' {
+      $script:upstream.SendRest.Reset()
+      $gateway = New-TestGateway -BindTo $PID
+      $client = [System.Net.Sockets.TcpClient]::new()
+      $client.Connect([System.Net.IPAddress]::Loopback, $gateway.LocalPort)
+      $client.GetStream().Write([Text.Encoding]::UTF8.GetBytes((New-TestRequest -Port $gateway.LocalPort)))
+      Wait-Until { $script:upstream.Requests.Count -eq 1 } | Should -BeTrue
+      $client.Dispose()
+      $script:upstream.GatewayLeft.Wait(10000) | Should -BeTrue
+    }
+
+    It 'closes for good when another organization answers' {
+      $gateway = New-TestGateway -BindTo $PID -With @{ OrganizationHeader = 'expected-org' }
+      Send-TestRequest $gateway | Should -Match '"code":"OrganizationMismatch"'
+      $gateway.IsClosed | Should -BeTrue
+      $gateway.CloseReason | Should -Be 'OrganizationMismatch'
+      Test-PortOpen $gateway.LocalPort | Should -BeFalse
+    }
+
+    It 'stays open when the expected organization answers' {
+      $gateway = New-TestGateway -BindTo $PID -With @{ OrganizationHeader = 'test-org' }
+      Send-TestRequest $gateway | Should -Match '^HTTP/1\.1 200 '
+      $gateway.IsClosed | Should -BeFalse
+    }
+
+    It 'cannot be created with <Label>, and the message does not show the key' -ForEach @(
+      @{ Label = 'another key'; With = @{ Key = 'made-up-other-key' } }
+      @{ Label = 'a key with a line break'; With = @{ Key = "made-up`r`nx: y" } }
+      @{ Label = 'no key'; With = @{ Key = '' } }
+      @{ Label = 'an invalid key hash'; With = @{ KeySha256 = 'made-up' } }
+      @{ Label = 'another root'; With = @{ RootSha256 = 'A' * 64 } }
+      @{ Label = 'an invalid proxy credential'; With = @{ Credential = 'made-up' } }
+      @{ Label = 'no model'; With = @{ Models = [string[]]@() } }
+      @{ Label = 'a project with a line break'; With = @{ Project = "proj_a`r`nx: made-up" } }
+    ) {
+      $caught = $null
+      try { $null = New-TestGateway -With $With } catch { $caught = $_ }
+      $caught | Should -Not -BeNullOrEmpty
+      "$caught" | Should -Not -Match 'made-up'
+    }
+  }
+
+  Context 'T2 caller check' {
+    It 'serves the bound process, and refuses another one' {
+      $allowed = Start-TestCaller
+      $other = Start-TestCaller
+      $gateway = New-TestGateway -BindTo $allowed.Id
+      Get-CallerAnswer $other $gateway.LocalPort | Should -BeExactly 'ANSWER:'
+      $gateway.Refusals['CallerRefused'] | Should -Be 1
+      $script:upstream.Connects.Count | Should -Be 0
+      Get-CallerAnswer $allowed $gateway.LocalPort | Should -Match '^ANSWER:HTTP/1\.1 200 '
+    }
+
+    It 'refuses a program that the bound process started (<Label>)' -ForEach @(
+      @{ Label = 'child'; Depth = 1 }
+      @{ Label = 'grandchild'; Depth = 2 }
+    ) {
+      $allowed = Start-TestCaller -Depth $Depth
+      $gateway = New-TestGateway -BindTo $allowed.Id
+      Get-CallerAnswer $allowed $gateway.LocalPort | Should -BeExactly 'ANSWER:'
+      $gateway.Refusals['CallerRefused'] | Should -Be 1
+      $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    It 'refuses the process of a second session, and the reverse' {
+      $first = Start-TestCaller
+      $second = Start-TestCaller
+      $firstGateway = New-TestGateway -BindTo $first.Id
+      $secondGateway = New-TestGateway -BindTo $second.Id
+      Get-CallerAnswer $first $secondGateway.LocalPort | Should -BeExactly 'ANSWER:'
+      Get-CallerAnswer $second $firstGateway.LocalPort | Should -BeExactly 'ANSWER:'
+      $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    It 'holds a request until the gateway is bound' {
+      $allowed = Start-TestCaller
+      Wait-Until { Test-Path -LiteralPath "$($allowed.Go).ready" } 45 | Should -BeTrue
+      $gateway = New-TestGateway
+      [System.IO.File]::WriteAllText($allowed.Go, "$($gateway.LocalPort)")
+      Start-Sleep -Milliseconds 1500
+      Test-Path -LiteralPath $allowed.Out | Should -BeFalse
+      $gateway.RefusedConnectionCount | Should -Be 0
+      $script:upstream.Connects.Count | Should -Be 0
+      $gateway.BindToProcess($allowed.Id)
+      Get-CallerAnswer $allowed $gateway.LocalPort | Should -Match '^ANSWER:HTTP/1\.1 200 '
+    }
+
+    It 'refuses a request when the gateway is not bound in time' {
+      $gateway = New-TestGateway
+      Send-TestRequest $gateway | Should -BeNullOrEmpty
+      $gateway.Refusals['NotBound'] | Should -Be 1
+      $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    It 'can be bound only once, and only to a running process' {
+      $gateway = New-TestGateway
+      $ended = Start-Process -FilePath $script:pwshPath -ArgumentList '-NoLogo', '-Version' -WindowStyle Hidden -PassThru
+      $ended.WaitForExit()
+      { $gateway.BindToProcess($ended.Id) } | Should -Throw
+      $ended.Dispose()
+      $gateway.BindToProcess($PID)
+      { $gateway.BindToProcess($PID) } | Should -Throw '*already bound*'
+    }
+
+    # Design-Review.md R2. The process check cannot see who asked the bound process. Step 5 must keep
+    # Codex's own network proxy off. Here only the request rules protect the route.
+    It 'applies the request rules to a request that the bound process carries for another program' {
+      $gateway = New-TestGateway -BindTo $PID
+      $carrier = [ATAP.Utilities.PowerShell.SourceTests.Carrier]::new($gateway.LocalPort)
+      try {
+        Get-CallerAnswer (Start-TestCaller) $carrier.Port | Should -Match '"code":"HostRefused"'
+        $script:upstream.Connects.Count | Should -Be 0
+        $text = New-TestRequest -Port $gateway.LocalPort -Line 'GET /v1/models HTTP/1.1'
+        Send-TestText -Port $carrier.Port -Text $text | Should -Match '"code":"PathRefused"'
+        Send-TestText -Port $carrier.Port -Text (New-TestRequest -Port $gateway.LocalPort) | Should -Match '^HTTP/1\.1 200 ' -Because 'this is a known limit'
+      } finally { $carrier.Dispose() }
+    }
+  }
+
+  Context 'T7 lifetime' {
+    It 'listens only on 127.0.0.1' {
+      $gateway = New-TestGateway
+      @(Get-NetTCPConnection -LocalPort $gateway.LocalPort -State Listen).LocalAddress | Should -Be '127.0.0.1'
+    }
+
+    It 'closes the port when the bound process <Label>' -ForEach @(@{ Label = 'ends'; Kill = $false }, @{ Label = 'is killed'; Kill = $true }) {
+      $process = Start-Process -FilePath $script:pwshPath -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo', '-NonInteractive', '-Command', "Start-Sleep -Seconds $(if ($Kill) { 60 } else { 3 })"
+      $script:processes.Add($process)
+      $gateway = New-TestGateway -BindTo $process.Id
+      Test-PortOpen $gateway.LocalPort | Should -BeTrue
+      if ($Kill) { $process.Kill() }
+      Wait-Until { $gateway.IsClosed } 30 | Should -BeTrue
+      $gateway.CloseReason | Should -Be 'ProcessExited'
+      Test-PortOpen $gateway.LocalPort | Should -BeFalse
+    }
+
+    It 'closes the port and running requests on Dispose' {
+      $script:upstream.SendRest.Reset()
+      $gateway = New-TestGateway -BindTo $PID
+      $client = [System.Net.Sockets.TcpClient]::new()
+      try {
+        $client.Connect([System.Net.IPAddress]::Loopback, $gateway.LocalPort)
+        $client.GetStream().Write([Text.Encoding]::UTF8.GetBytes((New-TestRequest -Port $gateway.LocalPort)))
+        Wait-Until { $script:upstream.Requests.Count -eq 1 } | Should -BeTrue
+        $gateway.Dispose()
+        $script:upstream.GatewayLeft.Wait(10000) | Should -BeTrue
+        Test-PortOpen $gateway.LocalPort | Should -BeFalse
+        { $gateway.Dispose() } | Should -Not -Throw
+      } finally { $client.Dispose() }
+    }
+
+    It 'closes the port when the launcher process is killed' {
+      $portFile = Join-Path $TestDrive 'launcher-port.txt'
+      $launcher = Join-Path $TestDrive 'launcher.ps1'
+      Set-Content -LiteralPath $launcher -Value @"
+. '$((Resolve-Path (Join-Path $PSScriptRoot '..\..\lib\AceOutpostCodexApiGateway.types.ps1')).Path)'
+`$gateway = [ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway]::new($($script:upstream.Port), 'test-user:test-secret', '$($script:rootPem)', '$($script:rootSha256)',
+  '$($script:key)', '$($script:keySha256)', 'org-test', 'proj_test', '', [string[]]@('model-a'))
+`$gateway.Start()
+[System.IO.File]::WriteAllText('$portFile.part', "`$(`$gateway.LocalPort)")
+[System.IO.File]::Move('$portFile.part', '$portFile')
+Start-Sleep -Seconds 60
+"@
+      $process = Start-Process -FilePath $script:pwshPath -WindowStyle Hidden -PassThru -ArgumentList '-NoLogo', '-NonInteractive', '-File', "`"$launcher`""
+      $script:processes.Add($process)
+      Wait-Until { Test-Path -LiteralPath $portFile } 45 | Should -BeTrue
+      $port = [int][System.IO.File]::ReadAllText($portFile)
+      Test-PortOpen $port | Should -BeTrue
+      $process.Kill()
+      $process.WaitForExit()
+      Test-PortOpen $port | Should -BeFalse
+    }
+  }
+}

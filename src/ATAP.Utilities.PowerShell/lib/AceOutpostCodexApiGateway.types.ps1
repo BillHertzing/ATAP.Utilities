@@ -48,14 +48,43 @@ namespace ATAP.Utilities.PowerShell
         private static readonly Regex SafeToken = new Regex(@"\A[A-Za-z0-9_.\-]{1,128}\z", RegexOptions.CultureInvariant);
         private static readonly Regex HeaderName = new Regex(@"\A[A-Za-z0-9!#$%&'*+.^_`|~\-]+\z", RegexOptions.CultureInvariant);
 
-        // Never copied from the caller: sign-in, account and project choice, cookies, and everything
-        // that belongs to one connection only.
-        private static readonly HashSet<string> RemovedRequestHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        // Everything below that can choose a model, a price or a tool run by OpenAI is a list of what is
+        // accepted. The marks name the evidence. None of it has been seen in a real OpenAI request yet;
+        // the first one must confirm it (Design-Step6-Tier-And-Tools-V2.md):
+        //   [T3]  sent by real Codex 0.179.0 to a stand-in
+        //   [SRC] read in the source of Codex 0.179.0
+        //   [DOC] OpenAI's API reference, 2026-12-23
+        //   [REV] read by the reviewer of the design
+        private static readonly HashSet<string> AllowedRequestHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "Authorization", "api-key", "x-api-key", "OpenAI-Organization", "OpenAI-Project", "Cookie", "Host", "Forwarded", "Via",
-            "Connection", "Keep-Alive", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Expect", "Accept-Encoding"
+            // [T3]
+            "Accept", "User-Agent", "originator", "session-id", "thread-id", "x-client-request-id", "x-codex-beta-features", "x-codex-exclude",
+            "x-codex-exclude-stream-fields", "x-codex-turn-metadata", "x-codex-window-id", "x-openai-internal-codex-responses-lite"
         };
-        private static readonly string[] RemovedRequestPrefixes = { "Proxy-", "ChatGPT-", "X-Forwarded-", "Content-" };
+
+        // Set by the gateway itself or valid for one connection only, so leaving them out is not worth a record.
+        private static readonly HashSet<string> OwnRequestHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Host", "Connection", "Content-Type", "Content-Length", "Content-Encoding", "Transfer-Encoding", "Accept-Encoding"
+        };
+
+        // [SRC] ResponsesApiRequest, without access_programs.
+        private static readonly HashSet<string> AllowedFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "model", "stream", "service_tier", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "store", "stream_options",
+            "include", "prompt_cache_key", "prompt_cache_options", "text", "client_metadata", "request_country"
+        };
+        private static readonly string[] AllowedReasoningFields = { "effort", "summary", "context" }; // [SRC]
+        private static readonly string[] AllowedUpdateFields = { "type", "id", "reasoning" }; // [SRC]
+        private static readonly string[] AllowedUpdateReasoningFields = { "effort" }; // [SRC]
+        private static readonly string[] AllowedToolChoices = { "auto", "none", "required" }; // [DOC]; Codex sends auto [SRC]
+        private const string AllowedCacheLifetime = "30m"; // [REV] 12h costs twice as much
+        private const string StandardTier = "default"; // [DOC]
+        private static readonly string[] KnownServiceTiers = { StandardTier, "flex", "priority", "fast", "ultrafast" }; // [DOC]
+        private static readonly string[] KnownHostedTools = { "image_generation", "web_search" }; // [DOC]
+        private const int MaximumRecordedNames = 32;
+        private static readonly Regex PlainName = new Regex(@"\A[a-z0-9_]{1,64}\z", RegexOptions.CultureInvariant);
+        private static readonly Regex PlainHeaderName = new Regex(@"\A[a-z0-9_\-]{1,64}\z", RegexOptions.CultureInvariant);
 
         private static readonly HashSet<string> ReturnedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -67,12 +96,18 @@ namespace ATAP.Utilities.PowerShell
         private readonly string projectId;
         private readonly string expectedOrganizationHeader;
         private readonly HashSet<string> allowedModels;
+        private readonly HashSet<string> allowedServiceTiers;
+        private readonly HashSet<string> allowedHostedTools;
         private readonly X509Certificate2Collection trustBundle = new X509Certificate2Collection();
         private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly TaskCompletionSource<bool> bound = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ConcurrentDictionary<int, Task> connections = new ConcurrentDictionary<int, Task>();
         private readonly ConcurrentDictionary<string, int> refusals = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, int> serviceTiers = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, int> toolTypes = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, int> refusedValues = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, int> droppedHeaders = new SortedDictionary<string, int>(StringComparer.Ordinal);
         private readonly object gate = new object();
         private readonly HttpClient client;
         private string authorization;
@@ -100,7 +135,7 @@ namespace ATAP.Utilities.PowerShell
             string trustBundlePath, string rootCertificateSha256,
             string apiKey, string expectedKeySha256,
             string organizationId, string projectId, string expectedOrganizationHeader,
-            string[] allowedModels)
+            string[] allowedModels, string[] allowedServiceTiers, string[] allowedHostedTools)
         {
             if (proxyPort < 1 || proxyPort > 65535) throw new ArgumentOutOfRangeException(nameof(proxyPort));
             int separator = string.IsNullOrEmpty(proxyCredential) ? -1 : proxyCredential.IndexOf(':');
@@ -136,11 +171,23 @@ namespace ATAP.Utilities.PowerShell
                 throw new ArgumentException("At least one valid model name is required.", nameof(allowedModels));
             }
 
+            if (allowedServiceTiers == null || allowedServiceTiers.Length == 0 || allowedServiceTiers.Any(t => !KnownServiceTiers.Contains(t)))
+            {
+                throw new ArgumentException("At least one service tier is required, and only known ones are allowed.", nameof(allowedServiceTiers));
+            }
+
+            if (allowedHostedTools == null || allowedHostedTools.Any(t => !KnownHostedTools.Contains(t)))
+            {
+                throw new ArgumentException("Only known tool types are allowed; the list may be empty.", nameof(allowedHostedTools));
+            }
+
             this.proxyPort = proxyPort;
             this.organizationId = organizationId;
             this.projectId = projectId;
             this.expectedOrganizationHeader = string.IsNullOrEmpty(expectedOrganizationHeader) ? null : expectedOrganizationHeader;
             this.allowedModels = new HashSet<string>(allowedModels, StringComparer.Ordinal);
+            this.allowedServiceTiers = new HashSet<string>(allowedServiceTiers, StringComparer.Ordinal);
+            this.allowedHostedTools = new HashSet<string>(allowedHostedTools, StringComparer.Ordinal);
 
             byte[] expectedRoot = ParseSha256(rootCertificateSha256, nameof(rootCertificateSha256));
             trustBundle.ImportFromPem(File.ReadAllText(trustBundlePath));
@@ -172,6 +219,21 @@ namespace ATAP.Utilities.PowerShell
 
         // Fixed code -> number of times it was used.
         public IDictionary<string, int> Refusals => new SortedDictionary<string, int>(refusals.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal);
+
+        // The records below hold names and counts, never content. "(other)" stands for a name in an
+        // unexpected form, and for every new name once a record is full.
+
+        // Tier that Codex asked for, or "(absent)" -> number of requests, also refused ones.
+        public IDictionary<string, int> ServiceTiers => Copy(serviceTiers);
+
+        // Type of each tool that was checked -> number of times. The tool's own name is not recorded.
+        public IDictionary<string, int> ToolTypes => Copy(toolTypes);
+
+        // "Refusal code: field, tier or tool type" -> number of times.
+        public IDictionary<string, int> RefusedValues => Copy(refusedValues);
+
+        // Name of a header that was not passed on -> number of times.
+        public IDictionary<string, int> DroppedHeaders => Copy(droppedHeaders);
 
         public void Start()
         {
@@ -284,6 +346,7 @@ namespace ATAP.Utilities.PowerShell
                     {
                         Interlocked.Increment(ref refusedRequestCount);
                         Count(refusal.Code);
+                        if (refusal.Detail != null) Record(refusedValues, refusal.Detail, PlainName, refusal.Code + ": ");
                         await AnswerRefusalAsync(caller, stream, refusal, token).ConfigureAwait(false);
                     }
                 }
@@ -342,7 +405,7 @@ namespace ATAP.Utilities.PowerShell
                 }
             }
 
-            CheckBody(body);
+            body = CheckBody(body);
             if (IsClosed) throw new Refusal(403, "GatewayClosed");
 
             using (CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -392,13 +455,14 @@ namespace ATAP.Utilities.PowerShell
                 message.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
                 foreach (KeyValuePair<string, string> header in headers)
                 {
-                    if (RemovedRequestHeaders.Contains(header.Key) || connectionNames.Contains(header.Key) ||
-                        RemovedRequestPrefixes.Any(p => header.Key.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                    if (AllowedRequestHeaders.Contains(header.Key) && !connectionNames.Contains(header.Key))
                     {
-                        continue;
+                        message.Headers.TryAddWithoutValidation(header.Key, header.Value);
                     }
-
-                    message.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    else if (!OwnRequestHeaders.Contains(header.Key))
+                    {
+                        Record(droppedHeaders, header.Key.ToLowerInvariant(), PlainHeaderName);
+                    }
                 }
 
                 message.Headers.TryAddWithoutValidation("OpenAI-Organization", organizationId);
@@ -636,31 +700,156 @@ namespace ATAP.Utilities.PowerShell
             return bytes;
         }
 
-        private void CheckBody(byte[] body)
+        // Returns the body to send. It differs from the given one only when service_tier was absent.
+        private byte[] CheckBody(byte[] body)
         {
-            string model = null;
-            int models = 0;
             try
             {
-                using (JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 256 }))
+                // A repeated name could be read differently here and at OpenAI.
+                JsonDocumentOptions options = new JsonDocumentOptions { MaxDepth = 256, AllowDuplicateProperties = false };
+                using (JsonDocument document = JsonDocument.Parse(body, options))
                 {
-                    if (document.RootElement.ValueKind != JsonValueKind.Object) throw new Refusal(400, "BodyInvalid");
-                    foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                    JsonElement root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object) throw new Refusal(400, "BodyInvalid");
+                    CheckFields(root, AllowedFields);
+
+                    string model = Text(root, "model");
+                    if (model == null || !allowedModels.Contains(model)) throw new Refusal(403, "ModelRefused");
+
+                    // OpenAI stores the session when store is absent.
+                    if (!root.TryGetProperty("store", out JsonElement store) || store.ValueKind != JsonValueKind.False) throw Refused("FieldRefused", "store");
+
+                    bool hasTier = CheckServiceTier(root);
+                    if (root.TryGetProperty("reasoning", out JsonElement reasoning) && reasoning.ValueKind != JsonValueKind.Null)
                     {
-                        if (!property.NameEquals("model")) continue;
-                        models++;
-                        if (property.Value.ValueKind == JsonValueKind.String) model = property.Value.GetString();
+                        CheckObject(reasoning, "reasoning", AllowedReasoningFields);
                     }
+
+                    if (root.TryGetProperty("tool_choice", out JsonElement choice) && !AllowedToolChoices.Contains(Text(choice)))
+                    {
+                        throw Refused("ToolRefused", "tool_choice");
+                    }
+
+                    if (root.TryGetProperty("prompt_cache_options", out JsonElement cache))
+                    {
+                        CheckObject(cache, "prompt_cache_options", "ttl");
+                        if (Text(cache, "ttl") != AllowedCacheLifetime) throw Refused("FieldRefused", "ttl");
+                    }
+
+                    if (root.TryGetProperty("tools", out JsonElement tools)) CheckTools(tools, true);
+                    if (root.TryGetProperty("input", out JsonElement input)) CheckInput(input);
+                    return hasTier ? body : InsertStandardTier(body);
                 }
             }
             catch (Exception exception) when (exception is JsonException || exception is InvalidOperationException)
             {
                 throw new Refusal(400, "BodyInvalid");
             }
-
-            // A repeated name could be read differently here and at OpenAI.
-            if (models != 1 || model == null || !allowedModels.Contains(model)) throw new Refusal(403, "ModelRefused");
         }
+
+        // An absent tier means the default of the OpenAI project, which can be a dearer one [DOC], and
+        // Codex leaves it out when the user chooses the standard tier [SRC].
+        private bool CheckServiceTier(JsonElement root)
+        {
+            bool present = root.TryGetProperty("service_tier", out JsonElement value);
+            string tier = present ? Text(value) : StandardTier;
+            Record(serviceTiers, present ? tier : "(absent)", PlainName);
+            if (tier == null || !allowedServiceTiers.Contains(tier)) throw Refused("ServiceTierRefused", present ? tier : "(absent)");
+            return present;
+        }
+
+        // Every other byte stays as it was. The name cannot occur twice: it was absent.
+        private static byte[] InsertStandardTier(byte[] body)
+        {
+            int start = Array.IndexOf(body, (byte)'{') + 1;
+            int next = start;
+            while (body[next] == ' ' || body[next] == '\t' || body[next] == '\r' || body[next] == '\n') next++;
+            byte[] field = Encoding.ASCII.GetBytes("\"service_tier\":\"" + StandardTier + "\"" + (body[next] == '}' ? "" : ","));
+            byte[] result = new byte[body.Length + field.Length];
+            Buffer.BlockCopy(body, 0, result, 0, start);
+            field.CopyTo(result, start);
+            Buffer.BlockCopy(body, start, result, start + field.Length, body.Length - start);
+            return result;
+        }
+
+        // With its default model Codex sends its tools here and not in the top-level list [T3], so any
+        // item with a tools field is checked, whatever its type.
+        private void CheckInput(JsonElement input)
+        {
+            if (input.ValueKind == JsonValueKind.String) return;
+            if (input.ValueKind != JsonValueKind.Array) throw Refused("FieldRefused", "input");
+            foreach (JsonElement item in input.EnumerateArray())
+            {
+                // Without a type, an item can be a reference to content that the gateway cannot see [DOC].
+                string type = item.ValueKind == JsonValueKind.Object ? Text(item, "type") : null;
+                if (type == null) throw Refused("FieldRefused", "input");
+                if (type == "item_reference") throw Refused("ToolRefused", type);
+                if (type == "configuration_update")
+                {
+                    if (item.EnumerateObject().Any(p => !AllowedUpdateFields.Contains(p.Name))) throw Refused("ToolRefused", type);
+                    if (item.TryGetProperty("reasoning", out JsonElement reasoning)) CheckObject(reasoning, type, AllowedUpdateReasoningFields);
+                }
+
+                if (item.TryGetProperty("tools", out JsonElement tools)) CheckTools(tools, true);
+            }
+        }
+
+        // Descriptions and parameter schemas are not searched: a function may have a parameter named model.
+        private void CheckTools(JsonElement tools, bool outermost)
+        {
+            if (tools.ValueKind != JsonValueKind.Array) throw Refused("ToolRefused", "tools");
+            foreach (JsonElement tool in tools.EnumerateArray())
+            {
+                string type = tool.ValueKind == JsonValueKind.Object ? Text(tool, "type") : null;
+                Record(toolTypes, type, PlainName);
+                if (type == "function" || type == "custom") continue; // run by Codex on this computer
+
+                if (outermost && type == "namespace" && tool.TryGetProperty("tools", out JsonElement members))
+                {
+                    CheckTools(members, false);
+                    continue;
+                }
+
+                if (outermost && type == "tool_search" && Text(tool, "execution") == "client") continue; // [SRC]
+
+                if (!outermost || type == null || !allowedHostedTools.Contains(type)) throw Refused("ToolRefused", type);
+                if (type == "image_generation") CheckImageModels(tool);
+            }
+        }
+
+        // Without a name OpenAI chooses an image model itself [DOC].
+        private void CheckImageModels(JsonElement tool)
+        {
+            string model = Text(tool, "model");
+            bool allowed = model != null && allowedModels.Contains(model);
+            if (allowed && tool.TryGetProperty("svg", out JsonElement svg))
+            {
+                model = svg.ValueKind == JsonValueKind.Object ? Text(svg, "model") : null;
+                allowed = model != null && allowedModels.Contains(model);
+            }
+
+            if (!allowed) throw Refused("ToolModelRefused", "image_generation");
+        }
+
+        private static void CheckObject(JsonElement value, string name, params string[] allowed)
+        {
+            if (value.ValueKind != JsonValueKind.Object) throw Refused("FieldRefused", name);
+            CheckFields(value, allowed);
+        }
+
+        private static void CheckFields(JsonElement value, IEnumerable<string> allowed)
+        {
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!allowed.Contains(property.Name)) throw Refused("FieldRefused", property.Name);
+            }
+        }
+
+        private static string Text(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        private static string Text(JsonElement parent, string name) => parent.TryGetProperty(name, out JsonElement value) ? Text(value) : null;
+
+        private static Refusal Refused(string code, string detail) => new Refusal(403, code) { Detail = detail ?? "" };
 
         private static async Task<byte[]> ReadExactlyAsync(Stream stream, int count, CancellationToken token)
         {
@@ -825,6 +1014,22 @@ namespace ATAP.Utilities.PowerShell
 
         private void Count(string code) => refusals.AddOrUpdate(code, 1, (key, value) => value + 1);
 
+        // A name comes from the caller, so only a short plain one is kept.
+        private static void Record(SortedDictionary<string, int> record, string name, Regex form, string prefix = "")
+        {
+            string key = prefix + (name == "(absent)" || (name != null && form.IsMatch(name)) ? name : "(other)");
+            lock (record)
+            {
+                if (!record.ContainsKey(key) && record.Count >= MaximumRecordedNames) key = "(other)";
+                record[key] = record.TryGetValue(key, out int count) ? count + 1 : 1;
+            }
+        }
+
+        private static IDictionary<string, int> Copy(SortedDictionary<string, int> record)
+        {
+            lock (record) return new SortedDictionary<string, int>(record, StringComparer.Ordinal);
+        }
+
         private void RefuseConnection(string code)
         {
             Interlocked.Increment(ref refusedConnectionCount);
@@ -880,6 +1085,7 @@ namespace ATAP.Utilities.PowerShell
 
             public int Status { get; }
             public string Code { get; }
+            public string Detail { get; set; } // recorded, not sent to the caller
             public string UpstreamCode { get; set; }
             public string Headers { get; set; } = "";
         }

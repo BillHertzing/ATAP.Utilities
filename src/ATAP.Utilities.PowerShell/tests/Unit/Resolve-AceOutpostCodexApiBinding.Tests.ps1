@@ -10,6 +10,7 @@ BeforeAll {
     $binding = [ordered]@{
       schemaVersion = 1; endpoint = 'https://api.openai.com/v1/responses'; organizationId = 'org-MadeUp1'; organizationHeader = $null
       projectId = 'proj_MadeUp1'; keyId = 'key_MadeUp1'; keySha256 = 'ab' * 32; monthlyLimitUsd = 1; allowedModels = @('model-a')
+      allowedServiceTiers = @('default'); allowedHostedTools = @()
     }
     foreach ($name in $With.Keys) { $binding[$name] = $With[$name] }
     foreach ($name in $Without) { $binding.Remove($name) }
@@ -45,6 +46,16 @@ Describe 'Resolve-AceOutpostCodexApiBinding' -Tag 'Unit' {
     , $result.AllowedModels | Should -BeOfType [string[]]
     $result.AllowedModels.Count | Should -Be 1
     $result.OrganizationHeader | Should -BeNullOrEmpty
+    , $result.AllowedServiceTiers | Should -BeOfType [string[]]
+    $result.AllowedServiceTiers | Should -Be 'default'
+    , $result.AllowedHostedTools | Should -BeOfType [string[]]
+    $result.AllowedHostedTools.Count | Should -Be 0
+  }
+
+  It 'returns other tiers and tools that the file allows' {
+    $result = Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ allowedServiceTiers = @('default', 'priority'); allowedHostedTools = @('web_search', 'image_generation') })
+    $result.AllowedServiceTiers | Should -Be 'default', 'priority'
+    $result.AllowedHostedTools | Should -Be 'web_search', 'image_generation'
   }
 
   It 'refuses an invalid <Field> and does not show the value' -ForEach @(
@@ -65,6 +76,15 @@ Describe 'Resolve-AceOutpostCodexApiBinding' -Tag 'Unit' {
     @{ Field = 'allowedModels'; Value = @() }
     @{ Field = 'allowedModels'; Value = 'secret-looking' }
     @{ Field = 'allowedModels'; Value = @('model-a', 'secret looking') }
+    @{ Field = 'allowedServiceTiers'; Value = @() }
+    @{ Field = 'allowedServiceTiers'; Value = 'default' }
+    @{ Field = 'allowedServiceTiers'; Value = @('default', 'auto') }
+    @{ Field = 'allowedServiceTiers'; Value = @('Default') }
+    @{ Field = 'allowedServiceTiers'; Value = @('secret-looking') }
+    @{ Field = 'allowedHostedTools'; Value = $null }
+    @{ Field = 'allowedHostedTools'; Value = 'web_search' }
+    @{ Field = 'allowedHostedTools'; Value = @('mcp') }
+    @{ Field = 'allowedHostedTools'; Value = @('secret-looking') }
   ) {
     $caught = $null
     try { $null = Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ $Field = $Value }) } catch { $caught = $_ }

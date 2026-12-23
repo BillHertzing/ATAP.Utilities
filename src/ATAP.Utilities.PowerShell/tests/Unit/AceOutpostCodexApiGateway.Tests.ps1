@@ -182,10 +182,11 @@ namespace ATAP.Utilities.PowerShell.SourceTests
   function New-TestGateway {
     param([int]$ProxyPort = $script:upstream.Port, [hashtable]$With = @{}, [int]$BindTo = 0)
     $value = @{ Credential = 'test-user:test-secret'; Pem = $script:rootPem; RootSha256 = $script:rootSha256; Key = $script:key
-      KeySha256 = $script:keySha256; Organization = 'org-test'; Project = 'proj_test'; OrganizationHeader = ''; Models = [string[]]@('model-a', 'model-b') }
+      KeySha256 = $script:keySha256; Organization = 'org-test'; Project = 'proj_test'; OrganizationHeader = ''; Models = [string[]]@('model-a', 'model-b')
+      Tiers = [string[]]@('default'); HostedTools = [string[]]@() }
     foreach ($name in $With.Keys) { $value[$name] = $With[$name] }
     $gateway = [ATAP.Utilities.PowerShell.SourceTests.CodexApiGatewayUnderTest]::new($ProxyPort, $value.Credential, $value.Pem, $value.RootSha256,
-      $value.Key, $value.KeySha256, $value.Organization, $value.Project, $value.OrganizationHeader, $value.Models)
+      $value.Key, $value.KeySha256, $value.Organization, $value.Project, $value.OrganizationHeader, $value.Models, $value.Tiers, $value.HostedTools)
     $script:gateways.Add($gateway)
     $gateway.Start()
     if ($BindTo) { $gateway.BindToProcess($BindTo) }
@@ -193,7 +194,7 @@ namespace ATAP.Utilities.PowerShell.SourceTests
   }
 
   function New-TestRequest {
-    param([int]$Port, [string]$Line = 'POST /v1/responses HTTP/1.1', [string]$Body = '{"model":"model-a","input":[]}',
+    param([int]$Port, [string]$Line = 'POST /v1/responses HTTP/1.1', [string]$Body = '{"model":"model-a","store":false,"input":[]}',
       [string[]]$Headers = @(), [string[]]$Without = @())
     $standard = [ordered]@{ 'Host' = "127.0.0.1:$Port"; 'Content-Type' = 'application/json'; 'Content-Length' = [Text.Encoding]::UTF8.GetByteCount($Body) }
     $lines = @($Line) + @($standard.Keys | Where-Object { $_ -notin $Without } | ForEach-Object { "${_}: $($standard[$_])" }) + $Headers
@@ -259,7 +260,7 @@ if ($Depth -gt 0) {
 while (-not (Test-Path -LiteralPath $Go)) { Start-Sleep -Milliseconds 25 }
 Start-Sleep -Milliseconds 50
 $port = [int](Get-Content -LiteralPath $Go -Raw)
-$body = '{"model":"model-a","input":[]}'
+$body = '{"model":"model-a","store":false,"input":[]}'
 $text = "POST /v1/responses HTTP/1.1`r`nHost: 127.0.0.1:$port`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`n`r`n$body"
 $client = [System.Net.Sockets.TcpClient]::new()
 $client.Connect([System.Net.IPAddress]::Loopback, $port)
@@ -316,7 +317,7 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       $seen[0].Connect | Should -Match 'Proxy-Authorization: Basic dGVzdC11c2VyOnRlc3Qtc2VjcmV0\r\n'
       $seen[0].Head | Should -Match '^POST /v1/responses HTTP/1\.1\r\n'
       $seen[0].Head | Should -Match '\r\nHost: api\.openai\.com\r\n'
-      $seen[0].Body | Should -BeExactly '{"model":"model-a","input":[]}'
+      $seen[0].Body | Should -BeExactly '{"service_tier":"default","model":"model-a","store":false,"input":[]}'
       $gateway.ForwardedRequestCount | Should -Be 1
       $gateway.AnsweredRequestCount | Should -Be 1
       $gateway.FirstRequestId | Should -Be 'req_test1'
@@ -329,23 +330,23 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       $null = Send-TestRequest $gateway @{ Headers = @(
           'authorization: Bearer caller-value', 'OpenAI-Organization: caller-value', 'openai-project: caller-value', 'ChatGPT-Account-ID: caller-value',
           'Cookie: caller-value', 'Proxy-Authorization: caller-value', 'x-api-key: caller-value', 'api-key: caller-value',
-          'X-Forwarded-For: caller-value', 'Connection: x-hop', 'x-hop: caller-value', 'Accept: text/event-stream', 'User-Agent: codex-test', 'x-codex-test: kept') }
+          'X-Forwarded-For: caller-value', 'Connection: x-hop', 'x-hop: caller-value', 'Accept: text/event-stream', 'User-Agent: codex-test', 'x-codex-window-id: kept') }
       $head = @($script:upstream.Requests)[0].Head
       $head | Should -Not -Match 'caller-value'
       @([regex]::Matches($head, "(?m)^Authorization: Bearer $([regex]::Escape($script:key))\r$")).Count | Should -Be 1
       @([regex]::Matches($head, '(?im)^authorization:')).Count | Should -Be 1
       $head | Should -Match '(?m)^OpenAI-Organization: org-test\r$'
       $head | Should -Match '(?m)^OpenAI-Project: proj_test\r$'
-      $head | Should -Match '(?m)^x-codex-test: kept\r$'
+      $head | Should -Match '(?m)^x-codex-window-id: kept\r$'
       $head | Should -Match '(?m)^User-Agent: codex-test\r$'
       $head | Should -Match '(?m)^Accept: text/event-stream\r$'
     }
 
     It 'accepts a chunked request body' {
       $gateway = New-TestGateway -BindTo $PID
-      $text = New-TestRequest -Port $gateway.LocalPort -Without 'Content-Length' -Headers 'Transfer-Encoding: chunked' -Body "10`r`n{`"model`":`"model-`r`n4`r`nb`" }`r`n0`r`n`r`n"
+      $text = New-TestRequest -Port $gateway.LocalPort -Without 'Content-Length' -Headers 'Transfer-Encoding: chunked' -Body "10`r`n{`"model`":`"model-`r`n12`r`nb`",`"store`":false }`r`n0`r`n`r`n"
       Send-TestText -Port $gateway.LocalPort -Text $text | Should -Match '^HTTP/1\.1 200 '
-      @($script:upstream.Requests)[0].Body | Should -BeExactly '{"model":"model-b" }'
+      @($script:upstream.Requests)[0].Body | Should -BeExactly '{"service_tier":"default","model":"model-b","store":false }'
     }
 
     It 'refuses <Label> without contacting AceOutpost' -ForEach @(
@@ -378,7 +379,7 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       @{ Label = 'another casing of a model'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":"MODEL-A"}' } }
       @{ Label = 'no model'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"input":[]}' } }
       @{ Label = 'a model that is not text'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":["model-a"]}' } }
-      @{ Label = 'two models'; Code = 'ModelRefused'; Status = 403; With = @{ Body = '{"model":"model-c","\u006dodel":"model-a"}' } }
+      @{ Label = 'two models'; Code = 'BodyInvalid'; Status = 400; With = @{ Body = '{"model":"model-c","\u006dodel":"model-a"}' } }
     ) {
       $gateway = New-TestGateway -BindTo $PID
       $answer = Send-TestRequest $gateway $With
@@ -506,12 +507,224 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       @{ Label = 'another root'; With = @{ RootSha256 = 'A' * 64 } }
       @{ Label = 'an invalid proxy credential'; With = @{ Credential = 'made-up' } }
       @{ Label = 'no model'; With = @{ Models = [string[]]@() } }
+      @{ Label = 'no service tier'; With = @{ Tiers = [string[]]@() } }
+      @{ Label = 'an unknown service tier'; With = @{ Tiers = [string[]]@('default', 'made-up') } }
+      @{ Label = 'an unknown tool type'; With = @{ HostedTools = [string[]]@('made-up') } }
       @{ Label = 'a project with a line break'; With = @{ Project = "proj_a`r`nx: made-up" } }
     ) {
       $caught = $null
       try { $null = New-TestGateway -With $With } catch { $caught = $_ }
       $caught | Should -Not -BeNullOrEmpty
       "$caught" | Should -Not -Match 'made-up'
+    }
+  }
+
+  # Design-Step6-Tier-And-Tools-V2.md. {0} in a body stands for the start of a valid request.
+  Context 'T1 model, price and tool rules' {
+    BeforeAll {
+      function Send-TestBody($Gateway, [string]$Body) { Send-TestRequest $Gateway @{ Body = $Body.Replace('{0}', '"model":"model-a","store":false') } }
+      $script:image = @{ HostedTools = [string[]]@('image_generation') }
+    }
+
+    It 'refuses <Label> (<Code>)' -ForEach @(
+      # Rule 1
+      @{ Label = 'a repeated service tier'; Code = 'BodyInvalid'; Body = '{{0},"service_tier":"priority","service_tier":"default"}' }
+      @{ Label = 'a repeated name with an escape'; Code = 'BodyInvalid'; Body = '{{0},"tools":[],"\u0074ools":[{"type":"web_search"}]}' }
+      @{ Label = 'a repeated tool type'; Code = 'BodyInvalid'; Body = '{{0},"tools":[{"type":"web_search","type":"function"}]}' }
+      # Rule 2
+      @{ Label = 'previous_response_id'; Code = 'FieldRefused'; Value = 'previous_response_id'; Body = '{{0},"previous_response_id":"r"}' }
+      @{ Label = 'conversation'; Code = 'FieldRefused'; Value = 'conversation'; Body = '{{0},"conversation":"c"}' }
+      @{ Label = 'prompt'; Code = 'FieldRefused'; Value = 'prompt'; Body = '{{0},"prompt":{"id":"p"}}' }
+      @{ Label = 'background'; Code = 'FieldRefused'; Value = 'background'; Body = '{{0},"background":true}' }
+      @{ Label = 'moderation'; Code = 'FieldRefused'; Value = 'moderation'; Body = '{{0},"moderation":{"model":"m"}}' }
+      @{ Label = 'access_programs'; Code = 'FieldRefused'; Value = 'access_programs'; Body = '{{0},"access_programs":{}}' }
+      @{ Label = 'an unknown field'; Code = 'FieldRefused'; Value = 'new_field'; Body = '{{0},"new_field":1}' }
+      @{ Label = 'another spelling of a field'; Code = 'FieldRefused'; Value = '(other)'; Body = '{{0},"Service_Tier":"priority"}' }
+      @{ Label = 'storing the session'; Code = 'FieldRefused'; Value = 'store'; Body = '{"model":"model-a","store":true}' }
+      @{ Label = 'no store field'; Code = 'FieldRefused'; Value = 'store'; Body = '{"model":"model-a"}' }
+      # Rule 4
+      @{ Label = 'priority service'; Code = 'ServiceTierRefused'; Value = 'priority'; Body = '{{0},"service_tier":"priority"}' }
+      @{ Label = 'fast service'; Code = 'ServiceTierRefused'; Value = 'fast'; Body = '{{0},"service_tier":"fast"}' }
+      @{ Label = 'ultrafast service'; Code = 'ServiceTierRefused'; Value = 'ultrafast'; Body = '{{0},"service_tier":"ultrafast"}' }
+      @{ Label = 'scale service'; Code = 'ServiceTierRefused'; Value = 'scale'; Body = '{{0},"service_tier":"scale"}' }
+      @{ Label = 'flex service'; Code = 'ServiceTierRefused'; Value = 'flex'; Body = '{{0},"service_tier":"flex"}' }
+      @{ Label = 'the tier of the project'; Code = 'ServiceTierRefused'; Value = 'auto'; Body = '{{0},"service_tier":"auto"}' }
+      @{ Label = 'a null tier'; Code = 'ServiceTierRefused'; Value = '(other)'; Body = '{{0},"service_tier":null}' }
+      @{ Label = 'a tier that is a number'; Code = 'ServiceTierRefused'; Value = '(other)'; Body = '{{0},"service_tier":1}' }
+      @{ Label = 'another casing of a tier'; Code = 'ServiceTierRefused'; Value = '(other)'; Body = '{{0},"service_tier":"Default"}' }
+      # Rule 5
+      @{ Label = 'pro reasoning'; Code = 'FieldRefused'; Value = 'mode'; Body = '{{0},"reasoning":{"effort":"low","mode":"pro"}}' }
+      @{ Label = 'reasoning that is text'; Code = 'FieldRefused'; Value = 'reasoning'; Body = '{{0},"reasoning":"pro"}' }
+      # Rule 6
+      @{ Label = 'tools that are not a list'; Code = 'ToolRefused'; Value = 'tools'; Body = '{{0},"tools":{"type":"web_search"}}' }
+      @{ Label = 'item tools that are not a list'; Code = 'ToolRefused'; Value = 'tools'; Body = '{{0},"input":[{"type":"additional_tools","tools":{"type":"web_search"}}]}' }
+      @{ Label = 'a reference to an earlier item'; Code = 'ToolRefused'; Value = 'item_reference'; Body = '{{0},"input":[{"type":"item_reference","id":"i"}]}' }
+      @{ Label = 'a reference without a type'; Code = 'FieldRefused'; Value = 'input'; Body = '{{0},"input":[{"id":"i"}]}' }
+      @{ Label = 'input that is an object'; Code = 'FieldRefused'; Value = 'input'; Body = '{{0},"input":{"type":"additional_tools"}}' }
+      @{ Label = 'tools in a configuration update'; Code = 'ToolRefused'; Value = 'configuration_update'; Body = '{{0},"input":[{"type":"configuration_update","tools":[]}]}' }
+      @{ Label = 'pro reasoning in a configuration update'; Code = 'FieldRefused'; Value = 'mode'; Body = '{{0},"input":[{"type":"configuration_update","reasoning":{"effort":"low","mode":"pro"}}]}' }
+      @{ Label = 'a reasoning summary in a configuration update'; Code = 'FieldRefused'; Value = 'summary'; Body = '{{0},"input":[{"type":"configuration_update","reasoning":{"effort":"low","summary":"auto"}}]}' }
+      # Rule 7
+      @{ Label = 'a tool without a type'; Code = 'ToolRefused'; Value = '(other)'; Body = '{{0},"tools":[{"name":"t"}]}' }
+      @{ Label = 'a tool that is text'; Code = 'ToolRefused'; Value = '(other)'; Body = '{{0},"tools":["web_search"]}' }
+      @{ Label = 'a namespace in a namespace'; Code = 'ToolRefused'; Value = 'namespace'; Body = '{{0},"tools":[{"type":"namespace","tools":[{"type":"namespace","tools":[]}]}]}' }
+      @{ Label = 'a namespace without tools'; Code = 'ToolRefused'; Value = 'namespace'; Body = '{{0},"tools":[{"type":"namespace"}]}' }
+      @{ Label = 'tool search run by OpenAI'; Code = 'ToolRefused'; Value = 'tool_search'; Body = '{{0},"tools":[{"type":"tool_search","execution":"server"}]}' }
+      @{ Label = 'tool search without a place'; Code = 'ToolRefused'; Value = 'tool_search'; Body = '{{0},"tools":[{"type":"tool_search"}]}' }
+      # Rule 9
+      @{ Label = 'a tool choice that names a tool'; Code = 'ToolRefused'; Value = 'tool_choice'; Body = '{{0},"tool_choice":{"type":"image_generation"}}' }
+      @{ Label = 'an unknown tool choice'; Code = 'ToolRefused'; Value = 'tool_choice'; Body = '{{0},"tool_choice":"image_generation"}' }
+      # Rule 10
+      @{ Label = 'a cache for 12 hours'; Code = 'FieldRefused'; Value = 'ttl'; Body = '{{0},"prompt_cache_options":{"ttl":"12h"}}' }
+      @{ Label = 'a prewarmed cache'; Code = 'FieldRefused'; Value = 'prewarm'; Body = '{{0},"prompt_cache_options":{"ttl":"30m","prewarm":true}}' }
+      @{ Label = 'empty cache options'; Code = 'FieldRefused'; Value = 'ttl'; Body = '{{0},"prompt_cache_options":{}}' }
+      @{ Label = 'null cache options'; Code = 'FieldRefused'; Value = 'prompt_cache_options'; Body = '{{0},"prompt_cache_options":null}' }
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      $answer = Send-TestBody $gateway $Body
+      $answer | Should -Match "`"code`":`"$Code`""
+      $answer | Should -Match "^HTTP/1\.1 $(if ($Code -eq 'BodyInvalid') { 400 } else { 403 }) "
+      if ($Value) {
+        $gateway.RefusedValues.Keys | Should -BeExactly "${Code}: $Value"
+        $gateway.RefusedValues["${Code}: $Value"] | Should -Be 1
+      } else { $gateway.RefusedValues.Count | Should -Be 0 }
+      $gateway.ForwardedRequestCount | Should -Be 0
+      $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    It 'refuses the tool type <_> everywhere' -ForEach @(
+      'web_search', 'web_search_2025_08_26', 'web_search_preview', 'image_generation', 'file_search', 'code_interpreter', 'mcp', 'computer', 'computer_use_preview',
+      'shell', 'apply_patch', 'programmatic_tool_calling', 'video_read', 'clock', 'new_tool'
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      $tools = "[{`"type`":`"function`",`"name`":`"f`"},{`"type`":`"$_`"}]"
+      $places = @(
+        "{{0},`"tools`":$tools}"
+        "{{0},`"input`":[{`"type`":`"message`",`"role`":`"user`"},{`"type`":`"additional_tools`",`"tools`":$tools}]}"
+        "{{0},`"input`":[{`"type`":`"tool_search_output`",`"tools`":$tools}]}"
+        "{{0},`"input`":[{`"type`":`"new_item`",`"tools`":$tools}]}"
+        "{{0},`"tools`":[{`"type`":`"namespace`",`"tools`":$tools}]}"
+      )
+      foreach ($body in $places) { Send-TestBody $gateway $body | Should -Match '"code":"ToolRefused"' -Because $body }
+      $gateway.RefusedValues["ToolRefused: $_"] | Should -Be $places.Count
+      $gateway.ToolTypes[$_] | Should -Be $places.Count
+      $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    It 'accepts <Label> and changes nothing but the tier' -ForEach @(
+      @{ Label = 'the tools of Codex'; Body = '{{0},"tools":[{"type":"function","name":"f"},{"type":"custom","name":"c"},{"type":"namespace","name":"n","tools":[{"type":"function"},{"type":"custom"}]},{"type":"tool_search","execution":"client"}]}' }
+      @{ Label = 'additional tools'; Body = '{{0},"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"custom","name":"exec"}]}]}' }
+      @{ Label = 'a function with a parameter named model'; Body = '{{0},"tools":[{"type":"function","parameters":{"properties":{"model":{"type":"string"},"service_tier":{"type":"web_search"}}}}]}' }
+      @{ Label = 'text that looks like a tool'; Body = '{{0},"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"{\"type\":\"web_search\",\"service_tier\":\"priority\"}"}]}]}' }
+      @{ Label = 'input that is text'; Body = '{{0},"input":"hello"}' }
+      @{ Label = 'a configuration update for reasoning'; Body = '{{0},"input":[{"type":"configuration_update","id":"c","reasoning":{"effort":"high"}}]}' }
+      @{ Label = 'every field that Codex can send'; Body = '{{0},"stream":true,"input":[],"tools":[],"tool_choice":"auto","parallel_tool_calls":false,"reasoning":{"effort":"low","summary":"auto","context":"all"},"stream_options":{},"include":[],"prompt_cache_key":"k","prompt_cache_options":{"ttl":"30m"},"text":{},"client_metadata":{},"request_country":"US"}' }
+      @{ Label = 'no reasoning'; Body = '{{0},"reasoning":null}' }
+      @{ Label = 'white space'; Body = " `r`n`t{ {0} , `"input`" : [ ] }`n" }
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      Send-TestBody $gateway $Body | Should -Match '^HTTP/1\.1 200 '
+      $sent = $Body.Replace('{0}', '"model":"model-a","store":false')
+      @($script:upstream.Requests)[0].Body | Should -BeExactly $sent.Insert($sent.IndexOf('{') + 1, '"service_tier":"default",')
+      $gateway.RefusedValues.Count | Should -Be 0
+    }
+
+    It 'leaves a request that names the standard tier as it is' {
+      $gateway = New-TestGateway -BindTo $PID
+      Send-TestBody $gateway '{{0},"service_tier":"default"}' | Should -Match '^HTTP/1\.1 200 '
+      @($script:upstream.Requests)[0].Body | Should -BeExactly '{"model":"model-a","store":false,"service_tier":"default"}'
+    }
+
+    It 'adds the tier to an empty object without a comma' {
+      $insert = $script:gatewayType.GetMethod('InsertStandardTier', [System.Reflection.BindingFlags]'NonPublic, Static')
+      $result = $insert.Invoke($null, @(, [Text.Encoding]::UTF8.GetBytes('{ }')))
+      [Text.Encoding]::UTF8.GetString($result) | Should -BeExactly '{"service_tier":"default" }'
+    }
+
+    It 'accepts another tier only when the binding allows it, and an absent one only with the standard tier' {
+      $gateway = New-TestGateway -BindTo $PID -With @{ Tiers = [string[]]@('flex') }
+      Send-TestBody $gateway '{{0},"service_tier":"flex"}' | Should -Match '^HTTP/1\.1 200 '
+      Send-TestBody $gateway '{{0}}' | Should -Match '"code":"ServiceTierRefused"'
+      $gateway.RefusedValues.Keys | Should -BeExactly 'ServiceTierRefused: (absent)'
+    }
+
+    # Rule 8
+    It 'accepts an allowed image tool with <Label>: <Accepted>' -ForEach @(
+      @{ Label = 'a listed model'; Accepted = $true; Tool = '"model":"model-b"' }
+      @{ Label = 'two listed models'; Accepted = $true; Tool = '"model":"model-b","svg":{"model":"model-a"}' }
+      @{ Label = 'no model'; Accepted = $false; Tool = '"size":"auto"' }
+      @{ Label = 'an unlisted model'; Accepted = $false; Tool = '"model":"model-c"' }
+      @{ Label = 'an unlisted svg model'; Accepted = $false; Tool = '"model":"model-b","svg":{"model":"model-c"}' }
+      @{ Label = 'an svg part without a model'; Accepted = $false; Tool = '"model":"model-b","svg":{}' }
+      @{ Label = 'an svg part that is null'; Accepted = $false; Tool = '"model":"model-b","svg":null' }
+    ) {
+      $gateway = New-TestGateway -BindTo $PID -With $script:image
+      $answer = Send-TestBody $gateway "{{0},`"input`":[{`"type`":`"additional_tools`",`"tools`":[{`"type`":`"image_generation`",$Tool}]}]}"
+      if ($Accepted) { $answer | Should -Match '^HTTP/1\.1 200 ' } else {
+        $answer | Should -Match '"code":"ToolModelRefused"'
+        $gateway.RefusedValues.Keys | Should -BeExactly 'ToolModelRefused: image_generation'
+        $script:upstream.Connects.Count | Should -Be 0
+      }
+    }
+
+    It 'allows only the tool types that the binding names, and none of them in a namespace' {
+      $gateway = New-TestGateway -BindTo $PID -With @{ HostedTools = [string[]]@('web_search') }
+      Send-TestBody $gateway '{{0},"tools":[{"type":"web_search"}]}' | Should -Match '^HTTP/1\.1 200 '
+      Send-TestBody $gateway '{{0},"tools":[{"type":"image_generation","model":"model-a"}]}' | Should -Match '"code":"ToolRefused"'
+      Send-TestBody $gateway '{{0},"tools":[{"type":"namespace","tools":[{"type":"web_search"}]}]}' | Should -Match '"code":"ToolRefused"'
+    }
+
+    # Rule 11
+    It 'passes on the header <_>' -ForEach @(
+      'accept', 'user-agent', 'originator', 'session-id', 'thread-id', 'x-client-request-id', 'x-codex-beta-features', 'x-codex-exclude',
+      'x-codex-exclude-stream-fields', 'x-codex-turn-metadata', 'x-codex-window-id', 'x-openai-internal-codex-responses-lite'
+    ) {
+      $gateway = New-TestGateway -BindTo $PID
+      Send-TestRequest $gateway @{ Headers = "${_}: test/1" } | Should -Match '^HTTP/1\.1 200 '
+      @($script:upstream.Requests)[0].Head | Should -Match "(?im)^${_}: test/1\r$"
+      $gateway.DroppedHeaders.Count | Should -Be 0
+    }
+
+    It 'leaves out every other header and records only its name' {
+      $gateway = New-TestGateway -BindTo $PID
+      $names = 'authorization', 'chatgpt-account-id', 'openai-beta', 'openai-project', 'x-codex-routing-hint', 'x-new-header', 'x-openai-internal-codex-residency'
+      Send-TestRequest $gateway @{ Headers = @($names | ForEach-Object { "$($_.ToUpperInvariant()): caller-value" }) + 'X_~odd: caller-value' + 'Accept-Encoding: gzip' } |
+        Should -Match '^HTTP/1\.1 200 '
+      $head = @($script:upstream.Requests)[0].Head
+      $head | Should -Not -Match 'caller-value|routing-hint|residency|OpenAI-Beta|x-new-header|odd|gzip'
+      $gateway.DroppedHeaders.Keys | Should -BeExactly (@('(other)') + $names)
+      $gateway.DroppedHeaders.Values | Should -Be (@(1) * 8)
+    }
+
+    It 'leaves out a listed header that belongs to one connection only' {
+      $gateway = New-TestGateway -BindTo $PID
+      Send-TestRequest $gateway @{ Headers = 'Connection: close, X-Codex-Window-Id', 'x-codex-window-id: caller-value' } | Should -Match '^HTTP/1\.1 200 '
+      @($script:upstream.Requests)[0].Head | Should -Not -Match 'caller-value'
+      $gateway.DroppedHeaders.Keys | Should -BeExactly 'x-codex-window-id'
+    }
+
+    It 'records names and counts for the whole session, never content' {
+      $gateway = New-TestGateway -BindTo $PID
+      $tool = '{"type":"function","name":"hidden_name","description":"hidden_text","parameters":{"hidden_parameter":1}}'
+      $null = Send-TestBody $gateway "{{0},`"input`":[{`"type`":`"message`",`"content`":`"hidden_text`"}],`"tools`":[$tool,$tool]}"
+      $null = Send-TestBody $gateway '{{0},"service_tier":"default"}'
+      $null = Send-TestBody $gateway '{{0},"service_tier":"priority"}'
+      $null = Send-TestBody $gateway '{{0},"tools":[{"type":"mcp","server_label":"hidden_label","server_url":"https://hidden.test"}]}'
+      $null = Send-TestBody $gateway '{{0},"tools":[{"type":"Hidden value: 1"}]}'
+      $all = $gateway.ServiceTiers, $gateway.ToolTypes, $gateway.RefusedValues, $gateway.DroppedHeaders | ConvertTo-Json -Depth 5
+      $all | Should -Not -Match 'hidden'
+      $gateway.ServiceTiers.Keys | Should -BeExactly '(absent)', 'default', 'priority'
+      $gateway.ServiceTiers.Values | Should -Be 3, 1, 1
+      $gateway.ToolTypes.Keys | Should -BeExactly '(other)', 'function', 'mcp'
+      $gateway.ToolTypes.Values | Should -Be 1, 2, 1
+      $gateway.RefusedValues.Keys | Should -BeExactly 'ServiceTierRefused: priority', 'ToolRefused: (other)', 'ToolRefused: mcp'
+    }
+
+    It 'keeps at most 32 different names' {
+      $gateway = New-TestGateway -BindTo $PID
+      Send-TestRequest $gateway @{ Headers = @(1..40 | ForEach-Object { 'x-new-{0:d2}: 1' -f $_ }) } | Should -Match '^HTTP/1\.1 200 '
+      $gateway.DroppedHeaders.Count | Should -Be 33 -Because 'the names beyond 32 share one entry'
+      $gateway.DroppedHeaders['(other)'] | Should -Be 8
     }
   }
 
@@ -694,7 +907,7 @@ Start-Sleep -Seconds 60
       Set-Content -LiteralPath $launcher -Value @"
 . '$((Resolve-Path (Join-Path $PSScriptRoot '..\..\lib\AceOutpostCodexApiGateway.types.ps1')).Path)'
 `$gateway = [ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway]::new($($script:upstream.Port), 'test-user:test-secret', '$($script:rootPem)', '$($script:rootSha256)',
-  '$($script:key)', '$($script:keySha256)', 'org-test', 'proj_test', '', [string[]]@('model-a'))
+  '$($script:key)', '$($script:keySha256)', 'org-test', 'proj_test', '', [string[]]@('model-a'), [string[]]@('default'), [string[]]@())
 `$gateway.Start()
 [System.IO.File]::WriteAllText('$portFile.part', "`$(`$gateway.LocalPort)")
 [System.IO.File]::Move('$portFile.part', '$portFile')

@@ -4,8 +4,8 @@ function Resolve-AceOutpostCodexApiBinding {
     Reads the file that names the OpenAI project and key an API-credit Codex session may use.
   .DESCRIPTION
     The file holds no secret. It names the organization, project and key that Bill confirmed in the
-    OpenAI console, the SHA-256 of the key, the monthly limit set there, and the models that may be
-    used. The gateway (AceOutpostCodexApiGateway) compares the key it is given with keySha256 and
+    OpenAI console, the SHA-256 of the key, the monthly limit set there, and the models, service
+    tiers and OpenAI-run tools that may be used. The gateway (AceOutpostCodexApiGateway) compares the key it is given with keySha256 and
     refuses any other key, so a changed secret stops the session before anything is spent.
 
       {
@@ -17,11 +17,16 @@ function Resolve-AceOutpostCodexApiBinding {
         "keyId": "key_...",
         "keySha256": "<64 hex, SHA-256 of the key's ASCII text>",
         "monthlyLimitUsd": 1,
-        "allowedModels": ["..."]
+        "allowedModels": ["..."],
+        "allowedServiceTiers": ["default"],
+        "allowedHostedTools": []
       }
 
     organizationHeader is the value OpenAI returns in its openai-organization header. It stays null
     until the first paid request has shown it; the gateway then only records the value.
+
+    "default" is the standard tier, and an empty tool list keeps web search and image generation by
+    OpenAI off. Anything else changes the price and needs Bill's decision.
 
     The function fails closed when the file is missing, is a reparse point, can be written by an
     account other than SYSTEM, Administrators or TrustedInstaller, or has missing, unknown or
@@ -44,7 +49,11 @@ function Resolve-AceOutpostCodexApiBinding {
     # The same writers and rights as in Resolve-AceOutpostInterceptionEnvironment.
     $trustedWriters = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $writeRights = [System.Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
-    $fields = 'schemaVersion', 'endpoint', 'organizationId', 'organizationHeader', 'projectId', 'keyId', 'keySha256', 'monthlyLimitUsd', 'allowedModels'
+    $fields = 'schemaVersion', 'endpoint', 'organizationId', 'organizationHeader', 'projectId', 'keyId', 'keySha256', 'monthlyLimitUsd', 'allowedModels',
+      'allowedServiceTiers', 'allowedHostedTools'
+    # The gateway accepts the same names (KnownServiceTiers and KnownHostedTools).
+    $knownTiers = 'default', 'flex', 'priority', 'fast', 'ultrafast'
+    $knownTools = 'image_generation', 'web_search'
     $endpoint = 'https://api.openai.com/v1/responses'
   }
 
@@ -77,6 +86,8 @@ function Resolve-AceOutpostCodexApiBinding {
     }
 
     $models = $binding['allowedModels']
+    $tiers = $binding['allowedServiceTiers']
+    $tools = $binding['allowedHostedTools']
     $limit = $binding['monthlyLimitUsd']
     $valid = [ordered]@{
       schemaVersion      = $binding['schemaVersion'] -is [long] -and $binding['schemaVersion'] -eq 1
@@ -90,6 +101,8 @@ function Resolve-AceOutpostCodexApiBinding {
       monthlyLimitUsd    = $limit -is [long] -and $limit -ge 1 -and $limit -le 1000
       allowedModels      = $models -is [array] -and $models.Count -ge 1 -and
         @($models | Where-Object { $_ -isnot [string] -or $_ -cnotmatch '\A[A-Za-z0-9_.-]{1,128}\z' }).Count -eq 0
+      allowedServiceTiers = $tiers -is [array] -and $tiers.Count -ge 1 -and @($tiers | Where-Object { $_ -cnotin $knownTiers }).Count -eq 0
+      allowedHostedTools = $tools -is [array] -and @($tools | Where-Object { $_ -cnotin $knownTools }).Count -eq 0
     }
     $invalid = @($valid.Keys | Where-Object { -not $valid[$_] })
     if ($invalid.Count) { throw "The Codex API binding at '$Path' has an invalid value in: $($invalid -join ', ')." }
@@ -103,6 +116,8 @@ function Resolve-AceOutpostCodexApiBinding {
       KeySha256          = $binding['keySha256'].ToUpperInvariant()
       MonthlyLimitUsd    = [int]$limit
       AllowedModels      = [string[]]$models
+      AllowedServiceTiers = [string[]]$tiers
+      AllowedHostedTools = [string[]]$tools
       Path               = $Path
       BindingSha256      = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
     }

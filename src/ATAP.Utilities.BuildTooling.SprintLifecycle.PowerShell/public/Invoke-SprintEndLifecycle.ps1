@@ -463,7 +463,17 @@ function Invoke-SprintEndLifecycle {
           . (Join-Path $PSScriptRoot '../private/Set-UserSettingsSymlink.ps1')
         }
         $phases.SettingsPreCleanup = Set-UserSettingsSymlink -SharedVSCodeWorktreePath (Join-Path $gitRootFull 'SharedVSCode') -CheckOnly -WorktreePaths $worktreeFullPaths -Confirm:$false
-        if ($null -eq $phases.SettingsPreCleanup -or -not $phases.SettingsPreCleanup.Ok) { throw 'Settings must target readable stable SharedVSCode before closing sprint worktrees.' }
+        if ($null -eq $phases.SettingsPreCleanup -or -not $phases.SettingsPreCleanup.Ok) {
+          # A dry run cannot apply the boundary reset, so when this command would apply it, a link that still
+          # points to this close's SharedVSCode sprint worktree is expected. Otherwise the live command refuses too.
+          $pending = $WhatIfPreference -and $ApplyBoundary -and -not $SkipSharedVSCodeSettings -and "$($phases.SettingsPreCleanup.Error)" -like 'Settings target mismatch:*' -and
+            [IO.Path]::GetFullPath([string]@($phases.SettingsPreCleanup.Before.Target)[0], (Split-Path -Path $phases.SettingsPreCleanup.Before.Path -Parent)) -eq
+            [IO.Path]::GetFullPath((Join-Path $SharedVSCodeWorktreePath 'UserSettings.jsonc'))
+          if (-not $pending) { throw 'Settings must target readable stable SharedVSCode before closing sprint worktrees.' }
+          $message = 'pending: settings still point to the sprint worktree'
+          $phases.SettingsPreCleanup | Add-Member -NotePropertyMembers @{ Pending = $true; Message = $message }
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message $message
+        }
       } catch {
         $phases.SettingsPreCleanup = [PSCustomObject]@{ Ok = $false; Error = $_.Exception.Message }
         [void]$failures.Add('SettingsPreCleanup')

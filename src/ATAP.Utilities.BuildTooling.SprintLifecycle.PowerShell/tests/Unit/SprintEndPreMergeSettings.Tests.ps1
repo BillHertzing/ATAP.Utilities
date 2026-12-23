@@ -216,4 +216,78 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
       $call.Targets.Count | Should -Be 0
     }
   }
+
+  Context 'settings link still on the sprint worktree' {
+    BeforeAll {
+      . (Join-Path $PSScriptRoot '../../private/Set-UserSettingsSymlink.ps1')
+      $script:realSettingsAudit = ${function:Set-UserSettingsSymlink}
+    }
+    BeforeEach {
+      # The real audit, against a throwaway APPDATA and throwaway SharedVSCode copies.
+      $script:priorAppData = $env:APPDATA
+      $env:APPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+      $codeUser = Join-Path $env:APPDATA 'Code' 'User'
+      $stable = Join-Path $gitRoot 'SharedVSCode'
+      $other = Join-Path $gitRoot 'Elsewhere'
+      New-Item -ItemType Directory -Path $codeUser, $stable, $other -Force | Out-Null
+      foreach ($folder in $stable, $other, $shared) { Set-Content -LiteralPath (Join-Path $folder 'UserSettings.jsonc') -Value '{}' }
+      $script:settingsPath = Join-Path $codeUser 'settings.json'
+      $script:sprintSettings = Join-Path $shared 'UserSettings.jsonc'
+      $script:otherSettings = Join-Path $other 'UserSettings.jsonc'
+      Mock Set-UserSettingsSymlink {
+        & $script:realSettingsAudit -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath -CheckOnly:$CheckOnly -WorktreePaths $WorktreePaths
+      }
+      $lifecycleParameters.SharedVSCodeWorktreePath = $shared
+    }
+    AfterEach { $env:APPDATA = $script:priorAppData }
+
+    It 'reports pending and continues in a dry run' {
+      New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings | Out-Null
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
+
+      $result.Ok | Should -BeTrue
+      $result.Phases.SettingsPreCleanup.Pending | Should -BeTrue
+      $result.Phases.SettingsPreCleanup.Message | Should -Be 'pending: settings still point to the sprint worktree'
+      Should -Invoke New-SprintEndHandoff -Times 1 -Exactly
+    }
+
+    It 'still refuses a live close' {
+      New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings | Out-Null
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff
+
+      $result.Ok | Should -BeFalse
+      $result.Failures | Should -Contain 'SettingsPreCleanup'
+      Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+    }
+
+    It 'refuses in a dry run, as the live command would, when <Case>' -ForEach @(
+      @{ Case = 'the boundary reset is not requested' }
+      @{ Case = 'the settings reset is skipped' }
+    ) {
+      New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings | Out-Null
+      if ($Case -like '*not requested') { $lifecycleParameters.Remove('ApplyBoundary') }
+      if ($Case -like '*skipped') { $lifecycleParameters.SkipSharedVSCodeSettings = $true }
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
+
+      $result.Failures | Should -Contain 'SettingsPreCleanup'
+      Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+    }
+
+    It 'refuses in a dry run when <Case>' -ForEach @(
+      @{ Case = 'the link points somewhere else' }
+      @{ Case = 'settings are an ordinary file' }
+      @{ Case = 'settings are missing' }
+    ) {
+      if ($Case -like '*somewhere else') { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $otherSettings | Out-Null }
+      if ($Case -like '*ordinary file') { Set-Content -LiteralPath $settingsPath -Value '{}' }
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
+
+      $result.Failures | Should -Contain 'SettingsPreCleanup'
+      Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+    }
+  }
 }

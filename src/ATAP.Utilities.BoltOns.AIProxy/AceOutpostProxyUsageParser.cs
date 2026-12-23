@@ -90,7 +90,7 @@ internal static class AceOutpostProxyUsageParser
         }
     }
 
-    private static ProxyUsageObservation Missing(string reason) =>
+    internal static ProxyUsageObservation Missing(string reason) =>
         new(null, null, null, "Missing", reason, false, []);
 
     private static bool ReadSse(string text, StreamObservation observation)

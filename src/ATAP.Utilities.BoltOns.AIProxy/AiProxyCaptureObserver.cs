@@ -239,7 +239,6 @@ internal sealed class AiProxyCaptureObserver
             }
             try
             {
-                string? encoding = response.Headers.GetFirstHeader("Content-Encoding")?.Value;
                 string? contentType = response.ContentType?.Split(';', 2)[0];
                 string? format = contentType switch
                 {
@@ -247,9 +246,9 @@ internal sealed class AiProxyCaptureObserver
                     "text/event-stream" => "Sse",
                     _ => null,
                 };
-                var usage = received.Status == "Stored" && format is not null &&
-                            (string.IsNullOrEmpty(encoding) || string.Equals(encoding, "identity", StringComparison.OrdinalIgnoreCase))
-                    ? Parse(state.Route.Provider, format, received.Messages)
+                var encodings = response.Headers.GetHeaders("Content-Encoding")?.Select(header => header.Value) ?? [];
+                var usage = received.Status == "Stored" && format is not null
+                    ? ReadHttpUsage(state.Route.Provider, format, received.Messages[0], encodings)
                     : null;
                 Publish(new(state.Harness, state.Route, state.Protocol, response.StatusCode, null, sent, received, usage,
                     state.StartedAtUtc, DateTimeOffset.UtcNow, state.ConsentNumber));
@@ -390,6 +389,24 @@ internal sealed class AiProxyCaptureObserver
     // Retain a bounded count plus one sentinel; negotiation rejects an over-limit list.
     private static string[] ExtensionValues(IEnumerable<Titanium.Web.Proxy.Models.HttpHeader>? headers) =>
         headers?.Take(65).Select(header => header.Value).ToArray() ?? [];
+
+    // Works on the observer's copy. An unreadable body costs only the token counts, never the conversation's record.
+    private ProxyUsageObservation? ReadHttpUsage(string provider, string format, byte[] body, IEnumerable<string> encodings)
+    {
+        if (AiProxyResponseDecoder.Decode(body, encodings, maximumBytes, out byte[] decoded) is { } reason)
+        {
+            return AceOutpostProxyUsageParser.Missing(reason);
+        }
+
+        try
+        {
+            return Parse(provider, format, [decoded]);
+        }
+        catch (DecoderFallbackException)
+        {
+            return AceOutpostProxyUsageParser.Missing(AiProxyResponseDecoder.InvalidEncoding);
+        }
+    }
 
     private static ProxyUsageObservation? Parse(string provider, string format, IReadOnlyList<byte[]> bodies)
     {

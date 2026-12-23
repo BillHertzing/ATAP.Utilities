@@ -77,25 +77,31 @@ namespace ATAP.Utilities.PowerShell.SourceTests
                     using (SslStream tls = new SslStream(plain))
                     {
                         tls.AuthenticateAsServer(certificate);
-                        string head = ReadHead(tls);
-                        int length = 0;
-                        foreach (string line in head.Split("\r\n"))
-                            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) length = int.Parse(line.Substring(15));
-                        byte[] body = new byte[length];
-                        tls.ReadExactly(body);
-                        Requests.Enqueue(new SeenRequest { Connect = connect, Head = head, Body = Encoding.UTF8.GetString(body) });
-                        int total = Encoding.UTF8.GetByteCount(First + Rest);
-                        tls.Write(Encoding.UTF8.GetBytes(Head + "Content-Length: " + total + "\r\n\r\n" + First));
-                        tls.Flush();
-                        if (CutOff) return;
-                        if (!SendRest.IsSet)
+                        // Like a real server, it keeps the connection open, so that a reused one would show.
+                        while (true)
                         {
-                            Task<int> gone = tls.ReadAsync(new byte[1], 0, 1);
-                            Task.Run(() => { try { gone.Wait(); } catch { } GatewayLeft.Set(); });
+                            string head = ReadHead(tls);
+                            int length = 0;
+                            foreach (string line in head.Split("\r\n"))
+                                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) length = int.Parse(line.Substring(15));
+                            byte[] body = new byte[length];
+                            tls.ReadExactly(body);
+                            Requests.Enqueue(new SeenRequest { Connect = connect, Head = head, Body = Encoding.UTF8.GetString(body) });
+                            int total = Encoding.UTF8.GetByteCount(First + Rest);
+                            tls.Write(Encoding.UTF8.GetBytes(Head + "Content-Length: " + total + "\r\n\r\n" + First));
+                            tls.Flush();
+                            if (CutOff) return;
+                            bool watched = !SendRest.IsSet;
+                            if (watched)
+                            {
+                                Task<int> gone = tls.ReadAsync(new byte[1], 0, 1);
+                                Task.Run(() => { try { gone.Wait(); } catch { } GatewayLeft.Set(); });
+                            }
+                            SendRest.Wait(20000);
+                            tls.Write(Encoding.UTF8.GetBytes(Rest));
+                            tls.Flush();
+                            if (watched) return;
                         }
-                        SendRest.Wait(20000);
-                        tls.Write(Encoding.UTF8.GetBytes(Rest));
-                        tls.Flush();
                     }
                 }
                 catch { }
@@ -143,6 +149,7 @@ namespace ATAP.Utilities.PowerShell.SourceTests
 }
 '@
 
+  $script:gatewayType = [ATAP.Utilities.PowerShell.SourceTests.CodexApiGatewayUnderTest]
   $script:key = 'made-up-key-for-unit-tests-only'
   $script:keySha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($script:key)))
 
@@ -452,6 +459,13 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       } finally { $client.Dispose() }
     }
 
+    It 'opens a new connection to OpenAI for every request' {
+      $gateway = New-TestGateway -BindTo $PID
+      1..2 | ForEach-Object { Send-TestRequest $gateway | Should -Match '^HTTP/1\.1 200 ' }
+      $script:upstream.Requests.Count | Should -Be 2
+      $script:upstream.Connects.Count | Should -Be 2
+    }
+
     It 'does not mark an answer that was cut off as complete' {
       $script:upstream.CutOff = $true
       $answer = Send-TestRequest (New-TestGateway -BindTo $PID)
@@ -521,6 +535,70 @@ Describe 'AceOutpostCodexApiGateway' -Tag 'Unit' {
       Get-CallerAnswer $allowed $gateway.LocalPort | Should -BeExactly 'ANSWER:'
       $gateway.Refusals['CallerRefused'] | Should -Be 1
       $script:upstream.Connects.Count | Should -Be 0
+    }
+
+    # Another loopback address can use the same two port numbers at the same time.
+    It 'compares both addresses, not only the ports, when it looks up the caller' {
+      $find = $script:gatewayType.GetMethod('FindOwner', [System.Reflection.BindingFlags]'NonPublic, Static')
+      $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+      $client = [System.Net.Sockets.TcpClient]::new([System.Net.Sockets.AddressFamily]::InterNetwork)
+      try {
+        $listener.Start()
+        $client.Connect($listener.LocalEndpoint)
+        $caller = $client.Client.LocalEndPoint
+        $server = $client.Client.RemoteEndPoint
+        $other = [System.Net.IPAddress]::Parse('127.0.0.2')
+        $find.Invoke($null, @($caller, $server)) | Should -Be $PID
+        $find.Invoke($null, @([System.Net.IPEndPoint]::new($other, $caller.Port), $server)) | Should -Be 0
+        $find.Invoke($null, @($caller, [System.Net.IPEndPoint]::new($other, $server.Port))) | Should -Be 0
+      } finally { $client.Dispose(); $listener.Stop() }
+    }
+
+    # Windows keeps naming the process that opened a connection, also after that process has ended and
+    # another one holds the connection. The bound process hands its connection to this test, then ends.
+    It 'refuses a connection that outlives the bound process' {
+      $instance = [System.Reflection.BindingFlags]'NonPublic, Instance'
+      $handOver = Join-Path $TestDrive 'hand-over.ps1'
+      Set-Content -LiteralPath $handOver -Value @'
+param([int]$Port, [int]$To, [string]$Out)
+$socket = [System.Net.Sockets.Socket]::new('InterNetwork', 'Stream', 'Tcp')
+$socket.Connect([System.Net.IPAddress]::Loopback, $Port)
+$info = $socket.DuplicateAndClose($To)
+[System.IO.File]::WriteAllText("$Out.part", "$([int]$info.Options) $([Convert]::ToBase64String($info.ProtocolInformation))")
+[System.IO.File]::Move("$Out.part", $Out)
+Start-Sleep -Seconds 60
+'@
+      $out = Join-Path $TestDrive 'hand-over.txt'
+      $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+      $held = $accepted = $null
+      try {
+        $listener.Start()
+        $process = Start-Process -FilePath $script:pwshPath -WindowStyle Hidden -PassThru -ArgumentList @(
+          '-NoLogo', '-NonInteractive', '-File', "`"$handOver`"", $listener.LocalEndpoint.Port, $PID, "`"$out`"")
+        $script:processes.Add($process)
+        Wait-Until { Test-Path -LiteralPath $out } 45 | Should -BeTrue
+        $options, $protocol = [System.IO.File]::ReadAllText($out) -split ' '
+        $info = [System.Net.Sockets.SocketInformation]::new()
+        $info.Options = [int]$options
+        $info.ProtocolInformation = [Convert]::FromBase64String($protocol)
+        $held = [System.Net.Sockets.Socket]::new($info)
+        $accepted = $listener.AcceptTcpClient()
+
+        # The process is set directly, because the exit watcher would close a bound gateway first.
+        $gateway = New-TestGateway
+        $script:gatewayType.GetField('allowedProcess', $instance).SetValue($gateway, [System.Diagnostics.Process]::GetProcessById($process.Id))
+        $isAllowed = $script:gatewayType.GetMethod('IsAllowedCaller', $instance)
+        $isAllowed.Invoke($gateway, @($accepted)) | Should -BeTrue
+        $process.Kill()
+        $process.WaitForExit()
+        $find = $script:gatewayType.GetMethod('FindOwner', [System.Reflection.BindingFlags]'NonPublic, Static')
+        $find.Invoke($null, @($accepted.Client.RemoteEndPoint, $accepted.Client.LocalEndPoint)) | Should -Be $process.Id -Because 'otherwise this test proves nothing'
+        $isAllowed.Invoke($gateway, @($accepted)) | Should -BeFalse
+      } finally {
+        if ($null -ne $held) { $held.Dispose() }
+        if ($null -ne $accepted) { $accepted.Dispose() }
+        $listener.Stop()
+      }
     }
 
     It 'refuses the process of a second session, and the reverse' {

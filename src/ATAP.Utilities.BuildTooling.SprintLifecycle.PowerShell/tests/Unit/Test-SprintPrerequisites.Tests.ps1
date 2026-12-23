@@ -385,6 +385,62 @@ Describe 'Test-SprintPrerequisites' -Tag 'Unit', 'PromotedModuleHostSensitive' {
       $source | Should -Match 'CommonCIForBitwardenReadOnly'
     }
   }
+  Context 'BWS access token cleanup' {
+    BeforeAll {
+      $script:priorToken = [Environment]::GetEnvironmentVariable('BWS_ACCESS_TOKEN', 'Process')
+
+      Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell -CommandName Get-BWSAccessToken -MockWith {
+        [pscredential]::new('bws', (ConvertTo-SecureString 'fake-token-for-test' -AsPlainText -Force))
+      }
+      Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell -CommandName bws -MockWith {
+        $global:LASTEXITCODE = 0
+      }
+
+      # Runs the preflight from inside the module, which is how Invoke-SprintEndLifecycle
+      # calls it, so the caller's preference variables are inherited.
+      function Invoke-PreflightInModule {
+        param([bool]$DryRun)
+        InModuleScope ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell -Parameters @{ DryRun = $DryRun } {
+          param($DryRun)
+          $WhatIfPreference = $DryRun
+          Test-SprintPrerequisites -RequiredRepoWorktrees @() -ProGetBaseUrl '' -BuildMasterBaseUrl '' -SkipSqlServerInstanceCheck
+        }
+      }
+    }
+    BeforeEach {
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
+    }
+    AfterAll {
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', ($script:priorToken ?? [NullString]::Value), 'Process')
+    }
+
+    # Assertions test for presence only, so a failure message never prints a token.
+    It 'removes the token it set (WhatIf: <DryRun>)' -ForEach @(@{ DryRun = $false }, @{ DryRun = $true }) {
+      $r = Invoke-PreflightInModule -DryRun $DryRun
+
+      $r.Checks.Bitwarden.TokenPresent | Should -BeTrue
+      Test-Path Env:BWS_ACCESS_TOKEN | Should -BeFalse
+    }
+
+    It 'removes the token it set when bws fails under WhatIf' {
+      Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell -CommandName bws -MockWith { throw 'bws failed' }
+
+      $r = Invoke-PreflightInModule -DryRun $true
+
+      $r.Checks.Bitwarden.Ok | Should -BeFalse
+      Test-Path Env:BWS_ACCESS_TOKEN | Should -BeFalse
+    }
+
+    It 'keeps a token the caller had already set (WhatIf: <DryRun>)' -ForEach @(@{ DryRun = $false }, @{ DryRun = $true }) {
+      $env:BWS_ACCESS_TOKEN = 'caller-token-for-test'
+
+      $null = Invoke-PreflightInModule -DryRun $DryRun
+
+      ($env:BWS_ACCESS_TOKEN -ceq 'caller-token-for-test') | Should -BeTrue
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell -CommandName Get-BWSAccessToken -Times 0 -Exactly -Scope It
+    }
+  }
+
   Context '-ThrowOnFailure switch' {
     It 'Throws with the expected FullyQualifiedErrorId when a check fails' {
       try {

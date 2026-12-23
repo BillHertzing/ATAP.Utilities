@@ -259,7 +259,8 @@ function Test-SprintPrerequisites {
     } catch {
       $bwDetail = "bws CLI not found or invocation failed: $($_.Exception.Message)"
     } finally {
-      if ($bwsTokenWasSetHere) { Remove-Item Env:BWS_ACCESS_TOKEN -ErrorAction SilentlyContinue }
+      # A .NET call, because Remove-Item obeys the -WhatIf of a dry run and would leave the token behind.
+      if ($bwsTokenWasSetHere) { [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process') }
     }
     $checks['Bitwarden'] = [PSCustomObject]@{
       Ok           = $bwOk

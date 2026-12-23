@@ -154,6 +154,7 @@ if ($env:STANDIN_CHILD) { Set-Content -LiteralPath $out -Value (Send-Model $env:
 $record = [ordered]@{ Arguments = @($args); Names = @(Get-ChildItem Env: | ForEach-Object Name); Base = $base; Answers = @(); Connects = [ordered]@{} }
 $record.SecretInEnvironment = @(Get-ChildItem Env: | Where-Object { $_.Value -match 'made-up-openai-key|test-secret|made-up-vault-token' }).Count
 if ($env:STANDIN_MODE -ne 'NoModelRequest') { foreach ($n in 1..2) { $record.Answers += Send-Model $base } }
+if ($env:STANDIN_BODY) { $body = $env:STANDIN_BODY; $record.Answers += Send-Model $base }
 if ($env:STANDIN_MODE -eq 'RefusedTool') { $body = '{"model":"model-a","store":false,"stream":true,"input":[],"tools":[{"type":"web_search"}]}'; $record.Answers += Send-Model $base }
 foreach ($address in 'chatgpt.com', 'ab.chatgpt.com', 'api.openai.com', 'eu.api.openai.com', 'auth.openai.com', 'api.github.com', 'raw.githubusercontent.com', 'example.test') {
   $client = [System.Net.Sockets.TcpClient]::new('127.0.0.1', ([uri]$env:HTTPS_PROXY).Port)
@@ -284,6 +285,28 @@ Describe 'Start-AceOutpostMeteredHarness -ApiCredits' -Tag 'Unit' {
       $api.RefusedValues['ToolRefused: web_search'] | Should -Be 1
       $api.DroppedHeaders.Keys | Should -Contain 'X-Made-Up'
       $api | ConvertTo-Json -Depth 5 | Should -Not -Match 'made-up-value'
+    }
+
+    It 'lets the binding file decide the <Label>' -ForEach @(
+      @{ Label = 'models'; Field = 'allowedModels'; Refusal = 'ModelRefused: model-a'
+        Yes = '{"model":"model-b","store":false,"input":[]}'; No = '{"model":"model-a","store":false,"input":[]}' }
+      @{ Label = 'tiers'; Field = 'allowedServiceTiers'; Refusal = 'ServiceTierRefused: priority'
+        Yes = '{"model":"model-a","store":false,"input":[],"service_tier":"flex"}'; No = '{"model":"model-a","store":false,"input":[],"service_tier":"priority"}' }
+      @{ Label = 'paid tools'; Field = 'allowedHostedTools'; Refusal = 'ToolRefused: image_generation'
+        Yes = '{"model":"model-a","store":false,"input":[],"tools":[{"type":"web_search"}]}'; No = '{"model":"model-a","store":false,"input":[],"tools":[{"type":"image_generation"}]}' }
+    ) {
+      $allowed = @{ allowedModels = @('model-b'); allowedServiceTiers = @('default', 'flex'); allowedHostedTools = @('web_search') }
+      $script:bindingPath = New-TestBinding @{ $Field = $allowed[$Field] }
+      try {
+        $env:STANDIN_BODY = $Yes
+        $api = (Invoke-TestSession -Mode NoModelRequest).CodexApi
+        $api.ForwardedRequestCount, $api.RefusedRequestCount | Should -Be @(1, 0)
+        $env:STANDIN_BODY = $No
+        $api = (Invoke-TestSession -Mode NoModelRequest).CodexApi
+        $api.ForwardedRequestCount, $api.RefusedRequestCount | Should -Be @(0, 1)
+        $api.RefusedValues.Keys | Should -BeExactly $Refusal
+        $script:standIn.Requests.Count | Should -Be 1
+      } finally { $env:STANDIN_BODY = $null }
     }
 
     It 'does not call a session metered when no request used the gateway' {
@@ -444,6 +467,12 @@ function Resolve-AceOutpostCodexApiBinding { 'x' }
 try { Start-AceOutpostMeteredHarness -Client Codex -ApiCredits -CredentialBridge -Environment QA -Confirm:$false } catch { "ERROR $_" }
 '@
     (& $script:pwshPath -NonInteractive -File $script $script:unit) -join '' | Should -BeLike '*older proxy credential bridge*new PowerShell process*'
+  }
+
+  It 'still reads -a as ArgumentList' {
+    $command = Get-Command Start-AceOutpostMeteredHarness
+    $command.ResolveParameter('a').Name | Should -BeExactly 'ArgumentList'
+    $command.ResolveParameter('ApiCredits').Name | Should -BeExactly 'ApiCredits'
   }
 
   It 'changes nothing in a subscription session' {

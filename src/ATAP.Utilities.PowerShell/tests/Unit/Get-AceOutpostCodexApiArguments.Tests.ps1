@@ -32,7 +32,7 @@ Describe 'Get-AceOutpostCodexApiArguments' -Tag 'Unit' {
   It 'refuses <Argument>' -ForEach (@(
       '-c', '-cmodel_provider="openai"', '--config', '--config=x=1', '-p', '-papikey', '--profile', '--profile=apikey', '--oss', '--local-provider=ollama',
       '--remote', '--remote=ws://x', '--remote-auth-token-env=X', '--enable', '--enable=fast_mode', '--disable=x', '--search', '--approve-for-me',
-      '--not-so-yolo', '--cloud', '--cloud-env=x', '-C', '-CD:\x', '--cd', '--cd=D:\x', '--no-daemon',
+      '--not-so-yolo', '--cloud', '--cloud-env=x', '-C', '-CD:\x', '--cd', '--cd=D:\x', '--worktree', '--no-daemon',
       'resume', 'fork', 'review', 'e', 'app-server', 'remote-control', 'login', 'logout', 'queue', 'features', 'exec') | ForEach-Object { @{ Argument = $_ } }) {
     { Get-TestArguments @('-m', 'model-a', $Argument) } | Should -Throw '*API-credit session cannot use*'
     { Get-TestArguments @('exec', $Argument) } | Should -Throw '*API-credit session cannot use*'

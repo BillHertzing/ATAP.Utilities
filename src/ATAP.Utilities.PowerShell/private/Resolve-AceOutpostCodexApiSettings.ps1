@@ -10,8 +10,14 @@ function Resolve-AceOutpostCodexApiSettings {
     refused when it names our provider, selects a profile, or has a permissions section, which can turn
     on Codex's own network proxy. A requirements.toml ranks above the command line and is always
     refused. The files are searched as text, not read as TOML, so a harmless file can be refused.
+
+    An agent role can choose another model and service tier, but not another provider or profile
+    (core/src/agent/role.rs of Codex 0.179.0). A role file that sets one of the two is refused. Roles
+    are read from the agents folder beside each configuration file; one that is declared with a path of
+    its own is refused.
   .PARAMETER WorkingDirectory
-    The session's folder. Codex also reads .codex\config.toml there and in every parent folder.
+    The session's folder. Codex also reads .codex\config.toml there and in every parent folder. It may
+    not be a link or lie below one, because the real folder has other parents.
   .OUTPUTS
     PSCustomObject with HarnessSha256 and ContextWindow: 272,000 tokens, or less when a file says so.
   #>
@@ -50,6 +56,8 @@ function Resolve-AceOutpostCodexApiSettings {
     $files.Add((Join-Path $SystemDirectory 'config.toml'))
     $files.Add((Join-Path $CodexHome 'config.toml'))
     for ($folder = [System.IO.DirectoryInfo]::new($WorkingDirectory); $null -ne $folder; $folder = $folder.Parent) {
+      # Not the ReparsePoint attribute: every Dropbox folder has it.
+      if ($folder.LinkTarget) { throw "The folder '$($folder.FullName)' is a link. Start the API-credit session in the real folder." }
       $files.Add((Join-Path $folder.FullName '.codex\config.toml'))
     }
 
@@ -61,6 +69,7 @@ function Resolve-AceOutpostCodexApiSettings {
       $found = if ($text -match 'atap-metered-api') { 'the provider atap-metered-api' }
       elseif ($text -match '(?m)^\s*["'']?profile["'']?\s*=') { 'a profile' }
       elseif ($text -match '(?m)^\s*\[?\s*["'']?permissions["'']?\s*[.\]=]') { 'a permissions section' }
+      elseif ($text -match '(?m)^[^#\r\n]*\bconfig_file["'']?\s*=') { 'an agent role with its own config_file' }
       if ($found) { throw "The Codex configuration '$file' contains $found. An API-credit session cannot start with it." }
 
       foreach ($match in [regex]::Matches($text, '(?m)^[^#\r\n]*\bmodel_context_window["'']?\s*=\s*(?<Value>[^\s#,}]*)')) {
@@ -69,6 +78,16 @@ function Resolve-AceOutpostCodexApiSettings {
           throw "The Codex configuration '$file' has a model_context_window that is not a plain number."
         }
         $contextWindow = [Math]::Min($contextWindow, $value)
+      }
+    }
+
+    foreach ($file in $files | Select-Object -Unique) {
+      $roleFolder = Join-Path (Split-Path -Path $file) 'agents'
+      if (-not (Test-Path -LiteralPath $roleFolder)) { continue }
+      foreach ($role in Get-ChildItem -LiteralPath $roleFolder -Filter '*.toml' -File -Recurse -Force -FollowSymlink -ErrorAction Stop) {
+        if ([System.IO.File]::ReadAllText($role.FullName) -match '(?m)^\s*["'']?(model|service_tier)["'']?\s*=') {
+          throw "The Codex agent role '$($role.FullName)' sets '$($Matches[1])'. An API-credit session cannot start with it."
+        }
       }
     }
 

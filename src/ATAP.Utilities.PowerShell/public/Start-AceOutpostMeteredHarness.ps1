@@ -259,7 +259,9 @@ function Start-AceOutpostMeteredHarness {
     # foregrounds the metered window, so the activation is routed back into the meter.
     [switch]$GuardPackagedAppReactivation,
 
+    # The alias keeps -a from being ambiguous with ApiCredits.
     [Parameter(ValueFromRemainingArguments)]
+    [Alias('a')]
     [string[]]$ArgumentList = @()
   )
 

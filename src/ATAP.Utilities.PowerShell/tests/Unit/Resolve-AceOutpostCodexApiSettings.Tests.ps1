@@ -60,6 +60,47 @@ Describe 'Resolve-AceOutpostCodexApiSettings' -Tag 'Unit' {
     (Resolve-AceOutpostCodexApiSettings @check).ContextWindow | Should -Be 272000
   }
 
+  It 'refuses an agent role that sets <Text>, in the <Place> folder' -ForEach @(
+    @{ Place = 'User'; Text = 'model = "secret-looking"' }, @{ Place = 'System'; Text = 'service_tier="secret-looking"' }
+    @{ Place = 'Folder'; Text = '"model" = "secret-looking"' }, @{ Place = 'Parent'; Text = "  'service_tier' = 'secret-looking'" }
+  ) {
+    # Codex reads the folders below agents too, also where there is no config.toml.
+    $role = New-Item -ItemType File -Force -Path (Join-Path (Split-Path $places[$Place]) 'agents\team\role.toml')
+    Set-Content -LiteralPath $role -Value "name = `"r`"`ndescription = `"d`"`n$Text"
+    $message = try { Resolve-AceOutpostCodexApiSettings @check } catch { "$_" }
+    $message | Should -BeLike '*role.toml* sets *cannot start with it*'
+    $message | Should -Not -Match 'secret-looking'
+  }
+
+  It 'refuses an agent role that is declared with its own file: <_>' -ForEach "[agents.x]`nconfig_file = `"D:/elsewhere/x.toml`"", 'agents = { x = { "config_file" = "x.toml" } }' {
+    Set-Content -LiteralPath $places.User -Value $_
+    { Resolve-AceOutpostCodexApiSettings @check } | Should -Throw '*an agent role with its own config_file*'
+  }
+
+  It 'accepts an agent role that does not choose a model or tier' {
+    $role = New-Item -ItemType File -Force -Path (Join-Path (Split-Path $places.User) 'agents\role.toml')
+    Set-Content -LiteralPath $role -Value "name = `"r`"`n# model = `"x`"`nmodel_reasoning_effort = `"low`"`nsandbox_mode = `"read-only`"`ndeveloper_instructions = `"use the model = x`""
+    Set-Content -LiteralPath $places.User -Value "[agents]`nmax_depth = 1`n[agents.x]`ndescription = `"d`""
+    { Resolve-AceOutpostCodexApiSettings @check } | Should -Not -Throw
+  }
+
+  It 'refuses a <Type> as the working folder, and a folder below it' -ForEach @(@{ Type = 'Junction' }, @{ Type = 'SymbolicLink' }) {
+    $link = New-Item -ItemType $Type -Path (Join-Path $script:base "link-$Type") -Target (Join-Path $script:base 'work')
+    foreach ($folder in $link.FullName, (Join-Path $link.FullName 'inner')) {
+      $check.WorkingDirectory = $folder
+      { Resolve-AceOutpostCodexApiSettings @check } | Should -Throw "*'$($link.FullName)' is a link*"
+    }
+  }
+
+  It 'accepts a cloud folder, which has a reparse point but is not a link' {
+    # This repository lies in Dropbox on the development computers. Elsewhere there is no such folder.
+    $folder = [System.IO.DirectoryInfo]::new($PSScriptRoot)
+    while ($folder -and -not ($folder.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $folder = $folder.Parent }
+    if (-not $folder) { Set-ItResult -Skipped -Because 'the repository is not in a cloud folder'; return }
+    $check.WorkingDirectory = $PSScriptRoot
+    (Resolve-AceOutpostCodexApiSettings @check).ContextWindow | Should -BeLessOrEqual 272000
+  }
+
   It 'lowers the context window but never raises it: <Values> gives <Expected>' -ForEach @(
     @{ Values = '100_000'; Expected = 100000 }, @{ Values = '872000'; Expected = 272000 }, @{ Values = '150000 # note', '90000'; Expected = 90000 }
   ) {

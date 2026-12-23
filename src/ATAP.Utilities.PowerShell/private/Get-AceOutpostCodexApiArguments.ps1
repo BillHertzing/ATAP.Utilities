@@ -39,7 +39,7 @@ function Get-AceOutpostCodexApiArguments {
       'remote-control', 'app', 'completion', 'update', 'doctor', 'sandbox', 'debug', 'execpolicy', 'resume', 'queue', 'archive', 'delete',
       'migrate-rollouts', 'migrate-nfs-db', 'unarchive', 'fork', 'responses-api-proxy', 'exec-server', 'features'
     $refusedOptions = '\A(-[cpC]|--(config|profile|oss|local-provider|remote|remote-auth-token-env|enable|disable|search|' +
-      'approve-for-me|not-so-yolo|cloud|cloud-[a-z-]+|cd|no-daemon)(=|\z))'
+      'approve-for-me|not-so-yolo|cloud|cloud-[a-z-]+|cd|worktree|no-daemon)(=|\z))'
   }
 
   process {

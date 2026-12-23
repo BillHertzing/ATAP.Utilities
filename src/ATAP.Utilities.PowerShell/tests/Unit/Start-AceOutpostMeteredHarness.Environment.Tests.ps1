@@ -227,17 +227,29 @@ Describe 'Start-AceOutpostMeteredHarness environment selection' -Tag 'Unit' {
       $startInfo.Environment['OTHER_FIXTURE'] | Should -BeExactly 'retained'
     }
 
-    It 'injects exactly the selected synthetic provider key into only the child block' {
+    It 'cannot be given a key' {
+      (Get-Command Set-AceOutpostCodexProviderEnvironment).Parameters.Keys | Should -Not -Contain 'ProviderApiKey'
+    }
+
+    It 'leaves Bitwarden and Codex names alone in a subscription session' {
       $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
       $startInfo.Environment.Clear()
-      $startInfo.Environment['openai_api_key'] = 'fixture-inherited'
-      $startInfo.Environment['CODEX_API_KEY'] = 'fixture-inherited'
-      $startInfo.Environment['OTHER_FIXTURE'] = 'retained'
-      Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo -ProviderApiKey 'fixture-selected-api-sentinel'
-      $startInfo.Environment['OPENAI_API_KEY'] | Should -BeExactly 'fixture-selected-api-sentinel'
-      @($startInfo.Environment.Keys | Where-Object { $_ -in 'OPENAI_API_KEY','CODEX_API_KEY' }).Count | Should -Be 1
-      @($startInfo.Environment.Values | Where-Object { $_ -eq 'fixture-inherited' }).Count | Should -Be 0
-      $startInfo.Environment['OTHER_FIXTURE'] | Should -BeExactly 'retained'
+      foreach ($name in 'BWS_ACCESS_TOKEN', 'BW_SESSION', 'CODEX_HOME', 'OPENAI_BASE_URL') { $startInfo.Environment[$name] = 'fixture' }
+      Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo | Should -BeNullOrEmpty
+      $startInfo.Environment.Count | Should -Be 4
+    }
+
+    It 'removes secret-store, account and address names for API credits, and returns only the names' {
+      $removed = 'OPENAI_API_KEY', 'CODEX_API_KEY', 'openai_organization', 'OPENAI_ORG_ID', 'OPENAI_PROJECT', 'OPENAI_BASE_URL', 'OPENAI_NAME_OF_TOMORROW',
+        'AZURE_OPENAI_API_KEY', 'CHATGPT_BASE_URL', 'CODEX_ACCESS_TOKEN', '_CODEX_INTERNAL', 'BWS_ACCESS_TOKEN', 'bw_session', 'BW_PASSWORD'
+      $kept = 'CODEX_HOME', 'PATH', 'SSL_CERT_FILE', 'HTTPS_PROXY', 'NO_PROXY', 'BWANA', 'MY_OPENAI_NOTE'
+      $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+      $startInfo.Environment.Clear()
+      foreach ($name in $removed + $kept) { $startInfo.Environment[$name] = 'fixture-value' }
+      $result = @(Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo -ApiCredits)
+      $result | Sort-Object | Should -Be ($removed | Sort-Object)
+      $startInfo.Environment.Keys | Sort-Object | Should -Be ($kept | Sort-Object)
+      $result -join ',' | Should -Not -Match 'fixture-value'
     }
   }
 }

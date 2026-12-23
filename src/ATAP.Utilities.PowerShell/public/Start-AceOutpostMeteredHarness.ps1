@@ -347,19 +347,6 @@ function Start-AceOutpostMeteredHarness {
     }
     $preflightTimeoutMilliseconds = 2000
 
-    # API-key mode is for the Codex console harness only. The packaged desktop paths and the
-    # Claude clients have no provider that reads OPENAI_API_KEY, so binding it there is a
-    # caller error rather than something to ignore silently.
-    $useProviderApiKey = $PSBoundParameters.ContainsKey('ProviderApiKeySecretName')
-    if ($useProviderApiKey) {
-      if ($Client -ne 'Codex') {
-        throw "ProviderApiKeySecretName is supported only for the Codex client, not '$Client'."
-      }
-      if ($ChromiumProxyBridge -or -not [string]::IsNullOrWhiteSpace($PackagedAppUserModelId)) {
-        throw 'ProviderApiKeySecretName is for the Codex console harness; packaged desktop launches cannot use it.'
-      }
-    }
-
     if ($ChromiumProxyBridge -and $LaunchMode -ne 'Wait') {
       throw 'ChromiumProxyBridge requires LaunchMode Wait so the private bridge remains available for the desktop process lifetime.'
     }
@@ -472,8 +459,7 @@ function Start-AceOutpostMeteredHarness {
   }
 
   process {
-    $credential = $username = $secret = $proxyUrl = $providerApiKey = $null
-    $providerApiKeyInjected = $false
+    $credential = $username = $secret = $proxyUrl = $null
     $process = $bridge = $reactivationGuard = $null
     $rootCertificate = $rootChain = $null
 
@@ -570,23 +556,6 @@ function Start-AceOutpostMeteredHarness {
         throw "The proxy credential resolved from '$CredentialSecretName' is not a valid username:secret pair."
       }
 
-      # Optional provider API key (Codex API-key mode). Resolved after the proxy credential and
-      # before CreateProcess; fails closed, never falls back to the subscription, and no part of
-      # the value (including its length) appears in a message.
-      if ($useProviderApiKey) {
-        try {
-          $providerApiKey = Get-SecretATAP -SecretName $ProviderApiKeySecretName -ErrorAction Stop
-        } catch {
-          throw "The provider API key SecretName '$ProviderApiKeySecretName' could not be resolved. Refusing to start the Codex harness in API-key mode."
-        }
-        if ($providerApiKey -is [securestring]) {
-          $providerApiKey = [System.Net.NetworkCredential]::new('', $providerApiKey).Password
-        }
-        if ([string]::IsNullOrWhiteSpace([string]$providerApiKey)) {
-          throw "The provider API key SecretName '$ProviderApiKeySecretName' did not resolve to a value. Refusing to start the Codex harness in API-key mode."
-        }
-      }
-
       if ($CredentialBridge -or $ChromiumProxyBridge) {
         # The child never receives userinfo. The real endpoint is set once the bridge listens.
         $proxyUrl = $null
@@ -642,16 +611,9 @@ function Start-AceOutpostMeteredHarness {
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Removed inherited NODE_TLS_REJECT_UNAUTHORIZED from the child environment block.'
       }
 
-      # Codex authentication mode. Both inherited API-key names are removed first, so a key in
-      # the calling process can never turn a subscription launch into an API launch, and an
-      # API launch carries exactly the key resolved from ProviderApiKeySecretName.
+      # A key in the calling process can never turn a subscription launch into a paid one.
       if ($Client -eq 'Codex') {
-        Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo -ProviderApiKey $providerApiKey
-        if ($useProviderApiKey) {
-          $providerApiKeyInjected = $true
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Set OPENAI_API_KEY in the child environment block from SecretName '$ProviderApiKeySecretName'."
-        }
-        $providerApiKey = $null
+        Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo
       }
       if ($RequireCredentialFreeDesktop -and $Client -eq 'ClaudeDesktop') {
         # The strict Desktop route uses native sign-in, with no ambient provider API credentials.
@@ -873,8 +835,8 @@ function Start-AceOutpostMeteredHarness {
         ReactivationGuardTerminatedCount = $reactivationGuardTerminatedCount
         TrustVariable           = $clientSetting.TrustVariable
         CredentialSecretName    = $CredentialSecretName
-        ProviderApiKeySecretName = if ($useProviderApiKey) { $ProviderApiKeySecretName } else { $null }
-        ProviderApiKeyInjected  = $providerApiKeyInjected
+        ProviderApiKeySecretName = $null
+        ProviderApiKeyInjected  = $false
         ComposedVariableNames   = @($composed.Keys)
         ArgumentCount           = @($ArgumentList).Count
         StandardOutput          = $standardOutput
@@ -886,7 +848,7 @@ function Start-AceOutpostMeteredHarness {
     } finally {
       # Scrub the credential and every derivative from this process. The composed values live
       # on in the child's block only, which is the entire point of the design.
-      $credential = $username = $secret = $proxyUrl = $providerApiKey = $null
+      $credential = $username = $secret = $proxyUrl = $null
       $rootCertificateSha256 = $rootCertificateThumbprint = $null
       $composed = $null
       $startInfo = $null

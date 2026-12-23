@@ -93,28 +93,32 @@ foreach ($n in $names) { $captured[$n] = [Environment]::GetEnvironmentVariable($
   # (unbindable, "access forbidden"), and 50055 - the AceOutpost default - was observed in
   # use. A hard-coded test port in the ValidateRange(50000,50099) window is therefore not
   # portable across hosts, and must never collide with the real listener.
-  $script:freePorts = @()
   # 50000-50019 belongs to the AIProxy admission tests (agreed split, 2026-11-28); launch tests use 50020-50099.
-  for ($candidate = 50020; $candidate -le 50099 -and $script:freePorts.Count -lt 2; $candidate++) {
+  # Both ports stay taken until AfterAll, so that a test run beside this one cannot use them. The dead
+  # port is bound but does not listen: connections to it fail, and nobody else can listen there.
+  $script:listener = $script:deadSocket = $null
+  for ($candidate = 50020; $candidate -le 50099 -and $null -eq $script:deadSocket; $candidate++) {
     try {
-      $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
-      $attempt.Start()
-      $attempt.Stop()
-      $script:freePorts += $candidate
+      if ($null -eq $script:listener) {
+        $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+        $attempt.Start()
+        $script:listener = $attempt
+        $script:proxyPort = $candidate
+      } else {
+        $attempt = [System.Net.Sockets.Socket]::new('InterNetwork', 'Stream', 'Tcp')
+        $attempt.ExclusiveAddressUse = $true
+        $attempt.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, $candidate))
+        $script:deadSocket = $attempt
+        $script:deadPort = $candidate
+      }
     } catch {
       # In use, or inside an OS port-exclusion range. Try the next candidate.
+      $attempt.Dispose()
     }
   }
-  if ($script:freePorts.Count -lt 2) {
+  if ($null -eq $script:deadSocket) {
     throw 'Fewer than two bindable loopback ports in 50020-50099; this suite needs one listening and one dead.'
   }
-
-  $script:proxyPort = $script:freePorts[0]
-  $script:listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $script:proxyPort)
-  $script:listener.Start()
-
-  # A port in the validated range that is deliberately NOT listening.
-  $script:deadPort = $script:freePorts[1]
 
   function Invoke-ProbeLaunch {
     param(
@@ -247,6 +251,7 @@ class MarkerProbe {
 
 AfterAll {
   if ($null -ne $script:listener) { $script:listener.Stop() }
+  if ($null -ne $script:deadSocket) { $script:deadSocket.Dispose() }
   if ($null -ne $script:testRootCertificate) { $script:testRootCertificate.Dispose() }
   if ($null -ne $script:testRootKey) { $script:testRootKey.Dispose() }
   Remove-Item -LiteralPath Function:\Get-SecretATAP -ErrorAction SilentlyContinue

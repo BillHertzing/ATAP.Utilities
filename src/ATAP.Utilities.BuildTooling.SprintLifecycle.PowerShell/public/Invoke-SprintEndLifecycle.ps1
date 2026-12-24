@@ -141,6 +141,12 @@ function Invoke-SprintEndLifecycle {
   .OUTPUTS
   PSCustomObject containing compact phase results.
 
+  .PARAMETER RetainedGeneratedArtifacts
+  Keeps the sprint _generated folders and worktrees. Requires
+  -GeneratedArtifactArchive and a passing GeneratedArtifacts gate, and cannot be
+  used with -ClearGeneratedArtifacts. A -WhatIf run reports in
+  Phases.FinalBoundary what the final check will say about _generated.
+
   .EXAMPLE
   Invoke-SprintEndLifecycle -GitRoot C:\Repos -PlanningRoot C:\Repos\_Planning-wt-20-Sprint-0010-work-items `
     -SharedVSCodeWorktreePath C:\Repos\SharedVSCode-wt-48-Sprint-0010-work-items -WorktreePaths $paths -WhatIf
@@ -244,6 +250,9 @@ function Invoke-SprintEndLifecycle {
     [switch]$TestFreshShell,
 
     [Parameter()]
+    [switch]$RetainedGeneratedArtifacts,
+
+    [Parameter()]
     [switch]$ThrowOnFailure,
 
     [Parameter()]
@@ -262,6 +271,16 @@ function Invoke-SprintEndLifecycle {
           throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
         }
       }
+    }
+    if ($RetainedGeneratedArtifacts) {
+      if ($ClearGeneratedArtifacts) { throw '-RetainedGeneratedArtifacts cannot be used together with -ClearGeneratedArtifacts.' }
+      if ([string]::IsNullOrWhiteSpace($GeneratedArtifactArchive)) { throw '-RetainedGeneratedArtifacts requires -GeneratedArtifactArchive.' }
+    }
+    # The choice is not remembered between runs: a later handoff without either
+    # switch would remove worktrees whose _generated folders were copied to keep.
+    if ($WriteHandoff -and -not [string]::IsNullOrWhiteSpace($GeneratedArtifactArchive) -and
+        -not $RetainedGeneratedArtifacts -and -not $ClearGeneratedArtifacts) {
+      throw '-WriteHandoff with -GeneratedArtifactArchive requires -RetainedGeneratedArtifacts or -ClearGeneratedArtifacts.'
     }
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
@@ -316,8 +335,8 @@ function Invoke-SprintEndLifecycle {
         IsPlanningWorktree       = [StringComparer]::OrdinalIgnoreCase.Equals($worktreePath, $planningRootFull)
         PullRequestClosePlanned  = [bool]($CreatePullRequests -or $MergePullRequests)
         PullRequestMergePlanned  = [bool]$MergePullRequests
-        BranchDeletePlanned      = [bool]$WriteHandoff
-        WorktreeRemovalPlanned   = [bool]$WriteHandoff
+        BranchDeletePlanned      = [bool]($WriteHandoff -and -not $RetainedGeneratedArtifacts)
+        WorktreeRemovalPlanned   = [bool]($WriteHandoff -and -not $RetainedGeneratedArtifacts)
       }
     }
     $phases.ClosePlan = @($closePlan)
@@ -412,6 +431,29 @@ function Invoke-SprintEndLifecycle {
       } else {
         $phases.RetrospectiveNotebook.Message = "Closing sprint retrospective notebook found: $notebookName"
       }
+    }
+
+    # Built here: inside the script block $PSBoundParameters would be the block's own.
+    $generatedParameters = @{ WorktreePaths = $worktreeFullPaths; PlanningRoot = $planningRootFull }
+    if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $generatedParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
+    if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $generatedParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
+    $runGeneratedArtifactGate = {
+      try {
+        if (-not (Get-Command -Name 'Get-SprintGeneratedArtifactState' -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot '../private/Get-SprintGeneratedArtifactState.ps1')
+        }
+        $phases.GeneratedArtifacts = Get-SprintGeneratedArtifactState @generatedParameters
+        if (-not $phases.GeneratedArtifacts.Ok) { [void]$failures.Add('GeneratedArtifacts') }
+      } catch {
+        $phases.GeneratedArtifacts = [PSCustomObject]@{ Ok = $false; Failures = @($_.Exception.Message) }
+        [void]$failures.Add('GeneratedArtifacts')
+      }
+    }
+    # With retention, check the copy before the boundary reset: the reset rewrites
+    # its own receipt under _generated. Nothing is deleted, so the earlier result
+    # stands for this run.
+    if ($failures.Count -eq 0 -and $RetainedGeneratedArtifacts) {
+      . $runGeneratedArtifactGate
     }
 
     if ($failures.Count -eq 0 -and $ApplyBoundary) {
@@ -521,23 +563,11 @@ function Invoke-SprintEndLifecycle {
     # branch, and cited evidence must be relocated before it can be cleared.
     # This read-only gate guards every close effect, including dry runs.
     $closeEffectRequested = [bool]($ClearGeneratedArtifacts -or $CreatePullRequests -or $MergePullRequests -or
-      $WriteHandoff -or $CleanupInfrastructure)
-    $phases.GeneratedArtifacts = $null
-    if ($failures.Count -eq 0 -and $closeEffectRequested) {
-      try {
-        if (-not (Get-Command -Name 'Get-SprintGeneratedArtifactState' -ErrorAction SilentlyContinue)) {
-          . (Join-Path $PSScriptRoot '../private/Get-SprintGeneratedArtifactState.ps1')
-        }
-        $generatedParameters = @{ WorktreePaths = $worktreeFullPaths; PlanningRoot = $planningRootFull }
-        if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $generatedParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
-        if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $generatedParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
-        $phases.GeneratedArtifacts = Get-SprintGeneratedArtifactState @generatedParameters
-        if (-not $phases.GeneratedArtifacts.Ok) { [void]$failures.Add('GeneratedArtifacts') }
-      } catch {
-        $phases.GeneratedArtifacts = [PSCustomObject]@{ Ok = $false; Failures = @($_.Exception.Message) }
-        [void]$failures.Add('GeneratedArtifacts')
-      }
+      $WriteHandoff -or $CleanupInfrastructure -or $RetainedGeneratedArtifacts)
+    if ($failures.Count -eq 0 -and $closeEffectRequested -and -not $phases.Contains('GeneratedArtifacts')) {
+      . $runGeneratedArtifactGate
     }
+    if (-not $phases.Contains('GeneratedArtifacts')) { $phases.GeneratedArtifacts = $null }
 
     # Task 16.91.a. Restore the pre-merge clear that the typed-lifecycle
     # rewrite dropped, so sprint _generated never rides into stable.
@@ -822,6 +852,10 @@ function Invoke-SprintEndLifecycle {
         Confirm       = $false
       }
       if ($WhatIfPreference) { $handoffParameters.WhatIf = $true }
+      if ($RetainedGeneratedArtifacts) {
+        $handoffParameters.RetainedGeneratedArtifacts = $true
+        $handoffParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive
+      }
       if ($PSBoundParameters.ContainsKey('DatabaseCleanupTargets')) {
         $handoffParameters.DatabaseCleanupTargets = $DatabaseCleanupTargets
       }
@@ -859,6 +893,8 @@ function Invoke-SprintEndLifecycle {
       $phases.InfrastructureCleanup = $null
     }
 
+    # Retention applies only after the GeneratedArtifacts gate has passed.
+    $retainGenerated = [bool]($RetainedGeneratedArtifacts -and $phases.GeneratedArtifacts -and $phases.GeneratedArtifacts.Ok)
     if (-not $WhatIfPreference -and ($ApplyBoundary -or $CleanupInfrastructure)) {
       $finalBoundaryParameters = @{
         GitRoot = $gitRootFull
@@ -867,6 +903,10 @@ function Invoke-SprintEndLifecycle {
         TestFreshShell = [bool]$TestFreshShell
       }
       if ($PSBoundParameters.ContainsKey('LoginScriptPath')) { $finalBoundaryParameters.LoginScriptPath = $LoginScriptPath }
+      if ($retainGenerated) {
+        $finalBoundaryParameters.RetainedGeneratedArtifacts = $true
+        $finalBoundaryParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive
+      }
       $phases.FinalBoundary = Test-SprintEndBoundaryState @finalBoundaryParameters @hostDispositionParameters
       if (-not $phases.FinalBoundary.Ok) { [void]$failures.Add('FinalBoundary') }
     } else {
@@ -877,6 +917,27 @@ function Invoke-SprintEndLifecycle {
         SearchRoots = $worktreeFullPaths
         TestFreshShell = [bool]$TestFreshShell
         Detail = 'Final boundary verification is planned after live mutations are applied.'
+      }
+      # The live final check runs after the merges, so a dry run reports now what
+      # it will say about _generated. Other references are expected until the
+      # boundary reset and are not judged here.
+      if ($WhatIfPreference -and $retainGenerated) {
+        if (-not (Get-Command -Name 'Get-SprintStaleReference' -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot '../private/Get-SprintStaleReference.ps1')
+        }
+        $preview = @(Get-SprintStaleReference -SearchRoots $worktreeFullPaths -RetainedWorktreePaths $worktreeFullPaths)
+        $retainedPreview = @($preview | Where-Object Classification -EQ 'RetainedGeneratedArtifact')
+        $failingPreview = @($preview | Where-Object Classification -EQ 'GeneratedArtifact')
+        $phases.FinalBoundary | Add-Member -NotePropertyName RetainedGeneratedArtifactReferences -NotePropertyValue $retainedPreview
+        $phases.FinalBoundary | Add-Member -NotePropertyName GeneratedArtifactReferences -NotePropertyValue $failingPreview
+        $liveFiles = @($preview | Where-Object Classification -EQ 'LiveConfiguration' | ForEach-Object { $_.Path } | Sort-Object -Unique)
+        $phases.FinalBoundary | Add-Member -NotePropertyName LiveStaleReferenceFiles -NotePropertyValue $liveFiles
+        $phases.FinalBoundary.Detail = "Final check preview: $($retainedPreview.Count) retained _generated reference(s); $($failingPreview.Count) _generated reference(s) that will fail it; $($liveFiles.Count) other file(s) with references, which fail it unless the boundary reset rewrites them (LiveStaleReferenceFiles). This preview searched the sprint worktrees only; the handoff and standalone checks search the whole GitRoot."
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message $phases.FinalBoundary.Detail
+        if ($failingPreview.Count -gt 0) {
+          $phases.FinalBoundary.Ok = $false
+          [void]$failures.Add('FinalBoundary')
+        }
       }
     }
 

@@ -91,6 +91,15 @@ function Test-SprintEndBoundaryState {
   remain live. Text is limited to 512 characters; TextTruncated and
   MatchedReferenceTokens retain an explicit indication and all distinct matched
   sprint-reference markers even when the marker lies beyond the excerpt.
+  .PARAMETER RetainedGeneratedArtifacts
+  Lists references under each WorktreePaths root _generated/ in
+  RetainedGeneratedArtifactReferences instead of failing on them. Requires
+  -WorktreePaths and -GeneratedArtifactArchive. This function does not run the
+  GeneratedArtifacts gate; the lifecycle does.
+
+  .PARAMETER GeneratedArtifactArchive
+  Folder of the checked copy; it must hold manifest.csv.
+
   AI assisted using Powershell.instructions.md as guidelines.
   #>
   [CmdletBinding()]
@@ -146,6 +155,12 @@ function Test-SprintEndBoundaryState {
     [switch]$ThrowOnFailure,
 
     [Parameter()]
+    [switch]$RetainedGeneratedArtifacts,
+
+    [Parameter()]
+    [string]$GeneratedArtifactArchive,
+
+    [Parameter()]
     [AllowNull()]
     [object]$HostDisposition
   )
@@ -186,64 +201,21 @@ function Test-SprintEndBoundaryState {
 
   process {
     $gitRootFull = [IO.Path]::GetFullPath($GitRoot)
+    if ($RetainedGeneratedArtifacts -and (@($WorktreePaths).Count -eq 0 -or [string]::IsNullOrWhiteSpace($GeneratedArtifactArchive) -or
+        -not (Test-Path -LiteralPath (Join-Path $GeneratedArtifactArchive 'manifest.csv') -PathType Leaf))) {
+      throw '-RetainedGeneratedArtifacts requires -WorktreePaths and -GeneratedArtifactArchive naming a folder that holds manifest.csv.'
+    }
+    if (-not (Get-Command -Name 'Get-SprintStaleReference' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '../private/Get-SprintStaleReference.ps1')
+    }
     if (-not $PSBoundParameters.ContainsKey('SearchRoots')) {
       $SearchRoots = @($gitRootFull)
     }
-    $staleReferences = [System.Collections.Generic.List[object]]::new()
-    $extensions = @('*.code-workspace', '*.json', '*.jsonc', '*.toml')
-    $alwaysSkipPathPattern = '[\\/]\.git[\\/]'
-    # Task 16.91.d (SC-0470, R-38): _generated is no longer exempt as historical
-    # evidence. A stale sprint reference inside a search root's _generated is a
-    # GeneratedArtifact finding that fails the gate; durable evidence belongs in
-    # InformationForTheFuture. The test is relative to the search root so a root
-    # that itself lives under a _generated folder is not misclassified.
-    $historicalEvidencePathPattern = '(?i)[\\/](?:SprintHistory|SprintRetrospective|Archived|Samples?)[\\/]'
-    $generatedArtifactPathPattern = '(?i)(?:^|[\\/])_generated[\\/]'
-    $committedTaskEvidencePathPattern = '(?i)[\\/]SolutionDocumentation[\\/][^\\/]*-Task-\d+(?:\.\d+)*\.(?:before|after)\.summary\.json$'
-    $planningInputPathPattern = '(?i)[\\/]_Planning(?:-wt-\d+-Sprint-\d{4}-work-items)?[\\/](?:InformationForTheFuture[\\/]|Research[\\/]OrganizationalModel[\\/]SeedData[\\/]).*\.json$'
-    $generatedBuildMetadataPathPattern = '(?i)[\\/]obj[\\/](?:[^\\/]+[\\/])*(?:project\.assets\.json|[^\\/]+\.csproj\.nuget\.dgspec\.json|[^\\/]+\.sourcelink\.json)$'
-    $activeConfigurationPathPattern = '(?i)(?:[\\/](?:\.mcp\.json|settings\.json|settings\.jsonc)$|[\\/](?:\.codex|\.claude|\.vscode)[\\/]|\.code-workspace$)'
-    foreach ($searchRoot in $SearchRoots) {
-      if (-not (Test-Path -LiteralPath $searchRoot -PathType Container)) { continue }
-      foreach ($extension in $extensions) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $searchRoot -Filter $extension -File -Recurse -ErrorAction SilentlyContinue)) {
-          if ($file.FullName -match $alwaysSkipPathPattern) { continue }
-          $searchRelativePath = [IO.Path]::GetRelativePath($searchRoot, $file.FullName)
-          $classification = if ($searchRelativePath -match $generatedArtifactPathPattern) {
-            'GeneratedArtifact'
-          } elseif (
-            $file.FullName -match $historicalEvidencePathPattern -or
-            $file.FullName -match $committedTaskEvidencePathPattern -or (
-              ($file.FullName -match $planningInputPathPattern -or
-                $file.FullName -match $generatedBuildMetadataPathPattern) -and
-              $file.FullName -notmatch $activeConfigurationPathPattern
-            )
-          ) {
-            'HistoricalEvidence'
-          } else {
-            'LiveConfiguration'
-          }
-          $referenceMatches = Select-String -LiteralPath $file.FullName `
-            -Pattern '-wt-\d+-Sprint-\d{4}-work-items' -AllMatches -ErrorAction SilentlyContinue
-          foreach ($match in $referenceMatches) {
-            $lineText = $match.Line.Trim()
-            $textTruncated = $lineText.Length -gt 512
-            $referenceTokens = @($match.Matches | ForEach-Object { $_.Value } | Select-Object -Unique)
-            [void]$staleReferences.Add([PSCustomObject]@{
-                Path = $file.FullName
-                LineNumber = $match.LineNumber
-                Text = if ($textTruncated) { $lineText.Substring(0, 512) } else { $lineText }
-                TextTruncated = $textTruncated
-                MatchedReferenceTokens = $referenceTokens
-                Classification = $classification
-              })
-          }
-        }
-      }
-    }
+    $staleReferences = @(Get-SprintStaleReference -SearchRoots $SearchRoots -RetainedWorktreePaths @($RetainedGeneratedArtifacts ? $WorktreePaths : @()))
     $liveStaleReferences = @($staleReferences | Where-Object { $_.Classification -eq 'LiveConfiguration' })
     $historicalStaleReferences = @($staleReferences | Where-Object { $_.Classification -eq 'HistoricalEvidence' })
     $generatedArtifactReferences = @($staleReferences | Where-Object { $_.Classification -eq 'GeneratedArtifact' })
+    $retainedGeneratedReferences = @($staleReferences | Where-Object { $_.Classification -eq 'RetainedGeneratedArtifact' })
 
     if (-not $PSBoundParameters.ContainsKey('ATAPUtilitiesRoot') -or [string]::IsNullOrWhiteSpace($ATAPUtilitiesRoot)) {
       $ATAPUtilitiesRoot = Join-Path $gitRootFull 'ATAP.Utilities'
@@ -462,7 +434,8 @@ function Test-SprintEndBoundaryState {
     if ($managedProfileFailures.Count -gt 0) { [void]$failures.Add('ManagedUserProfiles') }
     $result = [PSCustomObject]@{
       Ok                           = ($failures.Count -eq 0)
-      StaleReferences              = $staleReferences.ToArray()
+      StaleReferences              = $staleReferences
+      RetainedGeneratedArtifactReferences = $retainedGeneratedReferences
       LiveStaleReferences          = $liveStaleReferences
       HistoricalStaleReferences    = $historicalStaleReferences
       GeneratedArtifactReferences  = $generatedArtifactReferences

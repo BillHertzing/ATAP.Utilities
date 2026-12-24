@@ -1,5 +1,25 @@
 # Release notes
 
+## 0.1.68
+
+- Add `-RetainedGeneratedArtifacts` to `Invoke-SprintEndLifecycle`, `New-SprintEndHandoff`
+  and `Test-SprintEndBoundaryState`. It keeps the sprint `_generated` folders, worktrees and
+  local branches. It requires `-GeneratedArtifactArchive`; the lifecycle refuses it
+  together with `-ClearGeneratedArtifacts`.
+- Add `-GeneratedArtifactArchive`, the folder of a checked copy of the `_generated` folders.
+  Cited files that the copy holds unchanged no longer block the close.
+- With `-GeneratedArtifactArchive`, the close stops if any `_generated` file, cited or not, is
+  missing from the copy or has changed since. `Clear-SprintGeneratedArtifacts` accepts it too.
+- `-WriteHandoff` with `-GeneratedArtifactArchive` now needs either `-RetainedGeneratedArtifacts`
+  or `-ClearGeneratedArtifacts`.
+- With retention, check the copy before the boundary reset. A dry run also reports which
+  `_generated` references will fail the final check and which other files still hold sprint paths.
+- Let a dry run that includes `-ApplyBoundary` pass while the settings link still points to
+  this sprint's SharedVSCode worktree. The result is marked `Pending`.
+- Remove the `BWS_ACCESS_TOKEN` environment variable reliably, also in a dry run.
+- Write stable paths into the MCP files (`.mcp.json` and the user-level MCP entries) at the close.
+  They kept the sprint worktree paths before.
+
 ## 0.1.49
 
 - Recover only the exact Git255 permission-denied result for an empty worktree

@@ -242,7 +242,8 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
     AfterEach { $env:APPDATA = $script:priorAppData }
 
     It 'reports pending and continues in a dry run' {
-      New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings | Out-Null
+      try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings -ErrorAction Stop | Out-Null }
+      catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
 
       $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
 
@@ -253,7 +254,8 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
     }
 
     It 'still refuses a live close' {
-      New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings | Out-Null
+      try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings -ErrorAction Stop | Out-Null }
+      catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
 
       $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff
 
@@ -266,7 +268,8 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
       @{ Case = 'the boundary reset is not requested' }
       @{ Case = 'the settings reset is skipped' }
     ) {
-      New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings | Out-Null
+      try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings -ErrorAction Stop | Out-Null }
+      catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
       if ($Case -like '*not requested') { $lifecycleParameters.Remove('ApplyBoundary') }
       if ($Case -like '*skipped') { $lifecycleParameters.SkipSharedVSCodeSettings = $true }
 
@@ -281,7 +284,10 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
       @{ Case = 'settings are an ordinary file' }
       @{ Case = 'settings are missing' }
     ) {
-      if ($Case -like '*somewhere else') { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $otherSettings | Out-Null }
+      if ($Case -like '*somewhere else') {
+        try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $otherSettings -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
+      }
       if ($Case -like '*ordinary file') { Set-Content -LiteralPath $settingsPath -Value '{}' }
 
       $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf

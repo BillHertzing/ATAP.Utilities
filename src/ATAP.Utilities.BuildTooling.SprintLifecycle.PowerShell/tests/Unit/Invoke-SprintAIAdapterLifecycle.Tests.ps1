@@ -126,6 +126,33 @@ Describe 'Invoke-SprintAIAdapterLifecycle [public]' {
     $ledger.UserGlobalIntent[0].Path | Should -Be '~/.codex/AGENTS.md'
   }
 
+  It 'renders the MCP files with stable paths together with the other stable-only domains' {
+    $fakeRenderer = @(
+      'function Render-AIAdapters {'
+      '  [CmdletBinding(SupportsShouldProcess)]'
+      '  param($RegistryPath, [string[]]$Domain, $TargetRoot, $BackupRoot, [switch]$FixtureMode, [switch]$AllowUserGlobalWrite, [switch]$OmitSprintWorktrees, [switch]$Force)'
+      '  [pscustomobject]@{ Results = @([pscustomobject]@{ Tool = "Fake"; Path = "fake"; Scope = "project"; Action = "unchanged"; Sha256 = "abc123"; ReceivedDomain = $Domain; ReceivedOmit = [bool]$OmitSprintWorktrees }); ChangedCount = 0; SkippedUserScopeCount = 0; ErrorCount = 0; SecondRunWouldBeClean = $true }'
+      '}'
+    ) -join "`n"
+    [IO.File]::WriteAllText(
+      (Join-Path $script:tools 'Render-AIAdapters.ps1'),
+      $fakeRenderer,
+      [Text.UTF8Encoding]::new($false))
+
+    $result = Invoke-SprintAIAdapterLifecycle `
+      -Boundary Start `
+      -TargetRoot (Join-Path $TestDrive 'mcp-target') `
+      -SharedVSCodeWorktreePath $script:root `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
+      -OmitSprintWorktrees `
+      -Confirm:$false
+
+    $row = $result.FinalRenderResult.Results[0]
+    $row.ReceivedOmit | Should -BeTrue
+    $row.ReceivedDomain | Sort-Object | Should -Be @('hooks', 'instructions', 'mcp', 'permissions', 'settings', 'toolsets')
+    $result.Domain | Should -Contain 'mcp'
+  }
+
   It 'allows a third pass when the second render still changes a target' {
     $fakeRenderer = @(
       'function Render-AIAdapters {'

@@ -131,7 +131,10 @@ function Invoke-SprintAIAdapterLifecycle {
             'settings',
             'permissions',
             'hooks',
-            'toolsets'
+            'toolsets',
+            # SprintStart renders MCP too. Without it here, .mcp.json keeps the
+            # sprint worktree paths after the close.
+            'mcp'
           )
           $callerOrder = @('AntigravityCli', 'AntigravityApp', 'Codex', 'ClaudeCode', 'Copilot')
           $effectiveEvidenceRoot = $EvidenceRoot

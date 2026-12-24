@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.1.7
+
+- Same functions as 0.1.6, which stopped at the Development feed and was not released.
+- Two test files now remove their fake `bws` command. It stayed behind in the release job,
+  so the job could not read the ProGet key for the next feed.
+
 ## 0.1.6
 
 - Always remove a `BWS_ACCESS_TOKEN` that the module set itself. `Get-SecretATAPBitwardenSecretsManager`,

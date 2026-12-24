@@ -56,6 +56,8 @@ Describe 'Remove-SprintBitwardenSecrets [public]' {
 
   AfterAll {
     Remove-Item Function:Get-BWSAccessToken -ErrorAction SilentlyContinue
+    # The release job reads secrets in this same process, so the fake must not stay behind.
+    Remove-Item Function:bws -ErrorAction SilentlyContinue
   }
 
   AfterEach {

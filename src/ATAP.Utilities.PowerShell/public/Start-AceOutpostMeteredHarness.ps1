@@ -978,6 +978,15 @@ function Start-AceOutpostMeteredHarness {
       $result
     } catch {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "AceOutpost metered harness launch failed: $($_.Exception.Message)"
+      if ($ApiCredits) {
+        # For the caller's receipt: a session that failed may already have paid requests.
+        $_.Exception.Data['CodexApiCounts'] = [pscustomobject]@{
+          ForwardedRequestCount = if ($null -ne $codexApiGateway) { $codexApiGateway.ForwardedRequestCount } else { 0 }
+          AnsweredRequestCount  = if ($null -ne $codexApiGateway) { $codexApiGateway.AnsweredRequestCount } else { 0 }
+          FirstRequestId        = if ($null -ne $codexApiGateway) { $codexApiGateway.FirstRequestId } else { $null }
+          LastRequestId         = if ($null -ne $codexApiGateway) { $codexApiGateway.LastRequestId } else { $null }
+        }
+      }
       throw
     } finally {
       # Scrub the credential and every derivative from this process. The composed values live

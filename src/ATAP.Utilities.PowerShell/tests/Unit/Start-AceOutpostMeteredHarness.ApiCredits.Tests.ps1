@@ -310,6 +310,30 @@ Describe 'Start-AceOutpostMeteredHarness -ApiCredits' -Tag 'Unit' {
       } finally { $env:STANDIN_BODY = $null }
     }
 
+    It 'gives the request counts to the caller when the session fails after a request' {
+      # The result cannot be built, because the refused hosts are read after Codex has ended.
+      Mock Write-PSFMessage {}
+      $failure = $null
+      $text = (${function:Start-AceOutpostMeteredHarness}).ToString().Replace('$bridge.RefusedHostCounts', '$(throw ''made-up failure'')')
+      $before = ${function:Start-AceOutpostMeteredHarness}
+      try {
+        Set-Item -LiteralPath Function:Start-AceOutpostMeteredHarness -Value ([scriptblock]::Create($text))
+        Invoke-TestSession
+      } catch { $failure = $_ } finally { Set-Item -LiteralPath Function:Start-AceOutpostMeteredHarness -Value $before }
+      $failure.Exception.Message | Should -BeLike '*made-up failure*'
+      $counts = $failure.Exception.Data['CodexApiCounts']
+      $counts.ForwardedRequestCount, $counts.AnsweredRequestCount, $counts.FirstRequestId, $counts.LastRequestId | Should -Be @(2, 2, 'req_1', 'req_2')
+    }
+
+    It 'gives the caller a count of 0 when the key is refused before Codex starts' {
+      $script:keyAnswer = 'made-up-openai-key-other'
+      $failure = $null
+      try { Invoke-TestSession } catch { $failure = $_ }
+      $failure.Exception.Data['CodexApiCounts'].ForwardedRequestCount | Should -Be 0
+      $failure.Exception.Message | Should -Not -Match 'made-up-openai-key'
+      Test-Path -LiteralPath $script:out | Should -BeFalse
+    }
+
     It 'does not call a session metered when no request used the gateway' {
       $result = Invoke-TestSession -Mode NoModelRequest
       $result.CodexApi.Status | Should -BeExactly 'RouteNotExercised'

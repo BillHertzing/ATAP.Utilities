@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.1.6
+
+- Always remove a `BWS_ACCESS_TOKEN` that the module set itself. `Get-SecretATAPBitwardenSecretsManager`,
+  `New-SprintBitwardenSecrets` and `Remove-SprintBitwardenSecrets` now clear it with a
+  .NET call, because `Remove-Item` obeys `-WhatIf` and left the token behind.
+- The two sprint functions clear it in a `clean` block, so it is also removed after an
+  error or when the caller stops the pipeline early.
+- Require PowerShell 7.4 instead of 7.0.
+
 ## 0.1.5 — source candidate (unpublished)
 
 - Approve the four AceCommander non-Production tier service accounts for the BWS

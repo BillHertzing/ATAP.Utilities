@@ -4,6 +4,10 @@
 
 ### Changed
 
+- `Start-AceOutpostMeteredHarness` sets `NODE_USE_ENV_PROXY=1` for Codex (Desktop, CLI and API-credit
+  sessions), only in the started process. Codex Desktop opens its long-lived cloud connection from a
+  Node.js process that otherwise goes around the proxy. Until AIProxy allows
+  `codex-cloud-backend.chatgpt.com`, that connection is refused.
 - `Resolve-AceOutpostInterceptionEnvironment` accepts a PEM trust bundle: the pinned self-signed
   root first, optionally followed by CA certificates issued under it (such as the interception CA).
   It rejects another self-signed certificate, a foreign or expired CA, a leaf, a repeated certificate

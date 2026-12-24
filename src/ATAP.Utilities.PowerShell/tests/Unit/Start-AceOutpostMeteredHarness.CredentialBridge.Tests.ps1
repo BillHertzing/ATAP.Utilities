@@ -83,6 +83,7 @@ Describe 'Start-AceOutpostMeteredHarness -CredentialBridge' -Tag 'Unit' {
       # status line of one CONNECT sent through HTTPS_PROXY.
       $child = @'
 "PROXY=" + $env:HTTPS_PROXY
+"NODE_USE_ENV_PROXY=" + $env:NODE_USE_ENV_PROXY
 $leak = @(Get-ChildItem Env: | Where-Object { $_.Value -like '*bridge-secret-7f3c*' -or $_.Value -like '*bridge-user*' }).Count
 "CREDENTIAL_IN_ENV=" + ($leak -gt 0)
 try {
@@ -107,6 +108,7 @@ exit 0
     $result.Started | Should -BeTrue
     $result.ExitCode | Should -Be 0
     $result.CredentialBridgeEnabled | Should -BeTrue
+    $result.StandardOutput | Should -Match '(?m)^NODE_USE_ENV_PROXY=1\r?$'
     $result.CredentialBridgeEndpoint | Should -Match '^http://127\.0\.0\.1:\d+$'
     $lines = @($result.StandardOutput -split '\r?\n' | Where-Object { $_ })
     $lines | Should -Contain ('PROXY=' + $result.CredentialBridgeEndpoint)

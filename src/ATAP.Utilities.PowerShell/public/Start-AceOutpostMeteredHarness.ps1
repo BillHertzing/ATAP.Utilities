@@ -655,6 +655,11 @@ function Start-AceOutpostMeteredHarness {
         # probe, which is separately authorized by the listener's exact closed route.
         $composed['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1'
       }
+      if ($Client -eq 'Codex') {
+        # Codex Desktop opens its long-lived cloud connection from a Node.js process, which uses
+        # HTTPS_PROXY only when this is 1. Without it that connection goes around AceOutpost.
+        $composed['NODE_USE_ENV_PROXY'] = '1'
+      }
       foreach ($name in $composed.Keys) {
         if ($null -ne $composed[$name]) { $startInfo.Environment[$name] = $composed[$name] }
       }

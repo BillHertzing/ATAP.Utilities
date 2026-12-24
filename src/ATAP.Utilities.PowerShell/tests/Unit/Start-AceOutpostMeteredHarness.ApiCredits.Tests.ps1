@@ -151,7 +151,7 @@ function Send-Model([string]$Address) {
   } catch { 'no answer' }
 }
 if ($env:STANDIN_CHILD) { Set-Content -LiteralPath $out -Value (Send-Model $env:STANDIN_CHILD); exit 0 }
-$record = [ordered]@{ Arguments = @($args); Names = @(Get-ChildItem Env: | ForEach-Object Name); Base = $base; Answers = @(); Connects = [ordered]@{} }
+$record = [ordered]@{ Arguments = @($args); Names = @(Get-ChildItem Env: | ForEach-Object Name); Base = $base; Answers = @(); Connects = [ordered]@{}; NodeProxy = $env:NODE_USE_ENV_PROXY }
 $record.SecretInEnvironment = @(Get-ChildItem Env: | Where-Object { $_.Value -match 'made-up-openai-key|test-secret|made-up-vault-token' }).Count
 if ($env:STANDIN_MODE -ne 'NoModelRequest') { foreach ($n in 1..2) { $record.Answers += Send-Model $base } }
 if ($env:STANDIN_BODY) { $body = $env:STANDIN_BODY; $record.Answers += Send-Model $base }
@@ -239,6 +239,7 @@ Describe 'Start-AceOutpostMeteredHarness -ApiCredits' -Tag 'Unit' {
       }
 
       $seen.SecretInEnvironment | Should -Be 0
+      $seen.NodeProxy | Should -BeExactly '1'
       $seen.Names | Should -Not -Contain 'BWS_ACCESS_TOKEN'
       $seen.Names | Should -Not -Contain 'OPENAI_BASE_URL'
       $seen.Arguments[0] | Should -BeExactly 'exec'

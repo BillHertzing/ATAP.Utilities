@@ -34,7 +34,7 @@ BeforeAll {
   $script:composedNames = @(
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
     'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'NODE_TLS_REJECT_UNAUTHORIZED',
-    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'NODE_USE_ENV_PROXY',
     'ACEOUTPOST_METERED_INVOCATION', 'ACEOUTPOST_METERED_PARENT_INVOCATION'
   )
   $script:invocationMarkerName = 'ACEOUTPOST_METERED_INVOCATION'
@@ -65,7 +65,7 @@ BeforeAll {
   $script:stubPath = Join-Path $TestDrive 'probe-child.ps1'
   Set-Content -LiteralPath $script:stubPath -Encoding utf8 -Value @'
 param([string]$OutPath)
-$names = @('HTTP_PROXY','HTTPS_PROXY','NO_PROXY','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE','NODE_TLS_REJECT_UNAUTHORIZED','CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC','http_proxy','https_proxy','no_proxy','ACEOUTPOST_METERED_INVOCATION','ACEOUTPOST_METERED_PARENT_INVOCATION')
+$names = @('HTTP_PROXY','HTTPS_PROXY','NO_PROXY','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE','NODE_TLS_REJECT_UNAUTHORIZED','CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC','NODE_USE_ENV_PROXY','http_proxy','https_proxy','no_proxy','ACEOUTPOST_METERED_INVOCATION','ACEOUTPOST_METERED_PARENT_INVOCATION')
 $captured = [ordered]@{}
 foreach ($n in $names) { $captured[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }
 [pscustomobject]@{
@@ -203,7 +203,7 @@ using System.Text;
 class MarkerProbe {
   static int Main(string[] args) {
     var record = new StringBuilder();
-    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" }) {
+    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "NODE_USE_ENV_PROXY" }) {
       var v = Environment.GetEnvironmentVariable(n);
       record.AppendLine("ENV:" + n + "=" + (v == null ? "<null>" : Convert.ToBase64String(Encoding.UTF8.GetBytes(v))));
     }
@@ -366,6 +366,19 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $capturedArguments | Should -Not -Contain '--ignore-certificate-errors'
       ($capturedArguments -join ' ') | Should -Not -Match 'test-secret'
       Should -Invoke Test-AceOutpostCurrentUserRootTrust -Times 1 -Exactly
+    }
+
+    It 'sends Node.js processes of Codex Desktop to the private bridge' {
+      $outPath = Join-Path $TestDrive 'codex-desktop-env.txt'
+      $result = Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait `
+        -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory `
+        -HarnessPath $script:adapterProbeExe -ChromiumProxyBridge `
+        -ArgumentList @('desktop-probe', $outPath) -Confirm:$false
+      $seen = @{}
+      Get-Content -LiteralPath $outPath | Where-Object { $_ -match '^ENV:([^=]+)=(.+)$' -and $Matches[2] -ne '<null>' } |
+        ForEach-Object { $null = $_ -match '^ENV:([^=]+)=(.+)$'; $seen[$Matches[1]] = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[2])) }
+      $seen['NODE_USE_ENV_PROXY'] | Should -BeExactly '1'
+      $seen['HTTPS_PROXY'] | Should -BeExactly $result.ChromiumProxyEndpoint
     }
 
     It 'requires Wait mode so the bridge cannot disappear while the desktop app is running' {
@@ -532,9 +545,22 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $codex.Captured.Env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | Should -BeNullOrEmpty
     }
 
+    It 'makes Node.js processes of Codex use the proxy, also when another value is inherited' {
+      $original = [Environment]::GetEnvironmentVariable('NODE_USE_ENV_PROXY', 'Process')
+      try {
+        [Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', '0', 'Process')
+        (Invoke-ProbeLaunch -Client Codex).Captured.Env.NODE_USE_ENV_PROXY | Should -BeExactly '1'
+        [Environment]::GetEnvironmentVariable('NODE_USE_ENV_PROXY', 'Process') | Should -BeExactly '0' -Because 'only the child may change'
+        [Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', $null, 'Process')
+        (Invoke-ClaudeProbeLaunch).Env.NODE_USE_ENV_PROXY | Should -BeNullOrEmpty -Because 'the Claude launch is unchanged'
+      } finally {
+        [Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', $original, 'Process')
+      }
+    }
+
     It 'reports the composed variable names without ever reporting their values' {
       $launch = Invoke-ProbeLaunch -Client Codex
-      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE')
+      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_USE_ENV_PROXY')
       # The returned endpoint carries no userinfo.
       $launch.Result.ProxyEndpoint | Should -Be "http://127.0.0.1:$($script:proxyPort)"
       ($launch.Result | ConvertTo-Json -Depth 6) | Should -Not -Match 'test-secret'
@@ -721,7 +747,7 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       # ComposedVariableNames is the proxy composition report; the markers are identifiers,
       # not proxy configuration, and the existing assertion on that list must keep holding.
       $launch = Invoke-ProbeLaunch -Client Codex -InvocationId 'c' -ParentInvocationId 'p'
-      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE')
+      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_USE_ENV_PROXY')
     }
 
     It 'leaves the calling process block carrying exactly the marker values it had before (G2)' {

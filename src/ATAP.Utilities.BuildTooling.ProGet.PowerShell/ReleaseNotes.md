@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.1.29
+
+- `Install-ATAPModuleAllUsers`: before unpacking, compare the package's own ID and version with the
+  request. A package that names another module or version is refused, even when its hash and
+  signatures are valid. Nothing is installed in that case (SC-0489).
+
 ## 0.1.28
 
 - `Register-ATAPParityScheduledTasks`: the generated parity dispatcher launches the approved

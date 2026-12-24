@@ -26,10 +26,10 @@ BeforeAll {
   function Test-SprintEndCommandSurface { throw 'Unmocked command surface' }
   function Test-SprintPrerequisites { param($RequiredRepoWorktrees, $BuiltModule) throw 'Unmocked prerequisites' }
   function Test-SprintEndWorktreeState { param($WorktreePaths) throw 'Unmocked worktree state' }
-  function Get-SprintGeneratedArtifactState { param($WorktreePaths, $PlanningRoot, $GeneratedArtifactDisposition) throw 'Unmocked gate' }
+  function Get-SprintGeneratedArtifactState { param($WorktreePaths, $PlanningRoot, $GeneratedArtifactDisposition, $GeneratedArtifactArchive) throw 'Unmocked gate' }
   function Clear-SprintGeneratedArtifacts {
     [CmdletBinding(SupportsShouldProcess)]
-    param($SprintNumber, $GitRoot, $WorktreePaths, $PlanningRoot, [switch]$Force)
+    param($SprintNumber, $GitRoot, $WorktreePaths, $PlanningRoot, $GeneratedArtifactArchive, [switch]$Force)
     throw 'Unmocked clear'
   }
   function Invoke-SprintEndGitHubClose {
@@ -78,6 +78,17 @@ Describe 'SprintEnd GeneratedArtifacts gate and pre-merge clear' -Tag 'Unit' {
       $script:trace.Add('GitHub')
       [PSCustomObject]@{ Ok = $true; Repository = 'Ace' }
     }
+  }
+
+  It 'passes the checked copy to the gate, the clear and the real clear guard' {
+    $result = Invoke-SprintEndLifecycle @lifecycleParameters -ClearGeneratedArtifacts -CreatePullRequests -GeneratedArtifactArchive 'X:\Archive'
+
+    $result.Ok | Should -BeTrue
+    Should -Invoke Get-SprintGeneratedArtifactState -Times 1 -Exactly -ParameterFilter { $GeneratedArtifactArchive -eq 'X:\Archive' }
+    Should -Invoke Clear-SprintGeneratedArtifacts -Times 1 -Exactly -ParameterFilter { $GeneratedArtifactArchive -eq 'X:\Archive' }
+
+    & $script:realClear -SprintNumber '0016' -GitRoot $gitRoot -WorktreePaths $ace -PlanningRoot $planning -GeneratedArtifactArchive 'Y:\Archive' -WhatIf | Out-Null
+    Should -Invoke Get-SprintGeneratedArtifactState -Times 1 -Exactly -ParameterFilter { $GeneratedArtifactArchive -eq 'Y:\Archive' }
   }
 
   It 'does not run the gate when no close effect is requested' {

@@ -256,4 +256,158 @@ Describe 'Get-SprintGeneratedArtifactState' {
     $result.CitedPaths.Count | Should -Be 1
     $result.DispositionedPaths.Count | Should -Be 0
   }
+
+  Context 'checked copy of the _generated folders (CL-D23-39)' -Tag 'Unit' {
+    BeforeEach {
+      $script:archive = Join-Path $script:root 'Archive'
+      $script:fileA = Join-Path $script:ace '_generated/Sprint0016/Task16.1/a.log'
+      $script:fileB = Join-Path $script:ace '_generated/Sprint0016/Task16.1/deep/b.log'
+      New-FixtureFile $script:fileA 'alpha'
+      New-FixtureFile $script:fileB 'bravo'
+      New-FixtureFile (Join-Path $script:planning 'Tasks.Sprint0016.md') `
+        '- [x] one `Ace-wt-47-Sprint-0016-work-items/_generated/Sprint0016/Task16.1` two `_generated/Sprint0016/Task16.1/a.log`'
+      function New-FixtureArchive {
+        $source = Join-Path $script:ace '_generated'
+        $copy = Join-Path $script:archive 'Generated/Ace'
+        New-Item -ItemType Directory -Path $copy -Force | Out-Null
+        Copy-Item -Path (Join-Path $source '*') -Destination $copy -Recurse -Force
+        Get-ChildItem -LiteralPath $copy -Recurse -File | ForEach-Object {
+          [pscustomobject]@{ Repository = 'Ace'; RelativePath = [IO.Path]::GetRelativePath($copy, $_.FullName).Replace('\', '/')
+            Bytes = $_.Length; SHA256 = (Get-FileHash -LiteralPath $_.FullName).Hash
+            SourceLastWriteUtc = [IO.File]::GetLastWriteTimeUtc((Join-Path $source ([IO.Path]::GetRelativePath($copy, $_.FullName)))).ToString('o') }
+        } | Export-Csv -LiteralPath (Join-Path $script:archive 'manifest.csv') -NoTypeInformation
+      }
+      function Get-FixtureState {
+        Get-SprintGeneratedArtifactState -WorktreePaths $script:worktrees -PlanningRoot $script:planning -GeneratedArtifactArchive $script:archive
+      }
+    }
+
+    It 'accepts a cited folder and a cited file that the copy holds unchanged' {
+      New-FixtureArchive
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeTrue
+      $result.CitedPaths.Count | Should -Be 2
+      $result.ArchivedPaths.Count | Should -Be 2
+      $result.OriginalFailures | Should -Contain 'CitedGeneratedArtifacts'
+    }
+
+    It 'stays cited when <Case>' -ForEach @(
+      @{ Case = 'a file was added after the copy'; Reason = 'NotInArchive'; Accepted = 1 }
+      @{ Case = 'a source file changed after the copy'; Reason = 'ChangedSinceCopy'; Accepted = 1 }
+      @{ Case = 'a copied file was altered'; Reason = 'CopyMissingOrDifferent'; Accepted = 1 }
+      @{ Case = 'a copied file is gone'; Reason = 'CopyMissingOrDifferent'; Accepted = 1 }
+    ) {
+      New-FixtureArchive
+      $copyB = Join-Path $script:archive 'Generated/Ace/Sprint0016/Task16.1/deep/b.log'
+      switch ($Case) {
+        'a file was added after the copy' { New-FixtureFile (Join-Path $script:ace '_generated/Sprint0016/Task16.1/c.log') }
+        'a source file changed after the copy' { Set-Content -LiteralPath $script:fileB -Value 'BRAVO' }
+        'a copied file was altered' { Set-Content -LiteralPath $copyB -Value 'BRAVO' }
+        'a copied file is gone' { Remove-Item -LiteralPath $copyB }
+      }
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.Failures | Should -Contain 'CitedGeneratedArtifacts'
+      $result.ArchivedPaths.Count | Should -Be $Accepted
+      $result.ArchiveShortfall.Count | Should -Be 1
+      $result.ArchiveShortfall[0].Reason | Should -Be $Reason
+    }
+
+    It 'blocks on an uncited file when <Case>' -ForEach @(
+      @{ Case = 'it is new'; Reason = 'NotInArchive' }
+      @{ Case = 'it changed after the copy'; Reason = 'ChangedSinceCopy' }
+      @{ Case = 'its copy is gone'; Reason = 'CopyMissingOrDifferent' }
+    ) {
+      $uncited = Join-Path $script:ace '_generated/Sprint0016/other/uncited.log'
+      if ($Case -ne 'it is new') { New-FixtureFile $uncited 'first' }
+      New-FixtureArchive
+      switch ($Case) {
+        'it is new' { New-FixtureFile $uncited 'late' }
+        'it changed after the copy' { Set-Content -LiteralPath $uncited -Value 'second, longer' }
+        'its copy is gone' { Remove-Item -LiteralPath (Join-Path $script:archive 'Generated/Ace/Sprint0016/other/uncited.log') }
+      }
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.Failures | Should -Be @('UnarchivedGeneratedArtifacts')
+      $result.ArchivedPaths.Count | Should -Be 2
+      $result.UnarchivedPaths.Count | Should -Be 1
+      $result.UnarchivedPaths[0].Reason | Should -Be $Reason
+    }
+
+    It 'checks every file when no board cites anything' {
+      New-FixtureArchive
+      Remove-Item -LiteralPath (Join-Path $script:planning 'Tasks.Sprint0016.md')
+      New-FixtureFile (Join-Path $script:ace '_generated/late.log')
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.CitedPaths.Count | Should -Be 0
+      $result.Failures | Should -Be @('UnarchivedGeneratedArtifacts')
+    }
+
+    It 'does not accept a copy folder that links back to the source' {
+      New-FixtureArchive
+      $copy = Join-Path $script:archive 'Generated/Ace'
+      Remove-Item -LiteralPath $copy -Recurse -Force
+      New-Item -ItemType Junction -Path $copy -Target (Join-Path $script:ace '_generated') | Out-Null
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.ArchivedPaths.Count | Should -Be 0
+      $result.Failures | Should -Contain 'CitedGeneratedArtifacts'
+      $result.UnarchivedPaths.Reason | Select-Object -Unique | Should -Be 'CopyThroughLink'
+    }
+
+    It 'fails closed when the archive path goes through a link' {
+      New-FixtureArchive
+      $real = $script:archive
+      $script:archive = Join-Path $script:root 'ArchiveLink'
+      New-Item -ItemType Junction -Path $script:archive -Target $real | Out-Null
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.ArchiveError | Should -BeExactly 'LinkedArchive'
+    }
+
+    It 'does not require the content behind a link inside a cited folder' {
+      New-FixtureFile (Join-Path $script:root 'elsewhere/kept.txt')
+      New-FixtureArchive
+      New-Item -ItemType Junction -Path (Join-Path $script:ace '_generated/Sprint0016/Task16.1/jump') -Target (Join-Path $script:root 'elsewhere') | Out-Null
+
+      (Get-FixtureState).Ok | Should -BeTrue
+    }
+
+    It 'stays cited when the citation reaches its file through a link' {
+      New-FixtureArchive
+      New-FixtureFile (Join-Path $script:root 'elsewhere/kept.txt')
+      New-Item -ItemType Junction -Path (Join-Path $script:ace '_generated/jump') -Target (Join-Path $script:root 'elsewhere') | Out-Null
+      New-FixtureFile (Join-Path $script:planning 'Tasks.Sprint0016.md') '- [x] `_generated/jump/kept.txt`'
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.ArchiveShortfall[0].Reason | Should -Be 'ReachedThroughLink'
+    }
+
+    It 'fails closed when <Case>' -ForEach @(
+      @{ Case = 'the manifest is missing'; ExpectedError = 'ArchiveManifestMissing' }
+      @{ Case = 'the manifest is malformed'; ExpectedError = 'InvalidArchiveManifest' }
+      @{ Case = 'the archive is inside _generated'; ExpectedError = 'NonDurableArchive' }
+    ) {
+      New-FixtureArchive
+      switch ($Case) {
+        'the manifest is missing' { Remove-Item -LiteralPath (Join-Path $script:archive 'manifest.csv') }
+        'the manifest is malformed' { Set-Content -LiteralPath (Join-Path $script:archive 'manifest.csv') -Value 'x,y', '1,2' }
+        'the archive is inside _generated' { $script:archive = Join-Path $script:ace '_generated/Archive' }
+      }
+      $result = Get-FixtureState
+
+      $result.Ok | Should -BeFalse
+      $result.Failures | Should -Contain 'CitedGeneratedArtifacts'
+      $result.Failures | Should -Contain 'InvalidGeneratedArtifactArchive'
+      $result.ArchiveError | Should -BeExactly $ExpectedError
+    }
+  }
 }

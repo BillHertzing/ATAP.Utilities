@@ -57,6 +57,11 @@ function Invoke-SprintEndLifecycle {
   .PARAMETER GeneratedArtifactDisposition
   Optional path to a generated-artifact disposition passed to each clear guard.
 
+  .PARAMETER GeneratedArtifactArchive
+  Optional folder of a checked copy of the sprint's _generated folders, passed
+  to each clear guard. Cited files and folders that the copy holds unchanged no
+  longer block the close.
+
   .PARAMETER CreatePullRequests
   Creates missing draft PRs and ensures closing keywords. Like every close
   effect, it first requires the GeneratedArtifacts gate (Task 16.91.b): no
@@ -185,6 +190,9 @@ function Invoke-SprintEndLifecycle {
 
     [Parameter()]
     [string]$GeneratedArtifactDisposition,
+
+    [Parameter()]
+    [string]$GeneratedArtifactArchive,
 
     [Parameter()]
     [switch]$CreatePullRequests,
@@ -522,6 +530,7 @@ function Invoke-SprintEndLifecycle {
         }
         $generatedParameters = @{ WorktreePaths = $worktreeFullPaths; PlanningRoot = $planningRootFull }
         if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $generatedParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
+        if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $generatedParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
         $phases.GeneratedArtifacts = Get-SprintGeneratedArtifactState @generatedParameters
         if (-not $phases.GeneratedArtifacts.Ok) { [void]$failures.Add('GeneratedArtifacts') }
       } catch {
@@ -543,6 +552,7 @@ function Invoke-SprintEndLifecycle {
         Confirm       = $false
       }
       if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $clearParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
+      if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $clearParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
       if ($WhatIfPreference) { $clearParameters.WhatIf = $true }
       try {
         $phases.GeneratedClear = Clear-SprintGeneratedArtifacts @clearParameters

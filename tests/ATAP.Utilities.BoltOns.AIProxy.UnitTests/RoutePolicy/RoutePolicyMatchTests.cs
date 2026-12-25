@@ -16,6 +16,8 @@ namespace ATAP.Utilities.BoltOns.AIProxy.UnitTests.RoutePolicy;
 /// <summary>ProxyRoutePolicyVerification: provider matching, tunnels, canonicalization and destination classification.</summary>
 public sealed class RoutePolicyMatchTests
 {
+    private const string ChatGpt = "https://chatgpt.com";
+
     private readonly AceOutpostProxyRoutePolicy policy = AceOutpostProxyRoutePolicy.LoadEmbedded();
 
     public static IEnumerable<object[]> ProviderFamilies() => ProviderFamilyRows();
@@ -59,13 +61,14 @@ public sealed class RoutePolicyMatchTests
     {
         // The harness printed 159 PASS lines: 158 checks plus a summary line. This pins the data-driven
         // row counts from that run so a shrinking archive cannot quietly drop rows:
-        // 46 family rows and 5 tunnel hosts (each with 5 checks).
+        // 46 family rows and 5 tunnel hosts (each with 5 checks). AI Proxy 0.1.26 added the account check of
+        // Codex Desktop, so there are 47 family rows now.
         int families = 0;
         foreach (var _ in ProviderFamilyRows()) families++;
         int tunnels = 0;
         foreach (var _ in TunnelHostRows()) tunnels++;
 
-        families.Should().Be(46);
+        families.Should().Be(47);
         tunnels.Should().Be(5);
     }
 
@@ -112,6 +115,48 @@ public sealed class RoutePolicyMatchTests
 
         // Assert
         allowed.Should().Be(expected, description);
+    }
+
+    // Codex Desktop 26.1218 reads the account here before it lets a message be sent. The version is part of the path.
+    [Theory]
+    [InlineData("/backend-api/accounts/check")]
+    [InlineData("/backend-api/accounts/check/v4-2023-04-27")]
+    [InlineData("/backend-api/accounts/check/v5")]
+    [InlineData("/backend-api/accounts/check/v4-2023-04-27?timezone_offset_min=420")]
+    public void TryMatchProvider_CodexAccountCheck_IsForwardedAsAuthentication(string pathAndQuery)
+    {
+        var matched = policy.TryMatchProvider("codex", ChatGpt + pathAndQuery, Method.Get, Transport.Http, 0, null, out var match);
+
+        matched.Should().BeTrue();
+        match.Provider.Should().Be("openai-chatgpt-discovery");
+        match.PathFamily.Should().Be("/backend-api/accounts/check");
+        match.TrafficClass.Should().Be("Authentication", "only the class Conversation is ever recorded");
+    }
+
+    [Theory]
+    // Other ways to call the same address.
+    [InlineData(ChatGpt + "/backend-api/accounts/check/v4-2023-04-27", "Post", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/check/v4-2023-04-27", "Put", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/check/v4-2023-04-27", "Get", "WebSocket", 0)]
+    [InlineData("http://chatgpt.com/backend-api/accounts/check/v4-2023-04-27", "Get", "Http", 0)]
+    [InlineData("https://chat.openai.com/backend-api/accounts/check/v4-2023-04-27", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/check/../fixture-account/settings", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/check/%2e%2e/fixture-account/settings", "Get", "Http", 0)]
+    // Neighbours in the account area.
+    [InlineData(ChatGpt + "/backend-api/accounts", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/checkout", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/check-else", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/optimized/check", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/accounts/fixture-account/settings", "Get", "Http", 0)]
+    // Other addresses that Codex Desktop asked for and that stay refused.
+    [InlineData(ChatGpt + "/backend-api/settings/user", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/subscriptions", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/me", "Get", "Http", 0)]
+    [InlineData(ChatGpt + "/backend-api/wham/statsig/bootstrap", "Post", "Http", 1)]
+    [InlineData(ChatGpt + "/backend-api/sentinel/heartbeat", "Post", "Http", 1)]
+    public void TryMatchProvider_NeighbourOfTheAccountCheck_StaysRefused(string target, string method, string transport, long bodyBytes)
+    {
+        Allows(policy, target, Enum.Parse<Method>(method), Enum.Parse<Transport>(transport), bodyBytes: bodyBytes).Should().BeFalse(target);
     }
 
     [Theory]

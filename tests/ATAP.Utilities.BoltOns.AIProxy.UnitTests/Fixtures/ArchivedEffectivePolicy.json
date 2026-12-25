@@ -202,6 +202,7 @@
         443
       ],
       "PathFamilies": [
+        "/backend-api/accounts/check",
         "/backend-api/wham/accounts/check",
         "/backend-api/wham/settings/user",
         "/backend-api/codex/models",
@@ -209,6 +210,7 @@
         "/backend-api/wham/tasks/list"
       ],
       "PathFamilyTrafficClasses": {
+        "/backend-api/accounts/check": "Authentication",
         "/backend-api/wham/accounts/check": "Authentication",
         "/backend-api/wham/settings/user": "Authentication",
         "/backend-api/codex/models": "Telemetry",

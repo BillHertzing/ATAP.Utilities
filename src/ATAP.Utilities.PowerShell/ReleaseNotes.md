@@ -2,12 +2,43 @@
 
 ## [Unreleased]
 
+## [0.2.26] — 2026-12-25
+
+### Added
+
+- `Start-AceOutpostMeteredHarness -ApiCredits` pays for a Codex session with OpenAI API credits. Codex
+  sends its model requests to a private gateway in the launcher's process, which adds the key; Codex
+  never receives it. It is off until an administrator creates
+  `C:\ProgramData\ATAP\AceOutpost\Public\CodexApiBinding.json` with the project, key and monthly limit:
+  without that file it refuses before it reads a secret or starts a process. It also needs
+  PowerShell 7.6, `-CredentialBridge`, an AceOutpost environment and the tested Codex 0.179.0 program.
+  It never falls back to the subscription.
+- `-CodexApiBindingPath` names another binding file. Only with `-ApiCredits`.
+- The gateway refuses models, service tiers and paid tools that the binding file does not list. The
+  result has a `CodexApi` property, and the error of a failed session carries the request counts.
+
 ### Changed
 
 - `Start-AceOutpostMeteredHarness` sets `NODE_USE_ENV_PROXY=1` for Codex (Desktop, CLI and API-credit
   sessions), only in the started process. Codex Desktop opens its long-lived cloud connection from a
   Node.js process that otherwise goes around the proxy. Until AIProxy allows
   `codex-cloud-backend.chatgpt.com`, that connection is refused.
+
+### Removed
+
+- `Start-AceOutpostMeteredHarness -ProviderApiKeySecretName` and
+  `Invoke-AceOutpostMeteredPrompt -AuthMode ApiKey` are refused. They put the OpenAI key in the
+  environment of Codex, where the programs that Codex starts could read it.
+
+### Known limits
+
+- The gateway cannot enforce the monthly limit; the limit must also be set in the OpenAI console.
+- A Codex version other than 0.179.0 is refused for `-ApiCredits`. Subscription sessions accept any.
+
+## [0.2.11 to 0.2.25] — not recorded per version
+
+### Changed
+
 - `Resolve-AceOutpostInterceptionEnvironment` accepts a PEM trust bundle: the pinned self-signed
   root first, optionally followed by CA certificates issued under it (such as the interception CA).
   It rejects another self-signed certificate, a foreign or expired CA, a leaf, a repeated certificate

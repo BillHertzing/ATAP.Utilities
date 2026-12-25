@@ -85,7 +85,13 @@ Describe 'Resolve-AceOutpostCodexApiSettings' -Tag 'Unit' {
   }
 
   It 'refuses a <Type> as the working folder, and a folder below it' -ForEach @(@{ Type = 'Junction' }, @{ Type = 'SymbolicLink' }) {
-    $link = New-Item -ItemType $Type -Path (Join-Path $script:base "link-$Type") -Target (Join-Path $script:base 'work')
+    try {
+      $link = New-Item -ItemType $Type -Path (Join-Path $script:base "link-$Type") -Target (Join-Path $script:base 'work') -ErrorAction Stop
+    } catch [System.UnauthorizedAccessException] {
+      # The BuildMaster service account may not create symbolic links. Every account may create a junction.
+      if ($Type -ne 'SymbolicLink') { throw }
+      Set-ItResult -Skipped -Because 'this account may not create symbolic links'; return
+    }
     foreach ($folder in $link.FullName, (Join-Path $link.FullName 'inner')) {
       $check.WorkingDirectory = $folder
       { Resolve-AceOutpostCodexApiSettings @check } | Should -Throw "*'$($link.FullName)' is a link*"

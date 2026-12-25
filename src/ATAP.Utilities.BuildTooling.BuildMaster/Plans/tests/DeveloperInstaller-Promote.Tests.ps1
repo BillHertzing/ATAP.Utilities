@@ -75,7 +75,7 @@ Describe 'Developer Installer promotion started as BuildMaster starts it' {
     $none = "$TestDrive\none"
     $output = & (Get-Process -Id $PID).Path -NonInteractive -File "$folder\Invoke-DeveloperInstallerPromote.ps1" `
       -BuildToolingSourcePath $root -ToolingCommit ('b' * 40) -Stage Development -SourceOutputRoot $none -SourceBuildId 42 `
-      -ReleaseVersion 0.1.23 -ExpectedPackageSha256 ('A' * 64) -PromoteOutputRoot $none -BuildMasterBuildId 77 `
+      -ReleaseVersion 0.1.24 -ExpectedPackageSha256 ('A' * 64) -PromoteOutputRoot $none -BuildMasterBuildId 77 `
       -ReviewReceiptPath none -ReviewReceiptSha256 none -ProGetUrl 'https://utat022:50000' `
       -ProGetApiKeySecretName 'ProGet.BuildMaster.API.Key.utat022' 2>&1 | Out-String
     $LASTEXITCODE | Should -Be 1
@@ -87,7 +87,7 @@ Describe 'Developer Installer promotion started as BuildMaster starts it' {
     Mock Get-Command { $true }
     Mock Get-Command { } -ParameterFilter { $Name -eq 'Get-DeveloperInstallerPublishEvidence' }
     { Invoke-DeveloperInstallerPromote -BuildToolingSourcePath x -ToolingCommit ('b' * 40) -Stage Development -SourceOutputRoot x -SourceBuildId 42 `
-        -ReleaseVersion 0.1.23 -ExpectedPackageSha256 ('A' * 64) -PromoteOutputRoot x -BuildMasterBuildId 77 -ProGetUrl x -ProGetApiKeySecretName x } |
+        -ReleaseVersion 0.1.24 -ExpectedPackageSha256 ('A' * 64) -PromoteOutputRoot x -BuildMasterBuildId 77 -ProGetUrl x -ProGetApiKeySecretName x } |
       Should -Throw 'Load Invoke-DeveloperInstallerPublish.ps1*'
   }
 }
@@ -104,13 +104,13 @@ Describe 'Developer Installer promotion' {
     $script:Sentinel = 'synthetic-secret-value-7f3a'
     $options = @{
       BuildToolingSourcePath = $caseRoot; ToolingCommit = ('b' * 40); Stage = 'Development'; SourceOutputRoot = "$caseRoot\Source"; SourceBuildId = 42
-      ReleaseVersion = '0.1.23'; ExpectedPackageSha256 = $script:Sha; PromoteOutputRoot = "$caseRoot\Promote"; BuildMasterBuildId = 77
+      ReleaseVersion = '0.1.24'; ExpectedPackageSha256 = $script:Sha; PromoteOutputRoot = "$caseRoot\Promote"; BuildMasterBuildId = 77
       ReviewReceiptPath = 'none'; ReviewReceiptSha256 = 'none'
       ProGetUrl = 'https://utat022:50000'; ProGetApiKeySecretName = 'ProGet.BuildMaster.API.Key.utat022'
     }
     $stageRoot = "$caseRoot\Promote\Publish-77"
     function New-Receipt([hashtable]$Change = @{}, [string]$Omit) {
-      $r = [ordered]@{ Result = 'PASS'; Action = 'PromoteToProduction'; ProductId = 'AceOutpost.Installer'; ReleaseVersion = '0.1.23'; PackageSha256 = $script:Sha; Reviewer = 'another chat' }
+      $r = [ordered]@{ Result = 'PASS'; Action = 'PromoteToProduction'; ProductId = 'AceOutpost.Installer'; ReleaseVersion = '0.1.24'; PackageSha256 = $script:Sha; Reviewer = 'another chat' }
       foreach ($k in $Change.Keys) { $r[$k] = $Change[$k] }
       if ($Omit) { $r.Remove($Omit) }
       $path = "$caseRoot\Review-$([guid]::NewGuid().ToString('N')).json"
@@ -164,7 +164,7 @@ Describe 'Developer Installer promotion' {
     Should -Invoke Invoke-RestMethod -Exactly -Times 1
     Should -Invoke Invoke-RestMethod -Exactly -Times 1 -ParameterFilter {
       $Uri -ceq 'https://utat022:50000/api/promotions/promote' -and $Method -eq 'Post' -and $MaximumRedirection -eq 0 -and
-      $Body.name -ceq 'AceOutpost.Installer' -and $Body.version -ceq '0.1.23' -and $Body.fromFeed -ceq "releasebundle-$From" -and
+      $Body.name -ceq 'AceOutpost.Installer' -and $Body.version -ceq '0.1.24' -and $Body.fromFeed -ceq "releasebundle-$From" -and
       $Body.toFeed -ceq "releasebundle-$($Stage.ToLowerInvariant())" -and $Headers['X-ApiKey'] -ceq $script:Sentinel
     }
     "$stageRoot\$Stage\Installer-Promotion.json" | Should -Exist
@@ -257,7 +257,7 @@ Describe 'Developer Installer promotion' {
     @{ Name = 'a FAIL'; Kind = 'field'; Change = @{ Result = 'FAIL' } }
     @{ Name = 'another action'; Kind = 'field'; Change = @{ Action = 'Sign' } }
     @{ Name = 'another product'; Kind = 'field'; Change = @{ ProductId = 'AceOutpost' } }
-    @{ Name = 'another version'; Kind = 'field'; Change = @{ ReleaseVersion = '0.1.22' } }
+    @{ Name = 'another version'; Kind = 'field'; Change = @{ ReleaseVersion = '0.1.23' } }
     @{ Name = 'other bytes'; Kind = 'field'; Change = @{ PackageSha256 = '0' * 64 } }
     @{ Name = 'a list of results'; Kind = 'field'; Change = @{ Result = @('PASS', 'FAIL') } }
     @{ Name = 'no reviewer'; Kind = 'omit' }

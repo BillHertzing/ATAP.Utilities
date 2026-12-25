@@ -953,8 +953,16 @@ Describe 'AIProxy package consent contract' {
     Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.24+metadata' | Should -BeNullOrEmpty
     Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' '0.1.24' | Should -BeNullOrEmpty
   }
-  It 'refuses consent declarations on a nonadmitted successor' {
-    $unknown = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.25'
+  It 'gives AIProxy <_> the same terms as 0.1.24' -ForEach @('0.1.25', '0.1.29', '0.1.30', '0.1.99', '0.1.100', '0.1.240') {
+    $successor = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' $_
+    ($successor | ConvertTo-Json) | Should -BeExactly (Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' '0.1.24' | ConvertTo-Json)
+    # The v2 text is refused.
+    { Assert-BoltOnReleaseCaptureTerms $successor $probe $payload } | Should -Throw
+    Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.Orchestrator' $_ | Should -BeNullOrEmpty
+    Get-BoltOnReleaseCaptureTerms 'AceOutpost.BoltOn.CoordinatorCommunications' $_ | Should -BeNullOrEmpty
+  }
+  It 'refuses consent declarations on the nonadmitted version <_>' -ForEach @('0.1.2', '0.1.3', '0.1.9', '0.1.12', '0.1.025', '0.1.25-pre', '0.1.25+metadata', "0.1.25`n", ' 0.1.25', '0.1.25.0', '0.2.0', '0.2.25', '1.1.25', '') {
+    $unknown = Get-BoltOnReleaseCaptureTerms 'ATAP.Utilities.BoltOns.AIProxy' $_
     $unknown | Should -BeNullOrEmpty
     { Assert-BoltOnReleaseCaptureTerms $unknown $probe $payload } | Should -Throw
   }
@@ -1159,9 +1167,10 @@ Describe 'ATAP libraries: marked, placed and spelled as the Installer requires' 
     # The runner's own step from the approval request to the check, taken from the runner and run as it is.
     $ast = [Management.Automation.Language.Parser]::ParseFile($script:RunnerPath, [ref]$null, [ref]$null)
     $script:MarkedInventory = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-MarkedInventory' }, $true))[0].Extent.Text
-    function Invoke-MarkedInventory([string]$ProductId, [string]$ReleaseVersion, [string[]]$Extra = @(), [string[]]$Retained = @()) {
+    function Invoke-MarkedInventory([string]$ProductId, [string]$ReleaseVersion, [string[]]$Extra = @(), [string[]]$Retained = @(), [string]$Unmarked) {
       . ([scriptblock]::Create($script:MarkedInventory))
-      $product = Get-BoltOnReleaseProduct -ProductId $ProductId
+      $product = Get-BoltOnReleaseProduct -ProductId $ProductId -ReleaseVersion $ReleaseVersion
+      if ($Unmarked) { $product.RetainedSignedFiles = @($product.RetainedSignedFiles | Where-Object { $_ -cne $Unmarked }) }
       $product.RetainedSignedFiles = @($product.RetainedSignedFiles) + $Retained
       $timestampPolicy = Get-BoltOnReleaseTimestampPolicy
       Assert-MarkedInventory @(foreach ($path in @($product.AppFiles | ForEach-Object { "app/$_" }) + $Extra) { [pscustomobject]@{ path = $path } })
@@ -1173,14 +1182,39 @@ Describe 'ATAP libraries: marked, placed and spelled as the Installer requires' 
     }
   }
 
-  It 'accepts the files of <ProductId> <Last>, and refuses <Next> until MigrationContract is marked' -ForEach @(
-    @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; Last = '0.1.24'; Next = '0.1.25' }
-    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; Last = '0.2.1'; Next = '0.2.2' }
-    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; Last = '0.2.1'; Next = '0.2.2' }
+  It 'keeps the list of <ProductId> up to <Last>, and marks MigrationContract from <Next> on' -ForEach @(
+    @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; Earlier = '0.1.23'; Last = '0.1.24'; Next = '0.1.25'; Later = '0.1.100' }
+    @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; Earlier = '0.2.0'; Last = '0.2.1'; Next = '0.2.2'; Later = '0.2.10' }
+    @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; Earlier = '0.2.0'; Last = '0.2.1'; Next = '0.2.2'; Later = '0.2.10' }
   ) {
-    { Invoke-MarkedInventory $ProductId $Last } | Should -Not -Throw
-    { Invoke-MarkedInventory $ProductId $Next } | Should -Throw '*app/ATAP.Utilities.Sqlite.MigrationContract.dll is not marked as signed*'
-    { Invoke-MarkedInventory $ProductId $Next -Retained 'app/ATAP.Utilities.Sqlite.MigrationContract.dll' } | Should -Not -Throw
+    $interfaces = 'app/ATAP.Utilities.BoltOnFoundation.Interfaces.dll'; $contract = 'app/ATAP.Utilities.Sqlite.MigrationContract.dll'
+    $table = Get-BoltOnReleaseProduct -ProductId $ProductId
+    foreach ($version in $Earlier, $Last) {
+      (Get-BoltOnReleaseProduct -ProductId $ProductId -ReleaseVersion $version | ConvertTo-Json -Depth 5) | Should -BeExactly ($table | ConvertTo-Json -Depth 5)
+      { Invoke-MarkedInventory $ProductId $version } | Should -Not -Throw
+    }
+    foreach ($version in $Next, $Later) {
+      $product = Get-BoltOnReleaseProduct -ProductId $ProductId -ReleaseVersion $version
+      @($product.RetainedSignedFiles) | Should -BeExactly @($interfaces, $contract)
+      @($product.AppFiles | ForEach-Object { "app/$_" }) | Should -Contain $contract
+      $product.RetainedSignedFiles = $table.RetainedSignedFiles
+      ($product | ConvertTo-Json -Depth 5) | Should -BeExactly ($table | ConvertTo-Json -Depth 5)
+      { Invoke-MarkedInventory $ProductId $version } | Should -Not -Throw
+      { Invoke-MarkedInventory $ProductId $version -Unmarked $contract } | Should -Throw "*$contract is not marked as signed*"
+    }
+  }
+
+  It 'refuses version <Version> for a product row' -ForEach @(
+    @{ Version = '0.1.25-pre' }, @{ Version = '0.1.025' }, @{ Version = "0.1.25`n" }, @{ Version = '0.2.2' }, @{ Version = '1.1.25' }
+  ) {
+    { Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy' -ReleaseVersion $Version } | Should -Throw '*is not allowed for*'
+  }
+
+  It 'has the runner and the independent verification ask for the row of their release' {
+    $script:RunnerText | Should -Match ([regex]::Escape('$product = Get-BoltOnReleaseProduct -ProductId $ProductId -ReleaseVersion $ReleaseVersion'))
+    $verifier = Get-Content -LiteralPath (Join-Path $script:Plans 'Invoke-BoltOnReleaseVerification.ps1') -Raw
+    $verifier | Should -Match ([regex]::Escape('Get-BoltOnReleaseProduct -ProductId ([string]$request.productId) -ReleaseVersion ([string]$request.releaseVersion)'))
+    foreach ($text in $script:RunnerText, $verifier) { [regex]::Matches($text, 'Get-BoltOnReleaseProduct -ProductId').Count | Should -Be 1 }
   }
 
   It 'refuses <Path> in every product' -ForEach @(
@@ -1408,6 +1442,41 @@ Describe 'Retained signed files: signer and timestamp, on released files (read-o
       @($record.retainedFiles).Count | Should -Be 1
       $record.retainedFiles[0].signerSha256 | Should -BeExactly $script:FoundationPin.LeafSha256
       $record.pins.retainedLeaf | Should -BeExactly $script:FoundationPin.LeafSha256
+    }
+    It 'verifies <ProductId> <Next> with both kept files, and fails it when MigrationContract is <Kind>' -ForEach @(
+      foreach ($case in @(
+          @{ ProductId = 'AceOutpost.BoltOn.CoordinatorCommunications'; Next = '0.2.2'; Release = 'AceOutpost.BoltOn.CoordinatorCommunications\0.2.0\bm21782' }
+          @{ ProductId = 'AceOutpost.BoltOn.Orchestrator'; Next = '0.2.2'; Release = 'AceOutpost.BoltOn.Orchestrator\0.2.0\bm21786' }
+          @{ ProductId = 'ATAP.Utilities.BoltOns.AIProxy'; Next = '0.1.25'; Release = 'ATAP.Utilities.BoltOns.AIProxy\0.1.23\bm21809' })) {
+        foreach ($kind in 'OlderKey', 'Unsigned') { $case + @{ Kind = $kind } }
+      }
+    ) {
+      # The files of a released build, under the version of a later release. Only the two records are changed.
+      $build = "$script:Evidence\$Release"; $contract = 'app/ATAP.Utilities.Sqlite.MigrationContract.dll'
+      $id = [guid]::NewGuid().ToString('N'); $root = Join-Path $TestDrive "later-$id"
+      Copy-Item -LiteralPath "$build\Sign\Signed" -Destination $root -Recurse
+      foreach ($bad in $false, $true) {
+        $request = Get-Content -LiteralPath "$build\Prepare\Approval-Request.json" -Raw | ConvertFrom-Json -Depth 14 -DateKind String
+        $request.releaseVersion = $Next
+        if ($bad) {
+          [IO.File]::WriteAllBytes("$root\$contract", [IO.File]::ReadAllBytes($script:Bad[$Kind]))
+          ($request.inventory | Where-Object path -CEQ $contract).sha256 = (Get-FileHash -LiteralPath $script:Bad[$Kind] -Algorithm SHA256).Hash
+        }
+        $requestPath = Join-Path $TestDrive "later-request-$id-$bad.json"; $request | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $requestPath
+        $signatures = Get-Content -LiteralPath "$build\Sign\signatures.json" -Raw | ConvertFrom-Json -Depth 14 -DateKind String
+        $signatures.releaseVersion = $Next
+        $signatures.requestSha256 = (Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash
+        $signaturesPath = Join-Path $TestDrive "later-signatures-$id-$bad.json"; $signatures | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $signaturesPath
+        $record = Invoke-ReleasedVerification $build $root $requestPath $signaturesPath
+        if ($bad) {
+          $record.status | Should -BeExactly 'Failed'
+          $record.error | Should -BeLike "Retained signed file 'ATAP.Utilities.Sqlite.MigrationContract.dll'*"
+        } else {
+          $record.status | Should -BeExactly 'Verified' -Because ([string]$record.PSObject.Properties['error']?.Value)
+          @($record.retainedFiles).Count | Should -Be 2
+          @($record.retainedFiles.signerSha256 | Select-Object -Unique) | Should -BeExactly @($script:FoundationPin.LeafSha256)
+        }
+      }
     }
     It 'fails Communications when its kept file is <Kind>, even though the approval request holds that file''s hash' -ForEach @(
       @{ Kind = 'Consulting'; Expected = '*not the pinned leaf*' }, @{ Kind = 'OlderKey'; Expected = '*not the pinned leaf*' }, @{ Kind = 'Unsigned'; Expected = '*does not carry a Valid signature*' }

@@ -72,7 +72,7 @@ function Invoke-BoltOnReleaseVerification {
     try {
       $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json -Depth 14 -DateKind String
       $signatures = Get-Content -LiteralPath $SignaturesPath -Raw | ConvertFrom-Json -Depth 14 -DateKind String
-      $product = Get-BoltOnReleaseProduct -ProductId ([string]$request.productId)
+      $product = Get-BoltOnReleaseProduct -ProductId ([string]$request.productId) -ReleaseVersion ([string]$request.releaseVersion)
       $signer = Get-ApplicationReleaseOwnerSigner -Owner $product.Owner
       # Retained files are Foundation libraries, whoever owns the product.
       $foundation = Get-ApplicationReleaseOwnerSigner -Owner Foundation

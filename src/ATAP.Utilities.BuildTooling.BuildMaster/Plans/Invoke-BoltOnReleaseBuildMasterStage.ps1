@@ -43,8 +43,9 @@ param(
 function Get-BoltOnReleaseCaptureTerms {
   param([string]$ProductId, [string]$ReleaseVersion)
   if ($ProductId -cne 'ATAP.Utilities.BoltOns.AIProxy') { return }
-  # The terms and their hash change together with the text that the release packs.
-  if ($ReleaseVersion -ceq '0.1.24') {
+  # The terms and their hash change together with the text that the release packs. 0.1.24 and every later 0.1.N have the
+  # v3 terms. When a release gets new terms, end this range before it; until then its Prepare stops on the hash.
+  if ($ReleaseVersion -cmatch '\A0\.1\.(?:2[4-9]|[3-9][0-9]|[1-9][0-9]{2,})\z') {
     [ordered]@{
       consentId = 'capture'
       version = 'AIProxyCapture.v3'
@@ -75,27 +76,6 @@ function Assert-BoltOnReleaseCaptureTerms {
       $declared[0].TermsPackagePath -cne $Expected.termsPackagePath -or $declared[0].TermsSha256 -cne $Expected.termsSha256 -or
       [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$Payload[$paths[0]])) -cne $Expected.termsSha256) {
     throw 'AIProxy capture terms differ from the admitted release, descriptor or payload.'
-  }
-}
-
-function Get-BoltOnReleaseLibraryRule {
-  # The ATAP libraries that a BoltOn package may leave unmarked. The same data as UnmarkedOlderKey and UnmarkedUntil in
-  # Ace Deployment/InstallerReleaseRules.ps1: BoltOnRelease-5Stage.Tests.ps1 compares the two, and Ace's tests compare
-  # that file with the Installer. Change all three together.
-  [ordered]@{
-    # AIProxy still ships these with the older Foundation key. Remove a name when its library is signed again.
-    UnmarkedOlderKey = @(
-      'ATAP.Utilities.ETW.dll', 'ATAP.Utilities.Plugin.Interfaces.dll',
-      'ATAP.Utilities.Secrets.BitwardenSecretsManager.dll', 'ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows.dll',
-      'ATAP.Utilities.Secrets.Enumerations.dll', 'ATAP.Utilities.Secrets.Interfaces.dll',
-      'ATAP.Utilities.Secrets.Model.dll', 'ATAP.Utilities.Secrets.StringConstants.dll')
-    # Signed with the current key, but not marked up to and including these releases.
-    UnmarkedUntil    = [ordered]@{
-      File = 'ATAP.Utilities.Sqlite.MigrationContract.dll'
-      'atap-foundation.ai-proxy' = '0.1.24'
-      'atap-consulting.coordinator-communications' = '0.2.1'
-      'atap-consulting.coordinator-orchestrator' = '0.2.1'
-    }
   }
 }
 
@@ -482,7 +462,7 @@ function Invoke-BoltOnReleaseBuildMasterStage {
     }
 
     $isDryRun = $DryRun -ieq 'true'
-    $product = Get-BoltOnReleaseProduct -ProductId $ProductId
+    $product = Get-BoltOnReleaseProduct -ProductId $ProductId -ReleaseVersion $ReleaseVersion
     Assert-BoltOnReleaseVersionAllowed -ProductId $ProductId -ReleaseVersion $ReleaseVersion
     $isCoordinator02x = Test-BoltOnReleaseCoordinator02x -ProductId $ProductId -ReleaseVersion $ReleaseVersion
     function Assert-Coordinator020Inventory($Section, $Inventory) {

@@ -196,23 +196,62 @@ function Get-BoltOnReleaseProductRows {
   )
 }
 
+function Get-BoltOnReleaseLibraryRule {
+  # The ATAP libraries that a BoltOn package may leave unmarked. The same data as UnmarkedOlderKey and UnmarkedUntil in
+  # Ace Deployment/InstallerReleaseRules.ps1: BoltOnRelease-5Stage.Tests.ps1 compares the two, and Ace's tests compare
+  # that file with the Installer. Change all three together.
+  [ordered]@{
+    # AIProxy still ships these with the older Foundation key. Remove a name when its library is signed again.
+    UnmarkedOlderKey = @(
+      'ATAP.Utilities.ETW.dll', 'ATAP.Utilities.Plugin.Interfaces.dll',
+      'ATAP.Utilities.Secrets.BitwardenSecretsManager.dll', 'ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows.dll',
+      'ATAP.Utilities.Secrets.Enumerations.dll', 'ATAP.Utilities.Secrets.Interfaces.dll',
+      'ATAP.Utilities.Secrets.Model.dll', 'ATAP.Utilities.Secrets.StringConstants.dll')
+    # Signed with the current key, but not marked up to and including these releases. Get-BoltOnReleaseProduct adds the
+    # file to RetainedSignedFiles for every later release.
+    UnmarkedUntil    = [ordered]@{
+      File = 'ATAP.Utilities.Sqlite.MigrationContract.dll'
+      'atap-foundation.ai-proxy' = '0.1.24'
+      'atap-consulting.coordinator-communications' = '0.2.1'
+      'atap-consulting.coordinator-orchestrator' = '0.2.1'
+    }
+  }
+}
+
 function Get-BoltOnReleaseProduct {
   <#
   .SYNOPSIS
     Returns the admitted product row for ProductId, or throws.
+  .DESCRIPTION
+    With ReleaseVersion, RetainedSignedFiles is the list for that release: after the last unmarked release of
+    Get-BoltOnReleaseLibraryRule it also holds ATAP.Utilities.Sqlite.MigrationContract.dll. The file is Foundation-signed
+    in its NuGet package. Earlier releases keep the shorter list, so their approval requests can still be verified.
+    Without ReleaseVersion the row is as in the table; the library check then refuses the files of a later release.
   .PARAMETER ProductId
     Exact, case-sensitive product id.
+  .PARAMETER ReleaseVersion
+    The release version. The runner and the independent verification must pass it.
   .OUTPUTS
     PSCustomObject (one row of Get-BoltOnReleaseProductRows).
   .EXAMPLE
-    Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy'
+    Get-BoltOnReleaseProduct -ProductId 'ATAP.Utilities.BoltOns.AIProxy' -ReleaseVersion '0.1.25'
   #>
   [CmdletBinding()]
   [OutputType([pscustomobject])]
-  param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId)
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProductId,
+    [ValidateNotNullOrEmpty()][string]$ReleaseVersion
+  )
   $rows = @(Get-BoltOnReleaseProductRows | Where-Object { $_.ProductId -ceq $ProductId })
   if ($rows.Count -ne 1) { throw "Product '$ProductId' is not a BoltOn release product. Known: $((Get-BoltOnReleaseProductRows).ProductId -join ', ')." }
   if ($rows[0].Status -cne 'Admitted') { throw "Product '$ProductId' is not admitted to the BoltOn release pipeline: $($rows[0].Reason)" }
+  if ($PSBoundParameters.ContainsKey('ReleaseVersion')) {
+    Assert-BoltOnReleaseVersionAllowed -ProductId $ProductId -ReleaseVersion $ReleaseVersion
+    $until = (Get-BoltOnReleaseLibraryRule).UnmarkedUntil
+    if ([version]$ReleaseVersion -gt [version]$until[$rows[0].ProductCode]) {
+      $rows[0].RetainedSignedFiles = @($rows[0].RetainedSignedFiles) + "app/$($until.File)"
+    }
+  }
   return $rows[0]
 }
 

@@ -17,6 +17,18 @@
     "Development": {
       "SqlInstance": "UTAT022\\DEVWHERTZING",
       "Database": "ATAPUtilities"
+    },
+    "Integration": {
+      "SqlInstance": "UTAT022\\INTEGRATION",
+      "Database": "ATAPUtilities"
+    },
+    "QA": {
+      "SqlInstance": "UTAT022\\QA",
+      "Database": "ATAPUtilities"
+    },
+    "Production": {
+      "SqlInstance": "UTAT022\\PRODUCTION",
+      "Database": "ATAPUtilities"
     }
   }
 }

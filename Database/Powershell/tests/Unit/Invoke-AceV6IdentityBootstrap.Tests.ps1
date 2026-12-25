@@ -57,12 +57,12 @@ Describe 'Recorded V00041 bootstrap identity' -Tag 'Unit' {
     }
   }
 
-  It 'resolves identical typed IDs for both supported targets without SQL' {
-    $exp = Get-AceV6BootstrapIdentity -Tier Experimental
-    $dev = Get-AceV6BootstrapIdentity -Tier Development
-    $exp.SqlInstance | Should -BeExactly 'UTAT022\EXPWHERTZING'
-    $dev.SqlInstance | Should -BeExactly 'UTAT022\DEVWHERTZING'
-    foreach ($record in $exp, $dev) {
+  It 'resolves identical typed IDs for all five targets without SQL' {
+    $instances = [ordered]@{ Experimental = 'UTAT022\EXPWHERTZING'; Development = 'UTAT022\DEVWHERTZING'
+      Integration = 'UTAT022\INTEGRATION'; QA = 'UTAT022\QA'; Production = 'UTAT022\PRODUCTION' }
+    foreach ($tier in $instances.Keys) {
+      $record = Get-AceV6BootstrapIdentity -Tier $tier
+      $record.SqlInstance | Should -BeExactly $instances[$tier]
       $record.Database | Should -BeExactly 'ATAPUtilities'
       foreach ($name in $script:ids.Keys) {
         $record.$name | Should -BeOfType ([guid])
@@ -76,6 +76,9 @@ Describe 'Recorded V00041 bootstrap identity' -Tag 'Unit' {
   It 'calls only Ace.BootstrapFirstUser with the reviewed parameters for <Tier>' -ForEach @(
     @{ Tier = 'Experimental'; Instance = 'UTAT022\EXPWHERTZING' }
     @{ Tier = 'Development';  Instance = 'UTAT022\DEVWHERTZING' }
+    @{ Tier = 'Integration';  Instance = 'UTAT022\INTEGRATION' }
+    @{ Tier = 'QA';           Instance = 'UTAT022\QA' }
+    @{ Tier = 'Production';   Instance = 'UTAT022\PRODUCTION' }
   ) {
     $result = Invoke-AceV6BootstrapFirstUser -Tier $Tier -Confirm:$false
 
@@ -91,6 +94,9 @@ Describe 'Recorded V00041 bootstrap identity' -Tag 'Unit' {
   It 'calls only Ace.RegisterHost with the reviewed parameters for <Tier>' -ForEach @(
     @{ Tier = 'Experimental'; Instance = 'UTAT022\EXPWHERTZING' }
     @{ Tier = 'Development';  Instance = 'UTAT022\DEVWHERTZING' }
+    @{ Tier = 'Integration';  Instance = 'UTAT022\INTEGRATION' }
+    @{ Tier = 'QA';           Instance = 'UTAT022\QA' }
+    @{ Tier = 'Production';   Instance = 'UTAT022\PRODUCTION' }
   ) {
     $result = Invoke-AceV6RegisterHost -Tier $Tier -Confirm:$false
 
@@ -121,6 +127,9 @@ Describe 'Recorded V00041 bootstrap identity' -Tag 'Unit' {
   It 'previews both steps for <Tier> without invoking SQL' -ForEach @(
     @{ Tier = 'Experimental' }
     @{ Tier = 'Development' }
+    @{ Tier = 'Integration' }
+    @{ Tier = 'QA' }
+    @{ Tier = 'Production' }
   ) {
     Invoke-AceV6BootstrapFirstUser -Tier $Tier -WhatIf
     Invoke-AceV6RegisterHost -Tier $Tier -WhatIf
@@ -129,9 +138,7 @@ Describe 'Recorded V00041 bootstrap identity' -Tag 'Unit' {
   }
 
   It 'refuses unmapped tier <Tier> before SQL' -ForEach @(
-    @{ Tier = 'Integration' }
-    @{ Tier = 'QA' }
-    @{ Tier = 'Production' }
+    @{ Tier = 'production' }
     @{ Tier = 'Unknown' }
   ) {
     { Get-AceV6BootstrapIdentity -Tier $Tier } | Should -Throw
@@ -159,7 +166,8 @@ Describe 'Recorded V00041 bootstrap identity' -Tag 'Unit' {
     @{ Label = 'a duplicate JSON key'; Pattern = '"schemaVersion": 1,'; Replacement = '"schemaVersion": 1, "schemaVersion": 1,' }
     @{ Label = 'a misbound Development instance'; Pattern = 'DEVWHERTZING'; Replacement = 'EXPWHERTZING' }
     @{ Label = 'a wrong database'; Pattern = 'ATAPUtilities'; Replacement = 'master' }
-    @{ Label = 'an unapproved target in the record'; Pattern = '"Development":'; Replacement = '"Integration":' }
+    @{ Label = 'Production bound to QA'; Pattern = 'UTAT022\\\\PRODUCTION'; Replacement = 'UTAT022\\QA' }
+    @{ Label = 'an unapproved target in the record'; Pattern = '"Development":'; Replacement = '"Staging":' }
   ) {
     $invalid = Join-Path $TestDrive 'invalid.json'
     $contents = $script:identityText -creplace $Pattern, $Replacement

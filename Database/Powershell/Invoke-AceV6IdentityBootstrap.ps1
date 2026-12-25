@@ -8,7 +8,7 @@ function Get-AceV6BootstrapIdentity {
   [CmdletBinding()]
   param(
     [Parameter(Mandatory)]
-    [ValidateSet('Experimental', 'Development', IgnoreCase = $false)]
+    [ValidateSet('Experimental', 'Development', 'Integration', 'QA', 'Production', IgnoreCase = $false)]
     [string] $Tier,
 
     [Parameter()]
@@ -38,6 +38,9 @@ function Get-AceV6BootstrapIdentity {
   $instances = @{
     Experimental = 'UTAT022\EXPWHERTZING'
     Development  = 'UTAT022\DEVWHERTZING'
+    Integration  = 'UTAT022\INTEGRATION'
+    QA           = 'UTAT022\QA'
+    Production   = 'UTAT022\PRODUCTION'
   }
   $database = 'ATAPUtilities'
   $document = [System.Text.Json.JsonDocument]::Parse((Get-Content -LiteralPath $IdentityPath -Raw -ErrorAction Stop))
@@ -99,7 +102,7 @@ function Invoke-AceV6BootstrapFirstUser {
   [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
   param(
     [Parameter(Mandatory)]
-    [ValidateSet('Experimental', 'Development', IgnoreCase = $false)]
+    [ValidateSet('Experimental', 'Development', 'Integration', 'QA', 'Production', IgnoreCase = $false)]
     [string] $Tier,
 
     [Parameter()]
@@ -139,7 +142,7 @@ function Invoke-AceV6RegisterHost {
   [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
   param(
     [Parameter(Mandatory)]
-    [ValidateSet('Experimental', 'Development', IgnoreCase = $false)]
+    [ValidateSet('Experimental', 'Development', 'Integration', 'QA', 'Production', IgnoreCase = $false)]
     [string] $Tier,
 
     [Parameter()]

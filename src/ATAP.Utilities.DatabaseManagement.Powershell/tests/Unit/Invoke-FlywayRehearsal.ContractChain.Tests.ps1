@@ -53,6 +53,9 @@ BeforeAll {
     if ($Text.Contains("SESSION_CONTEXT(N'ATAP.V6LicenseAuthority55.ExpectedCatalog')")) { return 'V6LA55' }
     if ($Text.Contains("SESSION_CONTEXT(N'ATAP.V6FirstDeviceLicense56.ExpectedCatalog')")) { return 'V6FL56' }
     if ($Text.Contains("SESSION_CONTEXT(N'ATAP.V6SuspendedAccountRoles57.ExpectedCatalog')")) { return 'V6SA57' }
+    if ($Text.Contains("SESSION_CONTEXT(N'ATAP.V6DeveloperHostCheck58.ExpectedCatalog')")) { return 'V6DH58' }
+    if ($Text.Contains("SESSION_CONTEXT(N'ATAP.V6RemoveUserDirectory59.ExpectedCatalog')")) { return 'V6RD59' }
+    if ($Text.Contains("SESSION_CONTEXT(N'ATAP.V6OrganizationSeed60.ExpectedCatalog')")) { return 'V6OS60' }
     throw 'Unexpected verifier text'
   }
   function Set-PackageNames([string[]]$Names) {
@@ -302,7 +305,7 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
   }
 
   Context 'the real committed V6 contract' {
-    It 're-verifies the seven-row V6 baseline, walks the 00037 operational-data boundary, the 00039 to 00045 Plain boundaries, then the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056 and 00057 BeforeAfter boundaries (repository migrations)' {
+    It 're-verifies the seven-row V6 baseline, walks the 00037 operational-data boundary, the 00039 to 00045 Plain boundaries, then the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056, 00057, 00058, 00059 and 00060 BeforeAfter boundaries (repository migrations)' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -320,17 +323,17 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       $result.Success | Should -BeTrue
       $result.FlywayResult.Lineage | Should -BeExactly 'V6'
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00034'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
       ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly ('validate,afterV6B,beforeV6O37,validate,migrateV6O37,validate,afterV6O37,validate,migrateV6A39,validate,validate,migrateV6R40,validate,validate,migrateV6F41,validate,validate,migrateV6C42,validate,validate,migrateV6M43,validate,validate,migrateV6V44,validate,validate,migrateV6L45,validate,' +
-        'beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57')
-      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00034,-target=00037,-target=00037,-target=00037,-target=00039,-target=00039,-target=00039,-target=00040,-target=00040,-target=00040,-target=00041,-target=00041,-target=00041,-target=00042,-target=00042,-target=00042,-target=00043,-target=00043,-target=00043,-target=00044,-target=00044,-target=00044,-target=00045,-target=00045,-target=00045,-target=00046,-target=00046,-target=00046,-target=00047,-target=00047,-target=00047,-target=00048,-target=00048,-target=00048,-target=00049,-target=00049,-target=00049,-target=00050,-target=00050,-target=00050,-target=00051,-target=00051,-target=00051,-target=00052,-target=00052,-target=00052,-target=00053,-target=00053,-target=00053,-target=00054,-target=00054,-target=00054,-target=00055,-target=00055,-target=00055,-target=00056,-target=00056,-target=00056,-target=00057,-target=00057,-target=00057'
+        'beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60')
+      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00034,-target=00037,-target=00037,-target=00037,-target=00039,-target=00039,-target=00039,-target=00040,-target=00040,-target=00040,-target=00041,-target=00041,-target=00041,-target=00042,-target=00042,-target=00042,-target=00043,-target=00043,-target=00043,-target=00044,-target=00044,-target=00044,-target=00045,-target=00045,-target=00045,-target=00046,-target=00046,-target=00046,-target=00047,-target=00047,-target=00047,-target=00048,-target=00048,-target=00048,-target=00049,-target=00049,-target=00049,-target=00050,-target=00050,-target=00050,-target=00051,-target=00051,-target=00051,-target=00052,-target=00052,-target=00052,-target=00053,-target=00053,-target=00053,-target=00054,-target=00054,-target=00054,-target=00055,-target=00055,-target=00055,-target=00056,-target=00056,-target=00056,-target=00057,-target=00057,-target=00057,-target=00058,-target=00058,-target=00058,-target=00059,-target=00059,-target=00059,-target=00060,-target=00060,-target=00060'
       ($script:flywayCalls[0].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00034|-ignoreMigrationPatterns=*:pending'
       # 00045 is no longer the head: its closing validate keeps 00046/00047 pending.
       ($script:flywayCalls[24].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00045|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00057|-ignoreMigrationPatterns='
-      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Baseline34.ExpectedCatalog|ATAP.V6Operational37.ExpectedCatalog|ATAP.V6ProductCatalog46.ExpectedCatalog|ATAP.V6ProductIssuance47.ExpectedCatalog|ATAP.V6ReleaseSidecar48.ExpectedCatalog|ATAP.V6DeviceClaimRejection49.ExpectedCatalog|ATAP.V6OrganizationCompleteness50.ExpectedCatalog|ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog|ATAP.V6CommanderOwnProfile52.ExpectedCatalog|ATAP.V6ClaimCodeGeneration53.ExpectedCatalog|ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog|ATAP.V6LicenseAuthority55.ExpectedCatalog|ATAP.V6FirstDeviceLicense56.ExpectedCatalog|ATAP.V6SuspendedAccountRoles57.ExpectedCatalog'
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00060|-ignoreMigrationPatterns='
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Baseline34.ExpectedCatalog|ATAP.V6Operational37.ExpectedCatalog|ATAP.V6ProductCatalog46.ExpectedCatalog|ATAP.V6ProductIssuance47.ExpectedCatalog|ATAP.V6ReleaseSidecar48.ExpectedCatalog|ATAP.V6DeviceClaimRejection49.ExpectedCatalog|ATAP.V6OrganizationCompleteness50.ExpectedCatalog|ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog|ATAP.V6CommanderOwnProfile52.ExpectedCatalog|ATAP.V6ClaimCodeGeneration53.ExpectedCatalog|ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog|ATAP.V6LicenseAuthority55.ExpectedCatalog|ATAP.V6FirstDeviceLicense56.ExpectedCatalog|ATAP.V6SuspendedAccountRoles57.ExpectedCatalog|ATAP.V6DeveloperHostCheck58.ExpectedCatalog|ATAP.V6RemoveUserDirectory59.ExpectedCatalog|ATAP.V6OrganizationSeed60.ExpectedCatalog'
     }
-    It 're-verifies the 00037 BeforeAfter boundary, walks the 00039 to 00045 Plain boundaries, then the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056 and 00057 BeforeAfter boundaries, from a clone already at 00037 (repository migrations)' {
+    It 're-verifies the 00037 BeforeAfter boundary, walks the 00039 to 00045 Plain boundaries, then the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056, 00057, 00058, 00059 and 00060 BeforeAfter boundaries, from a clone already at 00037 (repository migrations)' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -340,20 +343,20 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       $script:parameters.FlywaySqlMigrationsPath = $realSql
       Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
         $tag = Get-V6VerifierTag $CommandText
-        $tag | Should -BeIn @('V6O37', 'V6PC46', 'V6PI47', 'V6RS48', 'V6DR49', 'V6OC50', 'V6TS51', 'V6OP52', 'V6CG53', 'V6CL54', 'V6LA55', 'V6FL56', 'V6SA57')
+        $tag | Should -BeIn @('V6O37', 'V6PC46', 'V6PI47', 'V6RS48', 'V6DR49', 'V6OC50', 'V6TS51', 'V6OP52', 'V6CG53', 'V6CL54', 'V6LA55', 'V6FL56', 'V6SA57', 'V6DH58', 'V6RD59', 'V6OS60')
         $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
         $script:events.Add("$phase$tag")
         [pscustomobject]@{ FixturePhase = "$phase$tag" }
       }
       $result = Invoke-FlywayRehearsal @script:parameters
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00037'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
       ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly ('beforeV6O37,validate,migrateV6O37,validate,afterV6O37,validate,migrateV6A39,validate,validate,migrateV6R40,validate,validate,migrateV6F41,validate,validate,migrateV6C42,validate,validate,migrateV6M43,validate,validate,migrateV6V44,validate,validate,migrateV6L45,validate,' +
-        'beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57')
-      $script:flywayCalls.Count | Should -Be 60
-      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Operational37.ExpectedCatalog|ATAP.V6ProductCatalog46.ExpectedCatalog|ATAP.V6ProductIssuance47.ExpectedCatalog|ATAP.V6ReleaseSidecar48.ExpectedCatalog|ATAP.V6DeviceClaimRejection49.ExpectedCatalog|ATAP.V6OrganizationCompleteness50.ExpectedCatalog|ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog|ATAP.V6CommanderOwnProfile52.ExpectedCatalog|ATAP.V6ClaimCodeGeneration53.ExpectedCatalog|ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog|ATAP.V6LicenseAuthority55.ExpectedCatalog|ATAP.V6FirstDeviceLicense56.ExpectedCatalog|ATAP.V6SuspendedAccountRoles57.ExpectedCatalog'
+        'beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60')
+      $script:flywayCalls.Count | Should -Be 69
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6Operational37.ExpectedCatalog|ATAP.V6ProductCatalog46.ExpectedCatalog|ATAP.V6ProductIssuance47.ExpectedCatalog|ATAP.V6ReleaseSidecar48.ExpectedCatalog|ATAP.V6DeviceClaimRejection49.ExpectedCatalog|ATAP.V6OrganizationCompleteness50.ExpectedCatalog|ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog|ATAP.V6CommanderOwnProfile52.ExpectedCatalog|ATAP.V6ClaimCodeGeneration53.ExpectedCatalog|ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog|ATAP.V6LicenseAuthority55.ExpectedCatalog|ATAP.V6FirstDeviceLicense56.ExpectedCatalog|ATAP.V6SuspendedAccountRoles57.ExpectedCatalog|ATAP.V6DeveloperHostCheck58.ExpectedCatalog|ATAP.V6RemoveUserDirectory59.ExpectedCatalog|ATAP.V6OrganizationSeed60.ExpectedCatalog'
     }
-    It 'runs the V00045 Plain boundary, then the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056 and 00057 BeforeAfter boundaries, when the source is already at V00044' {
+    It 'runs the V00045 Plain boundary, then the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056, 00057, 00058, 00059 and 00060 BeforeAfter boundaries, when the source is already at V00044' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -371,10 +374,10 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
 
       $result.Success | Should -BeTrue
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00044'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,migrateV6L45,validate,beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'validate,migrateV6L45,validate,beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60'
     }
-    It 'upgrades a V00045 clone through the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056 and 00057 BeforeAfter boundaries' {
+    It 'upgrades a V00045 clone through the 00046, 00047, 00048, 00049, 00050, 00051, 00052, 00053, 00054, 00055, 00056, 00057, 00058, 00059 and 00060 BeforeAfter boundaries' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -392,14 +395,14 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
 
       $result.Success | Should -BeTrue
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00045'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57'
-      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00046,-target=00046,-target=00046,-target=00047,-target=00047,-target=00047,-target=00048,-target=00048,-target=00048,-target=00049,-target=00049,-target=00049,-target=00050,-target=00050,-target=00050,-target=00051,-target=00051,-target=00051,-target=00052,-target=00052,-target=00052,-target=00053,-target=00053,-target=00053,-target=00054,-target=00054,-target=00054,-target=00055,-target=00055,-target=00055,-target=00056,-target=00056,-target=00056,-target=00057,-target=00057,-target=00057'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6PC46,validate,migrateV6PC46,validate,afterV6PC46,beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60'
+      ($script:flywayCalls.Arguments | ForEach-Object { $_ } | Where-Object { $_ -like '-target=*' }) -join ',' | Should -BeExactly '-target=00046,-target=00046,-target=00046,-target=00047,-target=00047,-target=00047,-target=00048,-target=00048,-target=00048,-target=00049,-target=00049,-target=00049,-target=00050,-target=00050,-target=00050,-target=00051,-target=00051,-target=00051,-target=00052,-target=00052,-target=00052,-target=00053,-target=00053,-target=00053,-target=00054,-target=00054,-target=00054,-target=00055,-target=00055,-target=00055,-target=00056,-target=00056,-target=00056,-target=00057,-target=00057,-target=00057,-target=00058,-target=00058,-target=00058,-target=00059,-target=00059,-target=00059,-target=00060,-target=00060,-target=00060'
       ($script:flywayCalls[2].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00046|-ignoreMigrationPatterns=*:pending'
-      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00057|-ignoreMigrationPatterns='
-      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6ProductCatalog46.ExpectedCatalog|ATAP.V6ProductIssuance47.ExpectedCatalog|ATAP.V6ReleaseSidecar48.ExpectedCatalog|ATAP.V6DeviceClaimRejection49.ExpectedCatalog|ATAP.V6OrganizationCompleteness50.ExpectedCatalog|ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog|ATAP.V6CommanderOwnProfile52.ExpectedCatalog|ATAP.V6ClaimCodeGeneration53.ExpectedCatalog|ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog|ATAP.V6LicenseAuthority55.ExpectedCatalog|ATAP.V6FirstDeviceLicense56.ExpectedCatalog|ATAP.V6SuspendedAccountRoles57.ExpectedCatalog'
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00060|-ignoreMigrationPatterns='
+      ($script:boundKeys -join '|') | Should -BeExactly 'ATAP.V6ProductCatalog46.ExpectedCatalog|ATAP.V6ProductIssuance47.ExpectedCatalog|ATAP.V6ReleaseSidecar48.ExpectedCatalog|ATAP.V6DeviceClaimRejection49.ExpectedCatalog|ATAP.V6OrganizationCompleteness50.ExpectedCatalog|ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog|ATAP.V6CommanderOwnProfile52.ExpectedCatalog|ATAP.V6ClaimCodeGeneration53.ExpectedCatalog|ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog|ATAP.V6LicenseAuthority55.ExpectedCatalog|ATAP.V6FirstDeviceLicense56.ExpectedCatalog|ATAP.V6SuspendedAccountRoles57.ExpectedCatalog|ATAP.V6DeveloperHostCheck58.ExpectedCatalog|ATAP.V6RemoveUserDirectory59.ExpectedCatalog|ATAP.V6OrganizationSeed60.ExpectedCatalog'
     }
-    It 're-verifies the 00047 BeforeAfter boundary, then applies 00048 to 00057, from a clone already at V00047' {
+    It 're-verifies the 00047 BeforeAfter boundary, then applies 00048 to 00060, from a clone already at V00047' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -410,7 +413,7 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
         $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
         $tag = Get-V6VerifierTag $CommandText
-        $tag | Should -BeIn @('V6PI47', 'V6RS48', 'V6DR49', 'V6OC50', 'V6TS51', 'V6OP52', 'V6CG53', 'V6CL54', 'V6LA55', 'V6FL56', 'V6SA57')
+        $tag | Should -BeIn @('V6PI47', 'V6RS48', 'V6DR49', 'V6OC50', 'V6TS51', 'V6OP52', 'V6CG53', 'V6CL54', 'V6LA55', 'V6FL56', 'V6SA57', 'V6DH58', 'V6RD59', 'V6OS60')
         [pscustomobject]@{ FixturePhase = "$phase$tag" }
       }
 
@@ -418,12 +421,12 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
 
       $result.Success | Should -BeTrue
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00047'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57'
-      $script:historyCount | Should -Be 30
-      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00057|-ignoreMigrationPatterns='
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6PI47,validate,migrateV6PI47,validate,afterV6PI47,beforeV6RS48,validate,migrateV6RS48,validate,afterV6RS48,beforeV6DR49,validate,migrateV6DR49,validate,afterV6DR49,beforeV6OC50,validate,migrateV6OC50,validate,afterV6OC50,beforeV6TS51,validate,migrateV6TS51,validate,afterV6TS51,beforeV6OP52,validate,migrateV6OP52,validate,afterV6OP52,beforeV6CG53,validate,migrateV6CG53,validate,afterV6CG53,beforeV6CL54,validate,migrateV6CL54,validate,afterV6CL54,beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60'
+      $script:historyCount | Should -Be 33
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00060|-ignoreMigrationPatterns='
     }
-    It 're-verifies the 00055 BeforeAfter boundary, then applies 00056 and 00057, from a clone already at V00055' {
+    It 're-verifies the 00055 BeforeAfter boundary, then applies 00056, 00057, 00058, 00059 and 00060, from a clone already at V00055' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -434,7 +437,7 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
         $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
         $tag = Get-V6VerifierTag $CommandText
-        $tag | Should -BeIn @('V6LA55', 'V6FL56', 'V6SA57')
+        $tag | Should -BeIn @('V6LA55', 'V6FL56', 'V6SA57', 'V6DH58', 'V6RD59', 'V6OS60')
         [pscustomobject]@{ FixturePhase = "$phase$tag" }
       }
 
@@ -442,12 +445,12 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
 
       $result.Success | Should -BeTrue
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00055'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57'
-      $script:historyCount | Should -Be 30
-      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00057|-ignoreMigrationPatterns='
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6LA55,validate,migrateV6LA55,validate,afterV6LA55,beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60'
+      $script:historyCount | Should -Be 33
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00060|-ignoreMigrationPatterns='
     }
-    It 're-verifies the 00056 BeforeAfter boundary, then applies 00057, from a clone already at V00056' {
+    It 're-verifies the 00056 BeforeAfter boundary, then applies 00057, 00058, 00059 and 00060, from a clone already at V00056' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
       $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
       $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
@@ -458,7 +461,7 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
       Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
         $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
         $tag = Get-V6VerifierTag $CommandText
-        $tag | Should -BeIn @('V6FL56', 'V6SA57')
+        $tag | Should -BeIn @('V6FL56', 'V6SA57', 'V6DH58', 'V6RD59', 'V6OS60')
         [pscustomobject]@{ FixturePhase = "$phase$tag" }
       }
 
@@ -466,10 +469,34 @@ Describe 'Invoke-FlywayRehearsal contract chain' -Tag 'Unit', 'RehearsalContract
 
       $result.Success | Should -BeTrue
       $result.FlywayResult.BaselineVersion | Should -BeExactly '00056'
-      $result.FlywayResult.TargetVersion | Should -BeExactly '00057'
-      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57'
-      $script:historyCount | Should -Be 30
-      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00057|-ignoreMigrationPatterns='
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6FL56,validate,migrateV6FL56,validate,afterV6FL56,beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60'
+      $script:historyCount | Should -Be 33
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00060|-ignoreMigrationPatterns='
+    }
+    It 're-verifies the 00057 BeforeAfter boundary, then applies 00058, 00059 and 00060, from a clone already at V00057' {
+      $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'
+      $realSql = Join-Path $repositoryRoot 'Database/Flyway/SQL'
+      $contract = Read-RehearsalBoundaryContract -Path $real -MigrationNames @(Get-ChildItem -LiteralPath $realSql -File | ForEach-Object Name)
+      $script:pins = @($contract.PackageMigrations)
+      Set-Baseline '00057'
+      $script:parameters.FixtureContractPath = $real
+      $script:parameters.FlywaySqlMigrationsPath = $realSql
+      Mock Invoke-DatabaseSqlQuery -ParameterFilter { $CommandText.StartsWith('DECLARE @VerificationPhase nvarchar(8)=N') } {
+        $phase = if ($CommandText.StartsWith("DECLARE @VerificationPhase nvarchar(8)=N'Before';")) { 'Before' } else { 'After' }
+        $tag = Get-V6VerifierTag $CommandText
+        $tag | Should -BeIn @('V6SA57', 'V6DH58', 'V6RD59', 'V6OS60')
+        [pscustomobject]@{ FixturePhase = "$phase$tag" }
+      }
+
+      $result = Invoke-FlywayRehearsal @script:parameters
+
+      $result.Success | Should -BeTrue
+      $result.FlywayResult.BaselineVersion | Should -BeExactly '00057'
+      $result.FlywayResult.TargetVersion | Should -BeExactly '00060'
+      ($result.FlywayResult.CompletedPhases -join ',') | Should -BeExactly 'beforeV6SA57,validate,migrateV6SA57,validate,afterV6SA57,beforeV6DH58,validate,migrateV6DH58,validate,afterV6DH58,beforeV6RD59,validate,migrateV6RD59,validate,afterV6RD59,beforeV6OS60,validate,migrateV6OS60,validate,afterV6OS60'
+      $script:historyCount | Should -Be 33
+      ($script:flywayCalls[-1].Arguments -join '|') | Should -BeExactly '-defaultSchema=dbo|-table=flyway_schema_history|-target=00060|-ignoreMigrationPatterns='
     }
     It 'refuses a pre-V6 tier clone (legacy V00010 checksum) before any Flyway call' {
       $real = Join-Path $repositoryRoot 'Database/Verify/RehearsalBoundaries.json'

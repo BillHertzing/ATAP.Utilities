@@ -31,8 +31,9 @@ not part of the migration. Run each step separately under the approval for that 
   If this table and the function ever differ, the function is right.
 
 - Use the [V00041 identity record](../Powershell/AceV6BootstrapIdentity.json) for steps 1 and 2. It binds the same
-  person, household and UTAT022 host to `ATAPUtilities` on `UTAT022\EXPWHERTZING` and `UTAT022\DEVWHERTZING`.
-  Integration, QA and Production require an approved identity binding before using this workflow.
+  person, household and UTAT022 host to `ATAPUtilities` on each of the five tier instances of UTAT022.
+  Integration, QA and Production require an approved identity binding before using this workflow. The record names the
+  target; it is not that approval, which is given for each tier and each step.
 - Keep the service, Windows binding and enrollment request IDs in that tier's evidence folder. Reuse the recorded
   inputs on an approved repeat. The stored procedures return `ExactReplay` for an exact repeat and refuse conflicting
   existing data.
@@ -54,17 +55,19 @@ These are fixed in the migration. AceCommander's credential-profile configuratio
 
 `Ace.BootstrapFirstUser` creates the account, person, organization, primary membership and Owner role. It creates
 these rows only while the database has no user. Use the five IDs already recorded for Bill Hertzing and the
-Hertzing Household.
+Hertzing Household. Since V00060 the step also creates ATAP Consulting and ATAP Foundation, but only when the household has the
+recorded ID `dcb6f98f-b069-4900-bacd-279ff0f081fd`; the helper below always uses it.
 
 ```powershell
 $utilitiesRoot = '<ATAP.Utilities worktree root>'
 . (Join-Path $utilitiesRoot 'Database\Powershell\Invoke-AceV6IdentityBootstrap.ps1')
-$tier = 'Experimental' # or 'Development'
+$tier = 'Experimental' # or 'Development', 'Integration', 'QA', 'Production'
 Invoke-AceV6BootstrapFirstUser -Tier $tier -WhatIf
 ```
 
 After Bill approves step 1 for that tier, replace `-WhatIf` with `-Confirm`. Expect `Disposition = Created` or
 `ExactReplay`. If the procedure refuses conflicting existing rows, stop for review before proceeding to step 2.
+Then confirm that `Ace.Organization` holds both ATAP organizations; a skipped seed is not reported as an error.
 
 ## Step 2. The host UTAT022
 
@@ -93,7 +96,7 @@ The service account must already exist as an enabled Windows login on the instan
 account and the service name from `Resolve-AceCommanderServiceAccount`; never type them. Replace
 `${SPRINT_WORKTREE_PATH_ACE}` with the Ace sprint worktree path (or the stable Ace path after the sprint).
 
-Before running step 3, read the fixed `HostId` and `UserId` for the same Experimental or Development target through
+Before running step 3, read the fixed `HostId` and `UserId` for the same target tier through
 `Get-AceV6BootstrapIdentity`. The resolver does no SQL work. Use these IDs as the host and registered-by user for
 H35. Mint and record one separate `AceCommanderServiceId` for the target tier's service on its first registration.
 Reuse that tier's recorded service ID on a repeat.

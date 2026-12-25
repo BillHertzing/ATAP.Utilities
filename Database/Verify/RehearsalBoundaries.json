@@ -188,6 +188,24 @@
       "script": "V00057__V6_Ace_Suspended_Account_Roles.sql",
       "description": "V6 Ace Suspended Account Roles",
       "checksum": -1219236494
+    },
+    {
+      "version": "00058",
+      "script": "V00058__V6_Ace_Developer_Host_Check.sql",
+      "description": "V6 Ace Developer Host Check",
+      "checksum": 1612347141
+    },
+    {
+      "version": "00059",
+      "script": "V00059__V6_Ace_Remove_Organization_User_Directory.sql",
+      "description": "V6 Ace Remove Organization User Directory",
+      "checksum": -604757730
+    },
+    {
+      "version": "00060",
+      "script": "V00060__V6_Ace_Seed_ATAP_Organizations.sql",
+      "description": "V6 Ace Seed ATAP Organizations",
+      "checksum": -1020958465
     }
   ],
   "boundaries": [
@@ -407,6 +425,45 @@
           "sha256": "BD2A10B137780455F78AE22F8747074F0C31B21EF8482D883F8DC1DE47BDC2F1"
         }
       ]
+    },
+    {
+      "version": "00058",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6DH58",
+      "sessionContextKey": "ATAP.V6DeveloperHostCheck58.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_DeveloperHostCheck_V00058.sql",
+          "sha256": "BC1AB08001D25BDBF70CB410AF025E6F3611F47194A08C5F88C15CA833162895"
+        }
+      ]
+    },
+    {
+      "version": "00059",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6RD59",
+      "sessionContextKey": "ATAP.V6RemoveUserDirectory59.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_RemoveUserDirectory_V00059.sql",
+          "sha256": "6FED6318FC448CC17B4CCD56904BDDB83BA931D4C7953978200646D18C6B320C"
+        }
+      ]
+    },
+    {
+      "version": "00060",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6OS60",
+      "sessionContextKey": "ATAP.V6OrganizationSeed60.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OrganizationSeed_V00060.sql",
+          "sha256": "7EB5422F58B557AA1686E6B25ABADDE23FA0813CD1DE31E7CBC405270F915788"
+        }
+      ]
     }
   ],
   "admittedBaselines": [
@@ -427,7 +484,8 @@
     "00053",
     "00054",
     "00055",
-    "00056"
+    "00056",
+    "00057"
   ],
   "refusedLineages": [
     {

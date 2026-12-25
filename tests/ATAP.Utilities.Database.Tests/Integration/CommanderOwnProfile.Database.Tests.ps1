@@ -3,9 +3,8 @@
 
 <#
   B4 (V6 user-code move, phase B): behaviour of the Commander own-profile migration on a disposable database.
-  The migration adds Ace.ReadOwnProfile, Ace.SaveOwnProfile, Ace.ReadOwnPreferences, Ace.SaveOwnPreferences and
-  Ace.ReadOrganizationUserDirectory (refusals 61820-61829) in V00052__V6_Ace_Commander_Own_Profile.sql (0.1.44).
-  B3 (Bill, 2026-12-13): the user directory is visible to Owners and Administrators.
+  V00052__V6_Ace_Commander_Own_Profile.sql (0.1.44) adds Ace.ReadOwnProfile, Ace.SaveOwnProfile, Ace.ReadOwnPreferences and
+  Ace.SaveOwnPreferences (refusals 61820-61829). Its Ace.ReadOrganizationUserDirectory was removed by V00059.
 
   Opt-in (both required; there is no default target):
     ATAP_OWNPROFILE_DISPOSABLE_AUTHORIZATION = AUTHORIZE_V6_OWN_PROFILE_DISPOSABLE
@@ -17,7 +16,7 @@
 
 Set-StrictMode -Version Latest
 
-Describe 'Commander own profile, preferences and user directory (V6 phase B)' -Tag 'Integration', 'RequiresSql' {
+Describe 'Commander own profile and preferences (V6 phase B)' -Tag 'Integration', 'RequiresSql' {
   $authorization = [Environment]::GetEnvironmentVariable('ATAP_OWNPROFILE_DISPOSABLE_AUTHORIZATION', 'Process')
   $canRun = $authorization -ceq 'AUTHORIZE_V6_OWN_PROFILE_DISPOSABLE' -and
     [Environment]::GetEnvironmentVariable('ATAP_OWNPROFILE_DISPOSABLE_SQL_INSTANCE', 'Process')
@@ -148,7 +147,6 @@ COMMIT TRANSACTION;
     $script:save = 'EXEC Ace.SaveOwnProfile @UserId=@u,@AccountPhiloteId=@ph,@PassphraseV1=@k1,@PassphraseV2=@k2,' +
       '@NewRowKeyVersion=@nv,@Email=@em,@FirstName=@fn,@LastName=@ln,@ExpectedProfileRowVersion=@pv,' +
       '@PreferredTheme=@th,@IsDarkMode=@dm,@Language=@lg,@TimeZoneId=@tz,@ExpectedSettingsRowVersion=@sv'
-    $script:directory = 'EXEC Ace.ReadOrganizationUserDirectory @UserId=@u,@AccountPhiloteId=@ph'
 
     function Get-SaveArguments([hashtable] $Overrides) {
       $arguments = @{ u = $script:u; ph = $script:ph; k1 = $script:k1; k2 = $script:k2; nv = [byte]2
@@ -157,12 +155,6 @@ COMMIT TRANSACTION;
       foreach ($key in $Overrides.Keys) { $arguments[$key] = $Overrides[$key] }
       $arguments
     }
-
-    # B3-VISIBILITY (Bill, 2026-12-13): Owners and Administrators. The tests below follow the live rule; this guard
-    # refuses any migration that carries a different one.
-    $definition = (Invoke-Fx "SELECT OBJECT_DEFINITION(OBJECT_ID(N'Ace.ReadOrganizationUserDirectory')) AS D").Sets[0].Rows[0].D
-    $script:administratorsSeeDirectory = $definition -match "r\.RoleCode IN \('Owner', 'Administrator'\)"
-    if (-not $script:administratorsSeeDirectory) { throw 'B3: Ace.ReadOrganizationUserDirectory must admit Owner and Administrator (Bill, 2026-12-13).' }
   }
 
   AfterAll {
@@ -338,7 +330,7 @@ COMMIT TRANSACTION;
     }
   }
 
-  # R8 (CL-D21-24): one account's UserId with the other account's real Philote is refused by all five procedures.
+  # R8 (CL-D21-24): one account's UserId with the other account's real Philote is refused by all four procedures.
   # Both accounts have profile, settings and preference rows by now. The saves send the named user's current row
   # versions and new values, so without the owner check they would write.
   Context 'Owner refusal with another account''s real Philote (61820)' {
@@ -394,49 +386,17 @@ COMMIT TRANSACTION;
       Get-OwnedRows | Should -BeExactly $before
     }
 
-    It 'ReadOrganizationUserDirectory refuses the <_> user''s ID with the other''s Philote' -ForEach 'first', 'second' -Skip:(-not $canRun) {
-      $pair = Get-Pair $_
-      (Invoke-Fx $script:directory @{ u = $pair.u; ph = $pair.ph }).Number | Should -Be 61820
+    It 'has no user directory procedure since V00059' -Skip:(-not $canRun) {
+      (Invoke-Fx "SELECT COUNT(*) AS N FROM sys.objects WHERE name = N'ReadOrganizationUserDirectory'").Sets[0].Rows[0].N | Should -Be 0
     }
   }
 
-  Context 'Directory (B3)' {
-    It 'shows the Owner both accounts, with a profile flag and no PII columns' -Skip:(-not $canRun) {
-      $result = Invoke-Fx $script:directory @{ u = $script:u; ph = $script:ph }
-      $result.Ok | Should -BeTrue -Because $result.Message
-      $columns = @($result.Sets[0].Columns | ForEach-Object ColumnName)
-      @($columns | Where-Object { $_ -match 'FirstName|LastName|Email|Phone|Password|Lookup|Hash' }) | Should -BeNullOrEmpty
-      (@($result.Sets[0].Rows | ForEach-Object { "$($_.UserId)" }) | Sort-Object) -join ',' |
-        Should -Be ((@("$($script:u)", "$($script:u2)") | Sort-Object) -join ',')
-      @($result.Sets[0].Rows | Where-Object { $_.HasProfile -ne $true }).Count | Should -Be 0
-    }
-
-    It 'refuses a Philote that is not the account''s (61820)' -Skip:(-not $canRun) {
-      (Invoke-Fx $script:directory @{ u = $script:u; ph = [guid]::NewGuid() }).Number | Should -Be 61820
-    }
-
-    It 'shows a plain member nothing' -Skip:(-not $canRun) {
-      $result = Invoke-Fx $script:directory @{ u = $script:u2; ph = $script:ph2 }
-      $result.Ok | Should -BeTrue
-      $result.Sets[0].Rows.Count | Should -Be 0
-    }
-
-    It 'follows the B3-VISIBILITY rule for an Administrator' -Skip:(-not $canRun) {
-      $grant = Invoke-Fx 'EXEC Ace.SetOrganizationRole @OrganizationId=@org,@PersonId=@pe2,@RoleCode=''Administrator'',@IsGranted=1,@ActingUserId=@u' @{
-        org = $script:org; pe2 = $script:pe2; u = $script:u }
-      $grant.Ok | Should -BeTrue -Because $grant.Message
-      $expected = if ($script:administratorsSeeDirectory) { 2 } else { 0 }
-      (Invoke-Fx $script:directory @{ u = $script:u2; ph = $script:ph2 }).Sets[0].Rows.Count | Should -Be $expected
-    }
-
-    It 'refuses a suspended account everywhere (61820) and shows its status to the Owner' -Skip:(-not $canRun) {
+  Context 'A suspended account' {
+    It 'is refused everywhere (61820)' -Skip:(-not $canRun) {
       (Invoke-Fx "UPDATE Ace.UserState SET StatusCode = 'Suspended' WHERE UserId = @u2" @{ u2 = $script:u2 }).Ok | Should -BeTrue
       (Invoke-Fx $script:read @{ u = $script:u2; ph = $script:ph2; k1 = $script:k1; k2 = $null }).Number | Should -Be 61820
       (Invoke-Fx 'EXEC Ace.SaveOwnPreferences @UserId=@u,@AccountPhiloteId=@ph,@ColorScheme=N''x''' @{ u = $script:u2; ph = $script:ph2 }).Number |
         Should -Be 61820
-      (Invoke-Fx $script:directory @{ u = $script:u2; ph = $script:ph2 }).Number | Should -Be 61820
-      $row = (Invoke-Fx $script:directory @{ u = $script:u; ph = $script:ph }).Sets[0].Rows | Where-Object UserId -eq $script:u2
-      $row.AccountStatus | Should -Be 'Suspended'
     }
   }
 
@@ -467,19 +427,6 @@ COMMIT TRANSACTION;
     It 'cannot read Ace.User or call the decrypt procedure directly (229)' -Skip:(-not $canRun) {
       (Get-CallerError 'SELECT TOP (1) UserId FROM Ace.[User];' @{}).Err | Should -Be 229
       (Get-CallerError 'EXEC Ace.usp_GetDecryptedUserInformation @u, @k2, 2;' @{ u = $script:u; k2 = $script:k2 }).Err | Should -Be 229
-    }
-  }
-
-  Context 'Directory after the caller loses the B3 role' {
-    It 'is empty, not refused' -Skip:(-not $canRun) {
-      $revoke = Invoke-Fx ('INSERT INTO Ace.OrganizationRoleState (OwnerUserId, OwnerOrganizationId, CreatedByUserId, ' +
-        'OrganizationRoleStateId, OrganizationId, PersonId, RoleCode, IsGranted, EffectiveFromUtc, RecordedAtUtc) ' +
-        "VALUES (NULL, @org, @u, NEWID(), @org, @pe, 'Owner', 0, SYSUTCDATETIME(), SYSUTCDATETIME());") @{
-        org = $script:org; u = $script:u; pe = $script:pe }
-      $revoke.Ok | Should -BeTrue -Because $revoke.Message
-      $result = Invoke-Fx $script:directory @{ u = $script:u; ph = $script:ph }
-      $result.Ok | Should -BeTrue
-      $result.Sets[0].Rows.Count | Should -Be 0
     }
   }
 }

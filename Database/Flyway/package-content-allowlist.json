@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.49",
+  "sourceVersion": "0.1.50",
   "files": [
     {
       "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
@@ -152,6 +152,21 @@
       "path": "SQL/V00057__V6_Ace_Suspended_Account_Roles.sql",
       "kind": "migration",
       "sha256": "2A96790D9650C4444CEA9A4C5FB6ADD9362983B67D22169FE0391BF7CBA66AA4"
+    },
+    {
+      "path": "SQL/V00058__V6_Ace_Developer_Host_Check.sql",
+      "kind": "migration",
+      "sha256": "C957826BEAF5044A4FF1F078DC7E1CD1035E9CA269E1C02D5CF8256B12053A06"
+    },
+    {
+      "path": "SQL/V00059__V6_Ace_Remove_Organization_User_Directory.sql",
+      "kind": "migration",
+      "sha256": "5D66765D0E5D28CDA2F84E01088D59E5F6B5DE9CC67FD6A7808FA02BA5BDB532"
+    },
+    {
+      "path": "SQL/V00060__V6_Ace_Seed_ATAP_Organizations.sql",
+      "kind": "migration",
+      "sha256": "D0D875B8187348A40C2D661F0090C5B6534705B0F530CB5AFB3FB69059FE1BB2"
     }
   ]
 }

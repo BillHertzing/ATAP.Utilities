@@ -1,5 +1,15 @@
 # ATAPUtilities.Database release notes
 
+## 0.1.50 (2026-12-24)
+
+V00058 adds `Ace.ReadDeveloperHostCheck`: whether a host is a developer host of an organization that owns it now. AceCommander
+calls it for the AceOutpost Developer Installer. `AceDeviceGateway` may execute it. It reads only.
+V00059 removes `Ace.ReadOrganizationUserDirectory`. AceCommander has not called it since 0.1.39.
+V00060 seeds ATAP Consulting and ATAP Foundation as Provisional organizations under Hertzing Household, on a database that has
+this Household and when it is created as the first organization. They get no tier row, so they cannot take devices or licenses yet.
+Existing organizations are not changed. The migration stops (63596) if one of the two IDs or names is already used otherwise.
+Rehearsals accept a V00057 baseline. No previous migration changes. Never apply 0.1.48.
+
 ## 0.1.49 (2026-12-22)
 
 V00057 removes the organization roles of an account that is not active. `Ace.OrganizationRolesAt` returns no role for it,

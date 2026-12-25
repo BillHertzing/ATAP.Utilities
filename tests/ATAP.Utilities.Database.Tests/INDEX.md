@@ -35,6 +35,7 @@ a target explicitly. There is no implicit `localhost` default.
 | `Integration/RPRRSBSI-V4-CoreIdentityOverlay.Database.Tests.ps1` | `ATAP_TASK15140C_V4_DISPOSABLE_AUTHORIZATION` (its offline fixture `Describe` is tagged `Integration` only) |
 | `Integration/CommanderOwnProfile.Database.Tests.ps1` | `ATAP_OWNPROFILE_DISPOSABLE_AUTHORIZATION` and `..._SQL_INSTANCE` (local DevWhertzing only) |
 | `Integration/SuspendedAccountRoles.Database.Tests.ps1` | `ATAP_SUSPENDEDROLES_DISPOSABLE_AUTHORIZATION` and `..._SQL_INSTANCE` (local ExpWhertzing only) |
+| `Integration/AtapOrganizationSeed.Database.Tests.ps1` | `ATAP_ORGANIZATIONSEED_DISPOSABLE_AUTHORIZATION` and `..._SQL_INSTANCE` (local ExpWhertzing only) |
 
 The `Unit/` migration files also contain disposable-database checks that skip themselves unless their own
 authorization variable is set.

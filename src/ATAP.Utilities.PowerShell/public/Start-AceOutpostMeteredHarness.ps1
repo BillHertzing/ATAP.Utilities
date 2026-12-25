@@ -585,7 +585,7 @@ function Start-AceOutpostMeteredHarness {
       if ($ApiCredits) {
         # Checked before a secret is read. The port is a placeholder until the gateway listens.
         $codexApiSettings = Resolve-AceOutpostCodexApiSettings -HarnessPath $resolvedHarnessPath -WorkingDirectory $WorkingDirectory
-        $null = Get-AceOutpostCodexApiArguments -GatewayPort 1 -ContextWindow $codexApiSettings.ContextWindow -ArgumentList $ArgumentList
+        $null = Get-AceOutpostCodexApiArguments -GatewayPort 1 -ContextWindow $codexApiSettings.ContextWindow -Model $codexApiBinding.AllowedModels[0] -ArgumentList $ArgumentList
       }
 
       # Precondition 3 of 3 - the credential must resolve to a valid pair (packet section 6.2).
@@ -764,7 +764,7 @@ function Start-AceOutpostMeteredHarness {
           $codexApiKey = $null
           $codexApiGateway.Start()
           $startInfo.ArgumentList.Clear()
-          foreach ($argument in Get-AceOutpostCodexApiArguments -GatewayPort $codexApiGateway.LocalPort -ContextWindow $codexApiSettings.ContextWindow -ArgumentList $ArgumentList) {
+          foreach ($argument in Get-AceOutpostCodexApiArguments -GatewayPort $codexApiGateway.LocalPort -ContextWindow $codexApiSettings.ContextWindow -Model $codexApiBinding.AllowedModels[0] -ArgumentList $ArgumentList) {
             $startInfo.ArgumentList.Add($argument)
           }
         }
@@ -887,6 +887,8 @@ function Start-AceOutpostMeteredHarness {
           $bridgeAcceptedConnectionCount = $bridge.AcceptedConnectionCount
           $bridgeRejectedConnectionCount = $bridge.RejectedConnectionCount
           if ($ApiCredits) {
+            # Closed first: it ends or waits for requests that are still running, so the counts are final.
+            $codexApiGateway.Dispose()
             # Names and counts only: no key, header value or request text.
             $codexApi = [PSCustomObject]@{
               Status                 = if ($codexApiGateway.CloseReason -eq 'OrganizationMismatch') { 'Failed' }
@@ -979,6 +981,7 @@ function Start-AceOutpostMeteredHarness {
     } catch {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "AceOutpost metered harness launch failed: $($_.Exception.Message)"
       if ($ApiCredits) {
+        if ($null -ne $codexApiGateway) { try { $codexApiGateway.Dispose() } catch { Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message 'The Codex API gateway could not be closed cleanly.' } }
         # For the caller's receipt: a session that failed may already have paid requests.
         $_.Exception.Data['CodexApiCounts'] = [pscustomobject]@{
           ForwardedRequestCount = if ($null -ne $codexApiGateway) { $codexApiGateway.ForwardedRequestCount } else { 0 }

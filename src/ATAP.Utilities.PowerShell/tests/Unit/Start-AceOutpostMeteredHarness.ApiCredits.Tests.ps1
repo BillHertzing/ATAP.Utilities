@@ -217,7 +217,7 @@ Describe 'Start-AceOutpostMeteredHarness -ApiCredits' -Tag 'Unit' {
     }
     Mock Get-AceOutpostCodexApiArguments {
       '-NonInteractive'; '-File'; $script:codexPath
-      & $script:realArguments -GatewayPort $GatewayPort -ContextWindow $ContextWindow -ArgumentList $ArgumentList
+      & $script:realArguments -GatewayPort $GatewayPort -ContextWindow $ContextWindow -Model $Model -ArgumentList $ArgumentList
     }
   }
 
@@ -245,6 +245,7 @@ Describe 'Start-AceOutpostMeteredHarness -ApiCredits' -Tag 'Unit' {
       $seen.Arguments[0] | Should -BeExactly 'exec'
       $seen.Arguments[-2, -1] | Should -BeExactly @('--', 'a prompt')
       $seen.Arguments | Should -Contain 'model_context_window=272000'
+      $seen.Arguments | Should -Contain 'model="model-a"'
       $seen.Arguments -join ' ' | Should -Not -Match $script:key
 
       $api = $result.CodexApi
@@ -286,6 +287,16 @@ Describe 'Start-AceOutpostMeteredHarness -ApiCredits' -Tag 'Unit' {
       $api.RefusedValues['ToolRefused: web_search'] | Should -Be 1
       $api.DroppedHeaders.Keys | Should -Contain 'X-Made-Up'
       $api | ConvertTo-Json -Depth 5 | Should -Not -Match 'made-up-value'
+    }
+
+    It 'starts Codex with the first allowed model and works without a key ID' {
+      $script:bindingPath = New-TestBinding @{ allowedModels = @('model-b', 'model-a') } -Without 'keyId'
+      $result = Invoke-TestSession
+      $seen = Get-Content -LiteralPath $script:out -Raw | ConvertFrom-Json
+      @($seen.Arguments -like 'model=*') | Should -BeExactly 'model="model-b"'
+      $result.CodexApi.AnsweredRequestCount | Should -Be 2
+      $result.CodexApi.KeyId | Should -BeNullOrEmpty
+      $result.CodexApi.CloseReason | Should -BeIn 'ProcessExited', 'Disposed'
     }
 
     It 'lets the binding file decide the <Label>' -ForEach @(
@@ -478,6 +489,35 @@ $id = [ATAP.Utilities.PowerShell.ApiCreditTests.AceOutpostCodexApiGateway]::Id
     ($lines -match '^ERROR') -join '' | Should -BeLike '*Codex was terminated*made-up failure*'
     $lines | Should -Contain 'DISPOSED'
     $lines | Should -Contain 'STARTED True ALIVE False'
+  }
+
+  It 'reads the request counts after the gateway has closed, also when the session fails' {
+    # In a process of its own. The gateway type is replaced by one that counts one more request while it closes.
+    $script = Join-Path $TestDrive 'late-count.ps1'
+    Set-Content -LiteralPath $script -Value @'
+param([string]$Unit, [string]$Pem)
+Import-Module PSFramework
+Add-Type -TypeDefinition 'namespace ATAP.Utilities.PowerShell.ApiCreditTests { public sealed class AceOutpostCodexApiGateway : System.IDisposable {
+  public AceOutpostCodexApiGateway(int a, string b, string c, string d, string e, string f, string g, string h, string i, string[] j, string[] k, string[] l) { }
+  public static bool Fail; int count = 1; public int LocalPort => 1; public int ForwardedRequestCount => count; public int AnsweredRequestCount => count; public string LastRequestId => "req_" + count;
+  public void Start() { } public void Dispose() { count = 2; } public void BindToProcess(int id) { if (Fail) throw new System.InvalidOperationException("made-up failure"); } } }'
+. "$Unit\public\Start-AceOutpostMeteredHarness.ps1"
+. "$Unit\private\Import-AceOutpostCodexApiGatewayType.ps1"
+function Resolve-AceOutpostInterceptionEnvironment { [pscustomobject]@{ Environment = 'QA'; ProxyPort = 50021; RootPemPath = $Pem; MapPath = 'm'; RootCertificateSha256 = 'A'; EnvironmentMapSha256 = 'A'; RootPemSha256 = 'B' } }
+function Test-AceOutpostProxyListener { $true }
+function Get-SecretATAP { 'test-user:test-secret' }
+function Resolve-AceOutpostCodexApiBinding { [pscustomobject]@{ Path = 'p'; BindingSha256 = 'C'; AllowedModels = [string[]]'m'; AllowedServiceTiers = [string[]]'default'; AllowedHostedTools = [string[]]@() } }
+function Resolve-AceOutpostCodexApiSettings { [pscustomobject]@{ HarnessSha256 = 'D'; ContextWindow = 5 } }
+function Get-AceOutpostCodexApiArguments { '-NonInteractive'; '-Command'; 'Start-Sleep 1' }
+$start = @{ Client = 'Codex'; ApiCredits = $true; CredentialBridge = $true; LaunchMode = 'Wait'; Environment = 'QA'; HarnessPath = (Get-Process -Id $PID).Path; Confirm = $false }
+$api = (Start-AceOutpostMeteredHarness @start).CodexApi
+"RESULT $($api.ForwardedRequestCount) $($api.AnsweredRequestCount) $($api.LastRequestId)"
+[ATAP.Utilities.PowerShell.ApiCreditTests.AceOutpostCodexApiGateway]::Fail = $true
+try { Start-AceOutpostMeteredHarness @start } catch { $c = $_.Exception.Data['CodexApiCounts']; "FAILED $($c.ForwardedRequestCount) $($c.AnsweredRequestCount) $($c.LastRequestId)" }
+'@
+    $lines = @(& $script:pwshPath -NonInteractive -File $script $script:unit $script:rootPem)
+    $lines | Should -Contain 'RESULT 2 2 req_2'
+    $lines | Should -Contain 'FAILED 2 2 req_2'
   }
 
   It 'refuses a proxy bridge type without the list of refused hosts' {

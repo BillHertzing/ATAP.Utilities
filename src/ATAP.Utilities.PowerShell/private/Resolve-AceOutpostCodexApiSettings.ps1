@@ -36,9 +36,9 @@ function Resolve-AceOutpostCodexApiSettings {
     [ValidateNotNullOrEmpty()]
     [string]$SystemDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'OpenAI\Codex'),
 
-    # Codex 0.179.0 as installed on 2026-12-21, the file used in test T3.
+    # Codex 0.180.0-alpha.5.1, the file used in test T4.
     [ValidatePattern('\A[0-9A-Fa-f]{64}\z')]
-    [string]$ApprovedSha256 = 'D16DB4BF23E2CB0BAC36C326DBB3D36A391157C22D8F2FE4E078DA11613570CE'
+    [string]$ApprovedSha256 = '354298E06C4272B6E5413BFD0554BC8F35E7862BC0DABE432909948964751BEB'
   )
 
   process {

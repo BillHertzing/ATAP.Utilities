@@ -52,6 +52,20 @@ Describe 'Resolve-AceOutpostCodexApiBinding' -Tag 'Unit' {
     $result.AllowedHostedTools.Count | Should -Be 0
   }
 
+  It 'accepts a key ID that is <Label>' -ForEach @(@{ Label = 'null'; With = @{ keyId = $null }; Without = @() }, @{ Label = 'missing'; With = @{}; Without = 'keyId' }) {
+    $result = Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding -With $With -Without $Without)
+    $result.KeyId | Should -BeNullOrEmpty
+    $result.KeySha256 | Should -BeExactly ('AB' * 32)
+  }
+
+  It 'keeps the order of the models, because the first one is the default' {
+    (Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ allowedModels = @('model-z', 'model-a') })).AllowedModels[0] | Should -BeExactly 'model-z'
+  }
+
+  It 'refuses an empty key ID' {
+    { Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ keyId = '' }) } | Should -Throw '*invalid value in: keyId.'
+  }
+
   It 'returns other tiers and tools that the file allows' {
     $result = Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ allowedServiceTiers = @('default', 'priority'); allowedHostedTools = @('web_search', 'image_generation') })
     $result.AllowedServiceTiers | Should -Be 'default', 'priority'
@@ -95,7 +109,12 @@ Describe 'Resolve-AceOutpostCodexApiBinding' -Tag 'Unit' {
   It 'refuses a missing, unknown or differently cased field' {
     { Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding -Without 'monthlyLimitUsd') } | Should -Throw '*exactly these fields*'
     { Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ apiKey = 'x' }) } | Should -Throw '*exactly these fields*'
-    { Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ KeyID = 'key_x' } -Without 'keyId') } | Should -Throw
+    { Resolve-AceOutpostCodexApiBinding -Path (New-TestBinding @{ apiKey = 'x' } -Without 'keyId') } | Should -Throw '*exactly these fields*'
+    # Changed in the text: the table of the helper does not tell the two spellings apart.
+    $path = New-TestBinding
+    (Get-Content -LiteralPath $path -Raw).Replace('"keyId"', '"KeyID"') | Set-Content -LiteralPath $path
+    Get-Content -LiteralPath $path -Raw | Should -MatchExactly '"KeyID"'
+    { Resolve-AceOutpostCodexApiBinding -Path $path } | Should -Throw '*exactly these fields*'
   }
 
   It 'refuses text that is not JSON without showing it' {

@@ -25,6 +25,12 @@ function Resolve-AceOutpostCodexApiBinding {
     organizationHeader is the value OpenAI returns in its openai-organization header. It stays null
     until the first paid request has shown it; the gateway then only records the value.
 
+    The first name in allowedModels is the model of a session that names none. The gateway refuses every
+    model that is not in the list, also one chosen later with /model in Codex.
+
+    keyId is only recorded, and may be null or missing: the OpenAI console may not show it. keySha256
+    decides which key is accepted.
+
     "default" is the standard tier, and an empty tool list keeps web search and image generation by
     OpenAI off. Anything else changes the price and needs Bill's decision.
 
@@ -80,9 +86,10 @@ function Resolve-AceOutpostCodexApiBinding {
     } catch {
       throw "The Codex API binding at '$Path' is not valid JSON."
     }
-    if ($binding -isnot [System.Collections.IDictionary] -or $binding.Count -ne $fields.Count -or
-        @($binding.Keys | Where-Object { $_ -cnotin $fields }).Count) {
-      throw "The Codex API binding at '$Path' must have exactly these fields: $($fields -join ', ')."
+    if ($binding -isnot [System.Collections.IDictionary] -or
+        @($binding.Keys | Where-Object { $_ -cnotin $fields }).Count -or
+        @($fields | Where-Object { $_ -cne 'keyId' -and $_ -cnotin $binding.Keys }).Count) {
+      throw "The Codex API binding at '$Path' must have exactly these fields (only keyId may be missing): $($fields -join ', ')."
     }
 
     $models = $binding['allowedModels']
@@ -96,7 +103,8 @@ function Resolve-AceOutpostCodexApiBinding {
       organizationHeader = $null -eq $binding['organizationHeader'] -or
         ($binding['organizationHeader'] -is [string] -and $binding['organizationHeader'] -cmatch '\A[A-Za-z0-9_.-]{1,128}\z')
       projectId          = $binding['projectId'] -is [string] -and $binding['projectId'] -cmatch '\Aproj_[A-Za-z0-9_-]{1,100}\z'
-      keyId              = $binding['keyId'] -is [string] -and $binding['keyId'] -cmatch '\Akey_[A-Za-z0-9_-]{1,100}\z'
+      keyId              = $null -eq $binding['keyId'] -or
+        ($binding['keyId'] -is [string] -and $binding['keyId'] -cmatch '\Akey_[A-Za-z0-9_-]{1,100}\z')
       keySha256          = $binding['keySha256'] -is [string] -and $binding['keySha256'] -match '\A[0-9A-Fa-f]{64}\z'
       monthlyLimitUsd    = $limit -is [long] -and $limit -ge 1 -and $limit -le 1000
       allowedModels      = $models -is [array] -and $models.Count -ge 1 -and

@@ -12,7 +12,7 @@ BeforeAll {
     'model_providers.atap-metered-api.supports_websockets=false'
     'service_tier="default"', 'web_search="disabled"', 'approvals_reviewer="user"', 'model_context_window=200000'
     'shell_environment_policy.inherit="core"'
-    'features.fast_mode=false', 'features.ultrafast_mode=false', 'features.image_generation=false'
+    'features.statsig_gates=false', 'features.fast_mode=false', 'features.ultrafast_mode=false', 'features.image_generation=false'
     'features.network_proxy=false', 'features.respect_system_proxy=false'
   )
   $script:pairs = foreach ($setting in $script:settings) { '-c'; $setting }
@@ -32,6 +32,7 @@ Describe 'Get-AceOutpostCodexApiArguments' -Tag 'Unit' {
   It 'refuses <Argument>' -ForEach (@(
       '-c', '-cmodel_provider="openai"', '--config', '--config=x=1', '-p', '-papikey', '--profile', '--profile=apikey', '--oss', '--local-provider=ollama',
       '--remote', '--remote=ws://x', '--remote-auth-token-env=X', '--enable', '--enable=fast_mode', '--disable=x', '--search', '--approve-for-me',
+      '--approvals-reviewer', '--approvals-reviewer=guardian', '--web-search', '--web-search=live', '--service-tier', '--service-tier=priority', '--cyber-access-program',
       '--not-so-yolo', '--cloud', '--cloud-env=x', '-C', '-CD:\x', '--cd', '--cd=D:\x', '--worktree', '--no-daemon',
       'resume', 'fork', 'review', 'e', 'app-server', 'remote-control', 'login', 'logout', 'queue', 'features', 'exec') | ForEach-Object { @{ Argument = $_ } }) {
     { Get-TestArguments @('-m', 'model-a', $Argument) } | Should -Throw '*API-credit session cannot use*'
@@ -51,6 +52,15 @@ Describe 'Get-AceOutpostCodexApiArguments' -Tag 'Unit' {
 
   It 'accepts options that only start like a refused one' {
     { Get-TestArguments @('--color', 'never', '--skip-git-repo-check', '--sandbox', 'read-only') } | Should -Not -Throw
+  }
+
+  It 'sets the given model before the caller''s arguments, so that -m still ranks above it' {
+    $all = Get-AceOutpostCodexApiArguments -GatewayPort 43210 -ContextWindow 200000 -Model 'model-b.1' -ArgumentList 'exec', '-m', 'model-a'
+    $all | Should -BeExactly (@('exec') + $script:pairs + @('-c', 'model="model-b.1"', '-m', 'model-a'))
+  }
+
+  It 'refuses a model name that could end the setting' {
+    { Get-AceOutpostCodexApiArguments -GatewayPort 1 -ContextWindow 1 -Model 'a"b' } | Should -Throw
   }
 
   It 'cannot raise the context window above 272,000 tokens' {

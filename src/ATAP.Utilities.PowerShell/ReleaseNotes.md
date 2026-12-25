@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.2.27] — 2026-12-25
+
+### Changed
+
+- `-ApiCredits` accepts the tested Codex 0.180.0-alpha.5.1 program instead of 0.179.0.
+- The launcher sets the first model in `allowedModels` as the model of an API-credit session. Codex's own
+  default may not be allowed. `-m` still names another one. The gateway refuses every model that is not in
+  the list, also one chosen later with `/model`.
+- `-ApiCredits` also refuses the Codex options `--approvals-reviewer`, `--web-search`, `--service-tier` and
+  `--cyber-access-program`, and turns off the feature switches that OpenAI sets remotely.
+- `keyId` in the binding file may be null or missing. `keySha256` still decides which key is accepted.
+
+### Fixed
+
+- The request counts of an API-credit session are read after the gateway has closed, also when the session
+  fails, so that a request that was still running is counted.
+
+### Known limits
+
+- Codex functions that choose another model themselves, such as memories, fail when that model is not
+  allowed. Nothing is paid for them.
+
 ## [0.2.26] — 2026-12-25
 
 ### Added

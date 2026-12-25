@@ -16,8 +16,8 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
     private readonly byte[] control = new byte[125];
     private int headerUsed;
     private int headerNeeded = 2;
-    private int frameRemaining;
-    private int frameOffset;
+    private long frameRemaining;
+    private long frameOffset;
     private int opcode;
     private bool final;
     private bool closed;
@@ -25,8 +25,31 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
     private MemoryStream? message;
     private bool messageCompressed;
     private int fragmentCount;
+    private long messageBytes;
+    private bool skipping;
 
-    internal void Accept(ReadOnlySpan<byte> bytes, Action<byte[]> onText)
+    /// <summary>Memory held by a message that has not ended yet.</summary>
+    internal long HeldBytes => message?.Capacity ?? 0;
+
+    /// <summary>True when the message being skipped was given up for memory and not for its own size.</summary>
+    internal bool SkippedForMemory { get; private set; }
+
+    /// <summary>Gives up the unfinished message; it is then skipped like one above the limit.</summary>
+    internal bool ReleaseText()
+    {
+        if (message is null) return false;
+        message.Dispose();
+        message = null;
+        skipping = true;
+        SkippedForMemory = true;
+        return true;
+    }
+
+    /// <summary>
+    /// <paramref name="onOversize"/> gets the received size of a text message above the limit. Its content is not kept or
+    /// checked, and reading continues with the next message. Without a handler such a message is an error.
+    /// </summary>
+    internal void Accept(ReadOnlySpan<byte> bytes, Action<byte[]> onText, Action<long>? onOversize = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
         ArgumentNullException.ThrowIfNull(onText);
@@ -51,20 +74,24 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
                         Require(((header[1] & 128) != 0) == clientToServer);
                         if (headerUsed < headerNeeded) continue;
                     }
-                    BeginFrame();
+                    BeginFrame(onOversize is not null);
                     if (frameRemaining == 0)
                     {
-                        EndFrame(onText);
+                        EndFrame(onText, onOversize);
                         if (closed) return;
                         continue;
                     }
                 }
 
-                int take = Math.Min(frameRemaining, bytes.Length);
+                int take = (int)Math.Min(frameRemaining, bytes.Length);
                 if (opcode >= 8)
                 {
                     for (int i = 0; i < take; i++)
                         control[frameOffset + i] = Unmask(bytes[i], frameOffset + i);
+                }
+                else if (skipping)
+                {
+                    // Only the size of a message above the limit is needed; BeginFrame counted it.
                 }
                 else if (clientToServer)
                 {
@@ -84,7 +111,7 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
                 bytes = bytes[take..];
                 frameRemaining -= take;
                 frameOffset += take;
-                if (frameRemaining == 0) EndFrame(onText);
+                if (frameRemaining == 0) EndFrame(onText, onOversize);
                 if (closed) return;
             }
         }
@@ -100,10 +127,10 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
         }
     }
 
-    private byte Unmask(byte value, int offset) => clientToServer
-        ? (byte)(value ^ header[headerNeeded - 4 + (offset & 3)]) : value;
+    private byte Unmask(byte value, long offset) => clientToServer
+        ? (byte)(value ^ header[headerNeeded - 4 + (int)(offset & 3)]) : value;
 
-    private void BeginFrame()
+    private void BeginFrame(bool canSkip)
     {
         final = (header[0] & 128) != 0;
         bool rsv1 = (header[0] & 64) != 0;
@@ -126,21 +153,31 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
             Require(opcode is 0 or 1);
             if (opcode == 1)
             {
-                Require(message is null && (!rsv1 || compression));
+                Require(message is null && !skipping && (!rsv1 || compression));
                 message = new MemoryStream();
                 messageCompressed = rsv1;
                 fragmentCount = 0;
+                messageBytes = 0;
+                SkippedForMemory = false;
             }
             else
-                Require(message is not null && !rsv1);
-            Require(++fragmentCount <= maximumBytes && length <= (ulong)(maximumBytes - message!.Length));
+                Require((message is not null || skipping) && !rsv1);
+            Require(length <= (ulong)(long.MaxValue - messageBytes));
+            messageBytes += (long)length;
+            if (!skipping && (++fragmentCount > maximumBytes || messageBytes > maximumBytes))
+            {
+                Require(canSkip);
+                skipping = true;
+                message!.Dispose();
+                message = null;
+            }
         }
 
-        frameRemaining = (int)length;
+        frameRemaining = (long)length;
         frameOffset = 0;
     }
 
-    private void EndFrame(Action<byte[]> onText)
+    private void EndFrame(Action<byte[]> onText, Action<long>? onOversize)
     {
         headerUsed = 0;
         headerNeeded = 2;
@@ -152,9 +189,15 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
                 ushort code = BinaryPrimitives.ReadUInt16BigEndian(control);
                 Require(code is 1000 or 1001 or 1002 or 1003 or 1007 or 1008 or 1009 or 1010 or 1011 or 1012 or 1013 or 1014
                     || code is >= 3000 and <= 4999);
-                _ = StrictUtf8.GetCharCount(control.AsSpan(2, frameOffset - 2));
+                _ = StrictUtf8.GetCharCount(control.AsSpan(2, (int)frameOffset - 2));
             }
             Invalidate();
+        }
+        else if (opcode is 0 or 1 && final && skipping)
+        {
+            skipping = false;
+            Require(onOversize is not null);
+            onOversize!(messageBytes);
         }
         else if (opcode is 0 or 1 && final)
         {
@@ -162,6 +205,14 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
             message.Dispose();
             message = null;
             var text = messageCompressed ? Inflate(payload, maximumBytes) : payload;
+            if (text is null)
+            {
+                // Inflating stops at the limit, so the full text size is unknown: report the received size.
+                Require(onOversize is not null);
+                onOversize!(messageBytes);
+                return;
+            }
+
             _ = StrictUtf8.GetCharCount(text);
             onText(text);
         }
@@ -179,7 +230,8 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
     // RFC 7692 omits the final four bytes of a SYNC_FLUSH. Restore them,
     // then append an independently read final stored block. The known final
     // block detects premature finalization and many otherwise silent truncations.
-    private static byte[] Inflate(byte[] compressed, int maximumBytes)
+    // Null when the text is above the limit.
+    private static byte[]? Inflate(byte[] compressed, int maximumBytes)
     {
         using var source = new DeflateVerificationInput(compressed);
         using var inflater = new DeflateStream(source, CompressionMode.Decompress);
@@ -188,7 +240,7 @@ internal sealed class AiProxyWebSocketReader(int maximumBytes, bool clientToServ
         int read;
         while ((read = inflater.Read(scratch)) != 0)
         {
-            Require(result.Length + read <= (long)maximumBytes + DeflateVerificationInput.MarkerLength);
+            if (result.Length + read > (long)maximumBytes + DeflateVerificationInput.MarkerLength) return null;
             result.Write(scratch[..read]);
         }
         Require(source.MarkerFullyRead && result.Length >= DeflateVerificationInput.MarkerLength);

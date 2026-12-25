@@ -71,7 +71,7 @@ public sealed class UsageParserTests
             { "Duplicate usage field", OpenAi, "Json", null, null, null, "Missing", "InvalidEnvelope",
                 ["""{"object":"response","status":"completed","usage":{"input_tokens":0,"input_tokens":2}}"""] },
             { "Empty payload", OpenAi, "Json", null, null, null, "Missing", "EmptyResponse", [] },
-            { "Bounded parser", OpenAi, "Json", null, null, null, "Missing", "BodyTooLarge", [new string(' ', 1024 * 1024 + 1)] },
+            { "Bounded parser", OpenAi, "Json", null, null, null, "Missing", "BodyTooLarge", [new string(' ', AceOutpostProxyUsageParser.MaximumCharacters + 1)] },
         };
 
         foreach (var invalid in new[] { "-1", "9223372036854775808", "\"7\"", "1.5" })

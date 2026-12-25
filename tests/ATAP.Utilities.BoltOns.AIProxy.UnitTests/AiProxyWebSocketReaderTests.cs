@@ -92,6 +92,65 @@ public sealed class AiProxyWebSocketReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OversizeMessageIsSkippedWithItsSize_AndTheNextMessageIsRead(bool client)
+    {
+        var next = Encoding.UTF8.GetBytes("next");
+        // One frame; fragments that cross the limit in the last one, with a ping between; and compressed text that expands.
+        (byte[] Wire, long Size)[] cases =
+        [
+            (Frame(new byte[129], client), 129),
+            (Frame(new byte[100], client, 1, false).Concat(Frame([1, 2, 3], client, 9)).Concat(Frame(new byte[20], client, 0, false))
+                .Concat(Frame(new byte[70_000], client, 0)).ToArray(), 70_120),
+            (Frame(Compress(new byte[10_000]), client, 1, true, true), Compress(new byte[10_000]).Length),
+        ];
+        foreach (var (wire, size) in cases)
+        {
+            foreach (int slice in new[] { 1, 7, wire.Length })
+            {
+                var reader = new AiProxyWebSocketReader(128, client, true);
+                var texts = new List<byte[]>();
+                var skipped = new List<long>();
+                foreach (var part in wire.Concat(Frame(next, client)).Chunk(slice)) reader.Accept(part, texts.Add, skipped.Add);
+                Assert.Equal(size, Assert.Single(skipped));
+                Assert.Equal(next, Assert.Single(texts));
+                Assert.False(reader.IsClosed);
+            }
+        }
+    }
+
+    [Fact]
+    public void ReleasedUnfinishedMessageIsSkipped_AndTheNextMessageIsRead()
+    {
+        var reader = new AiProxyWebSocketReader(1000, true, false);
+        var texts = new List<byte[]>();
+        var skipped = new List<(long Size, bool ForMemory)>();
+        void Accept(byte[] wire) => reader.Accept(wire, texts.Add, size => skipped.Add((size, reader.SkippedForMemory)));
+        Assert.False(reader.ReleaseText());
+        Accept(Frame(new byte[300], true, 1, false));
+        Assert.True(reader.HeldBytes >= 300);
+        Assert.True(reader.ReleaseText());
+        Assert.Equal(0, reader.HeldBytes);
+        Accept(Frame(new byte[200], true, 0));
+        Accept(Frame(new byte[1001], true));
+        Accept(Frame([65], true));
+        Assert.Equal([(500, true), (1001, false)], skipped);
+        Assert.Equal([65], Assert.Single(texts));
+    }
+
+    [Fact]
+    public void MalformedFramesAreStillRejectedWhileSkipping()
+    {
+        foreach (var bad in new[] { Frame([1], false, 1), Frame([1], false, 0, true, true), Frame([1], true, 0) })
+        {
+            var reader = new AiProxyWebSocketReader(5, false, true);
+            reader.Accept(Frame(new byte[9], false, 1, false), _ => Assert.True(false), _ => Assert.True(false));
+            Assert.Throws<InvalidDataException>(() => reader.Accept(bad, _ => Assert.True(false), _ => Assert.True(false)));
+        }
+    }
+
     [Fact]
     public void CloseDoesNotPublishAbandonedFragment()
     {

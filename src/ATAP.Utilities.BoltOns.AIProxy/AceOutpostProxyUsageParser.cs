@@ -15,7 +15,8 @@ internal sealed record ProxyUsageObservation(
 /// <summary>Interprets a bounded, already classified, single logical provider response.</summary>
 internal static class AceOutpostProxyUsageParser
 {
-    private const int MaximumCharacters = 1024 * 1024;
+    // Not below AiProxyAdmissionLifecycle.CaptureMaximumBytes, or a captured answer would lose its token counts.
+    internal const int MaximumCharacters = 4 * 1024 * 1024;
     private const int MaximumSegments = 8192;
     private static readonly JsonDocumentOptions JsonOptions = new() { MaxDepth = 32 };
 

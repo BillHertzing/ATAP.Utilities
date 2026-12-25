@@ -84,6 +84,17 @@ public sealed class CapturePipelineTests : IDisposable
     }
 
     [Fact]
+    public void Map_BodyWithItsOwnReason_RecordsThatReason()
+    {
+        var observed = Http() with { Request = new ProxyObservedBody("Incomplete", 0, [], ProxyObservedBody.BodyNotSeen) };
+
+        var payload = AiProxyCaptureMapper.Map(observed, Active, Start.AddSeconds(5)).Request!.Payload;
+
+        payload.CaptureStatusCode.Should().Be("Incomplete");
+        payload.CaptureReasonCode.Should().Be("BodyNotSeen");
+    }
+
+    [Fact]
     public void Map_Inactive_IsRefused()
     {
         var map = () => AiProxyCaptureMapper.Map(Http(), AiProxyCaptureSettings.Disabled, Start);

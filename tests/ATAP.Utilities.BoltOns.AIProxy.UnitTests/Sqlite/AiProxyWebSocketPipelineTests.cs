@@ -210,6 +210,59 @@ public sealed class AiProxyWebSocketPipelineTests
         }
     }
 
+    [Fact]
+    public async Task SkippedLargeRequest_StoresAndUploadsItsTokensAndStoresTheReason_ThenTheNextTurnIsComplete()
+    {
+        var channel = Channel.CreateUnbounded<ProxyObservedConversation>();
+        var socket = new SocketFixture(observation => Assert.True(channel.Writer.TryWrite(observation)));
+        var path = await DevelopmentAiProxyK01Tests.CreateStoreAsync();
+        var factory = new StoreFactory(path);
+        var validation = await AiProxyK01StoreValidator.ValidateAsync(factory,
+            Development.DevActivationFixture.Development, CancellationToken.None);
+        var clock = new FixtureClock(Start.AddSeconds(30));
+        var consumer = new AiProxyCaptureConsumer(channel.Reader, factory, Active, TestConsent.Yes, NullLogger.Instance, clock,
+            validateStore: validation.ValidateCaptureConnectionAsync);
+
+        string large = Request("fixture-large-private " + new string('x', 20_000));
+        socket.Text(large, true, Start, fragmented: true);
+        socket.Text(Created(FirstId), false, Start.AddSeconds(1));
+        socket.Text(Delta(FirstId), false, Start.AddSeconds(2), fragmented: true);
+        socket.Text(Completed(FirstId, 13, 7, 3, 2), false, Start.AddSeconds(3));
+        socket.Text(Request(SecondPrompt), true, Start.AddSeconds(4));
+        socket.Text(Created(SecondId), false, Start.AddSeconds(5));
+        socket.Text(Delta(SecondId), false, Start.AddSeconds(6));
+        socket.Text(Completed(SecondId, 31, 11, 5, 4), false, Start.AddSeconds(7));
+        channel.Writer.Complete();
+        await consumer.RunAsync(CancellationToken.None);
+        Assert.Equal(2, consumer.Captured);
+        Assert.Equal(0, consumer.Failed);
+
+        await using var db = (SqliteConnection)await factory.OpenAsync(CancellationToken.None);
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM AISupervisorPrompt"));
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM AISupervisorRequest WHERE CaptureStatusCode='TooLarge' " +
+            $"AND CaptureReasonCode='OverCaptureLimit' AND BodyBytes IS NULL AND ObservedByteCount={ByteCount(large)}"));
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM AISupervisorUsage u JOIN AISupervisorRequest r ON r.AttemptId=u.AttemptId " +
+            "WHERE r.CaptureStatusCode='TooLarge' AND u.AvailabilityCode='Complete' AND u.RequestTokens=13 AND u.ResponseTokens=7"));
+
+        var outbox = new RecordingOutbox();
+        await new AiProxyOutboxRelay(factory, outbox, Active, TestConsent.Yes, NullLogger.Instance, clock)
+            .ReconcileAsync(CancellationToken.None);
+        Assert.Equal(2, outbox.Batches.Count);
+        var skipped = Assert.Single(outbox.Batches, batch => Prompt(batch).ValueKind == JsonValueKind.Null);
+        using var json = JsonDocument.Parse(skipped.Payload);
+        var usage = Assert.Single(json.RootElement.GetProperty("attempts").EnumerateArray()).GetProperty("usage");
+        Assert.Equal(13L, usage.GetProperty("requestTokens").GetInt64());
+        Assert.Equal(7L, usage.GetProperty("responseTokens").GetInt64());
+        Assert.All(outbox.Batches, batch =>
+            Assert.DoesNotContain("fixture-large-private", Encoding.UTF8.GetString(batch.Payload.Span), StringComparison.Ordinal));
+
+        static JsonElement Prompt(BoltOnUploadBatch batch)
+        {
+            using var document = JsonDocument.Parse(batch.Payload);
+            return document.RootElement.GetProperty("prompt").Clone();
+        }
+    }
+
     private static void AssertPayload(BoltOnUploadBatch batch, string prompt, string classification,
         DateTimeOffset started, DateTimeOffset completed, long requestTokens, long responseTokens,
         long cacheTokens, long reasoningTokens, long responseBytes, DateTimeOffset recorded)
@@ -329,9 +382,12 @@ public sealed class AiProxyWebSocketPipelineTests
             for (int offset = 0; offset < frame.Length;)
             {
                 int count = Math.Min((offset % 7) + 1, frame.Length - offset);
-                reader.Accept(frame.AsSpan(offset, count), message =>
+                reader.Accept(frame.AsSpan(offset, count), message => Observe(exchange.Accept(message, outgoing, now)),
+                    length => Observe(exchange.AcceptOversize(length, outgoing, now)));
+                offset += count;
+
+                void Observe(AiProxyWebSocketExchangeStep step)
                 {
-                    var step = exchange.Accept(message, outgoing, now);
                     if (step.Diagnostic == AiProxyCaptureEvent.ControlIgnored) IgnoredControls++;
                     if (step.Diagnostic == AiProxyCaptureEvent.ExchangeAborted) Aborted++;
                     if (step.Completion is { } completion)
@@ -340,8 +396,7 @@ public sealed class AiProxyWebSocketPipelineTests
                             "WebSocketHttp2", 200, completion, now));
                         Published++;
                     }
-                });
-                offset += count;
+                }
             }
         }
 

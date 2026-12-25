@@ -89,7 +89,7 @@ internal static class AiProxyCaptureMapper
     private static ProxyCapturePayload Payload(string protocol, ProxyObservedBody body, DateTimeOffset at)
     {
         var status = body.Status == "Stored" ? "PolicyOmitted" : body.Status;
-        return new ProxyCapturePayload(protocol, null, null, null, null, null, body.ObservedBytes, status, status, at);
+        return new ProxyCapturePayload(protocol, null, null, null, null, null, body.ObservedBytes, status, body.Reason ?? status, at);
     }
     private static string? Bounded(string? value, int maximum)
     {

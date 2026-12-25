@@ -22,9 +22,14 @@ internal sealed class AiProxyAdmissionLifecycle(
     TimeProvider clock) : IBoltOnLifecycle, IAsyncDisposable
 {
     // Capture bounds: HTTP body or WebSocket exchange bytes, concurrent observed sessions and queued exchanges.
-    internal const int CaptureMaximumBytes = 1024 * 1024;
+    // Long chats send their whole history: requests above 1 MiB are normal. A larger message is skipped, not kept.
+    internal const int CaptureMaximumBytes = 4 * 1024 * 1024;
     internal const int CaptureMaximumSessions = 64;
     internal const int CaptureQueueCapacity = 256;
+    // Capture is optional and runs inside Core: captured text may hold about 64 MiB in total. The limits are separate, so
+    // conversations waiting for a slow store do not take the space, and so the token counts, of the running ones.
+    internal const long CaptureMaximumRunningBytes = 48 * 1024 * 1024;
+    internal const long CaptureMaximumWaitingBytes = 16 * 1024 * 1024;
     private static readonly TimeSpan CaptureDrainBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ConsentInterval = TimeSpan.FromSeconds(1);
 
@@ -102,7 +107,8 @@ internal sealed class AiProxyAdmissionLifecycle(
             {
                 captureDiagnostics = new AiProxyCaptureDiagnostics(logger, clock);
                 observer = new AiProxyCaptureObserver(CaptureMaximumBytes, CaptureMaximumSessions,
-                    CaptureQueueCapacity, AiProxyCaptureSettings.Observes, consent, captureDiagnostics);
+                    CaptureQueueCapacity, AiProxyCaptureSettings.Observes, consent, captureDiagnostics,
+                    CaptureMaximumRunningBytes, CaptureMaximumWaitingBytes);
             }
             else if (consent.IsAccepted())
             {

@@ -39,7 +39,7 @@ internal sealed class AiProxyWebSocketMessageException(AiProxyWebSocketRejection
 }
 
 internal sealed record AiProxyWebSocketCompletion(
-    string ResponseId, ProxyObservedBody Request, ProxyObservedBody Response, DateTimeOffset StartedAtUtc);
+    string ResponseId, ProxyObservedBody Request, ProxyObservedBody Response, DateTimeOffset StartedAtUtc, byte[] Terminal);
 
 internal readonly record struct AiProxyWebSocketExchangeStep(
     AiProxyCaptureEvent? Diagnostic = null, AiProxyWebSocketCompletion? Completion = null,
@@ -49,6 +49,7 @@ internal readonly record struct AiProxyWebSocketExchangeStep(
 /// A socket can carry successive Responses exchanges. Retain at most one attributable exchange and never
 /// retain a prewarm, interrupted or ambiguous exchange. A known bound exchange can be discarded until
 /// its own validated terminal; an unbound or overlapping request has no safe recovery boundary.
+/// A request or answer above the size limit loses only its text: the terminal message still gives the token counts.
 /// </summary>
 internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 {
@@ -68,8 +69,40 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
     private string? responseId;
     private DateTimeOffset startedAt;
     private long responseBytes;
+    private long requestBytes;
+    private bool responseSkipped;
+    private bool generates;
+    private bool lostIncoming;
+    private string? requestReason;
+    private string? responseReason;
 
     internal bool Pending => pending;
+
+    /// <summary>Memory held by the text of the current exchange.</summary>
+    internal long HeldBytes => (request?.Length ?? 0) + (responseSkipped ? 0 : responseBytes);
+
+    /// <summary>Gives up the text of the current exchange. Its sizes and token counts can still be published.</summary>
+    internal bool ReleaseText()
+    {
+        if (HeldBytes == 0)
+        {
+            return false;
+        }
+
+        if (request is not null)
+        {
+            request = null;
+            requestReason = ProxyObservedBody.MemoryLimit;
+        }
+
+        if (responses.Count != 0)
+        {
+            SkipResponse(ProxyObservedBody.MemoryLimit);
+        }
+
+        return true;
+    }
+
     internal AiProxyWebSocketPhase Phase => !pending ? AiProxyWebSocketPhase.Idle :
         prewarm ? AiProxyWebSocketPhase.Prewarm :
         discarded ? AiProxyWebSocketPhase.Discarding :
@@ -96,6 +129,61 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         {
             throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.InvalidJson);
         }
+    }
+
+    /// <summary>A text message that was not kept, of which only the size and direction are known.</summary>
+    internal AiProxyWebSocketExchangeStep AcceptOversize(long length, bool outgoing, DateTimeOffset now,
+        string reason = ProxyObservedBody.OverCaptureLimit)
+    {
+        if (outgoing)
+        {
+            // Only response.create carries a conversation, so nothing else is expected at this size.
+            if (pending && !ReleaseAfterLostMessage())
+            {
+                throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.OverlappingCreate);
+            }
+
+            pending = true;
+            startedAt = now;
+            requestBytes = length;
+            requestReason = reason;
+            return new(AiProxyCaptureEvent.ExchangeLimit);
+        }
+
+        if (!pending)
+        {
+            return new(AiProxyCaptureEvent.ControlIgnored);
+        }
+
+        // This may have been the terminal message; then the next request is the only sign that the exchange ended.
+        lostIncoming = true;
+        generates = true;
+        responseBytes += length;
+        if (!responseSkipped)
+        {
+            SkipResponse(reason);
+        }
+
+        return new(AiProxyCaptureEvent.ExchangeLimit);
+    }
+
+    private void SkipResponse(string reason)
+    {
+        responseSkipped = true;
+        responseReason = reason;
+        responses.Clear();
+    }
+
+    // Safe only with a known identity: later messages of the old exchange are then recognized and ignored.
+    private bool ReleaseAfterLostMessage()
+    {
+        if (!lostIncoming || responseId is null)
+        {
+            return false;
+        }
+
+        Reset(responseId);
+        return true;
     }
 
     private AiProxyWebSocketExchangeStep AcceptRequest(JsonElement root, string name, byte[] message, DateTimeOffset now)
@@ -148,7 +236,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
             throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.UnknownOutgoing);
         }
 
-        if (pending)
+        if (pending && !ReleaseAfterLostMessage())
         {
             throw new AiProxyWebSocketMessageException(AiProxyWebSocketRejection.OverlappingCreate);
         }
@@ -181,9 +269,11 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
             return new(AiProxyCaptureEvent.ControlIgnored);
         }
 
+        generates = true;
+        requestBytes = message.Length;
         if (message.Length > maximumBytes)
         {
-            discarded = true;
+            requestReason = ProxyObservedBody.OverCaptureLimit;
             return new(AiProxyCaptureEvent.ExchangeLimit);
         }
 
@@ -321,17 +411,20 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         }
 
         bool reachedLimit = false;
+        generates |= !start && !completed;
         if (!discarded)
         {
-            if (responses.Count >= MaximumMessages || responseBytes + message.Length > maximumBytes - request!.Length)
+            responseBytes += message.Length;
+            if (!responseSkipped &&
+                (responses.Count >= MaximumMessages || responseBytes > maximumBytes - (request?.Length ?? 0)))
             {
-                DiscardCurrent();
+                SkipResponse(ProxyObservedBody.OverCaptureLimit);
                 reachedLimit = true;
             }
-            else
+
+            if (!responseSkipped)
             {
                 responses.Add(message);
-                responseBytes += message.Length;
             }
         }
 
@@ -342,11 +435,15 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
 
         AiProxyWebSocketCompletion? result = null;
         bool wasPrewarm = prewarm;
-        if (!discarded)
+
+        // A skipped request may have been a prewarm, which cannot be read any more. A prewarm generates no output,
+        // so publish a skipped request only when output was seen.
+        if (!discarded && generates)
         {
-            var capturedRequest = request!;
-            result = new(id!, new("Stored", capturedRequest.Length, [capturedRequest]),
-                new("Stored", responseBytes, responses.ToArray()), startedAt);
+            result = new(id!,
+                request is null ? ProxyObservedBody.WithoutText(requestBytes, requestReason!) : new("Stored", requestBytes, [request]),
+                responseSkipped ? ProxyObservedBody.WithoutText(responseBytes, responseReason!) : new("Stored", responseBytes, responses.ToArray()),
+                startedAt, message);
         }
 
         Reset(id!);
@@ -360,6 +457,7 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         request = null;
         responses.Clear();
         responseBytes = 0;
+        requestBytes = 0;
     }
 
     private void Reset(string terminalId)
@@ -378,6 +476,11 @@ internal sealed class AiProxyWebSocketExchange(int maximumBytes)
         sawCreated = false;
         sawUnboundResponse = false;
         interruptRequested = false;
+        responseSkipped = false;
+        generates = false;
+        lostIncoming = false;
+        requestReason = null;
+        responseReason = null;
         responseId = null;
     }
 

@@ -299,13 +299,8 @@ public sealed class CompressedUsageTests
         string? secondEncoding = null)
     {
         var observer = Observer();
-        var session = CreateSession(false, 200, null);
-        var request = session.HttpClient.Request;
-        request.Headers.RemoveHeader("Connection");
-        request.Headers.RemoveHeader("Upgrade");
-        typeof(Request).GetProperty("Method", Members)!.SetValue(request, "POST");
+        var session = HttpSession(stream);
         var response = session.HttpClient.Response;
-        response.ContentType = stream ? "text/event-stream; charset=utf-8" : "application/json";
         if (encoding.Length > 0)
             response.Headers.AddHeader("Content-Encoding", encoding);
         if (secondEncoding is not null)
@@ -321,7 +316,18 @@ public sealed class CompressedUsageTests
         return observed!;
     }
 
-    private static void Write(AiProxyCaptureObserver observer, SessionEventArgs session, byte[][] chunks, bool request)
+    internal static SessionEventArgs HttpSession(bool stream)
+    {
+        var session = CreateSession(false, 200, null);
+        var request = session.HttpClient.Request;
+        request.Headers.RemoveHeader("Connection");
+        request.Headers.RemoveHeader("Upgrade");
+        typeof(Request).GetProperty("Method", Members)!.SetValue(request, "POST");
+        session.HttpClient.Response.ContentType = stream ? "text/event-stream; charset=utf-8" : "application/json";
+        return session;
+    }
+
+    internal static void Write(AiProxyCaptureObserver observer, SessionEventArgs session, byte[][] chunks, bool request)
     {
         RequestResponseBase message = request ? session.HttpClient.Request : session.HttpClient.Response;
         message.ContentLength = chunks.Sum(chunk => chunk.Length);

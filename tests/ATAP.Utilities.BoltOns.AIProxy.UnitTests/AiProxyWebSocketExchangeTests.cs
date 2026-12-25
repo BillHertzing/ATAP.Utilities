@@ -93,16 +93,22 @@ public sealed class AiProxyWebSocketExchangeTests
     }
 
     [Fact]
-    public void Accept_LargeExchangeDiscardsOnlyThatExchange_AndNextTurnCanCapture()
+    public void Accept_LargeAnswerLosesOnlyItsText_AndNextTurnCanCapture()
     {
         var exchange = new AiProxyWebSocketExchange(512);
         Send(exchange, Create, true);
         Send(exchange, Created("fixture1"), false);
         string delta = "{\"type\":\"response.output_text.delta\",\"delta\":\"" + new string('a', 400) + "\"}";
         Assert.Equal(AiProxyCaptureEvent.ExchangeLimit, Send(exchange, delta, false).Diagnostic);
-        Assert.Null(Send(exchange, Completed("fixture1"), false).Completion);
+        var large = Send(exchange, Completed("fixture1"), false).Completion!;
+        Assert.Equal(Create, Encoding.UTF8.GetString(large.Request.Messages[0]));
+        Assert.Equal("TooLarge", large.Response.Status);
+        Assert.Empty(large.Response.Messages);
+        Assert.Equal(Completed("fixture1"), Encoding.UTF8.GetString(large.Terminal));
         Assert.False(exchange.Pending);
-        Assert.Equal("fixture2", Complete(exchange, "fixture2").ResponseId);
+        var next = Complete(exchange, "fixture2");
+        Assert.Equal("fixture2", next.ResponseId);
+        Assert.Equal("Stored", next.Response.Status);
     }
 
     [Fact]

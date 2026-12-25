@@ -1,26 +1,44 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Channels;
+using System.Threading.Tasks;
 using Titanium.Web.Proxy;
 using Titanium.Web.Proxy.EventArguments;
 using Titanium.Web.Proxy.StreamExtended.Network;
 
 namespace ATAP.Utilities.BoltOns.AIProxy;
 
-internal sealed record ProxyObservedBody(string Status, long ObservedBytes, IReadOnlyList<byte[]> Messages)
+/// <summary>Reason says why the text is missing; it becomes CaptureReasonCode in the store. Null means the status says it.</summary>
+internal sealed record ProxyObservedBody(string Status, long ObservedBytes, IReadOnlyList<byte[]> Messages, string? Reason = null)
 {
+    internal const string OverCaptureLimit = "OverCaptureLimit";
+    internal const string MemoryLimit = "CaptureMemoryLimit";
+    internal const string BodyNotSeen = "BodyNotSeen";
+    internal const string EndNotSeen = "EndNotSeen";
+    internal const string LengthMismatch = "LengthMismatch";
+
+    internal static ProxyObservedBody WithoutText(long observedBytes, string reason) => new("TooLarge", observedBytes, [], reason);
+
+    internal long HeldBytes => Messages.Sum(message => (long)message.Length);
+    internal ProxyObservedBody ReleaseText() => HeldBytes == 0 ? this : WithoutText(ObservedBytes, MemoryLimit);
+
     internal string Digest(int index) => Convert.ToHexString(SHA256.HashData(Messages[index]));
 }
 
 internal sealed record ProxyObservedConversation(
     string Harness, ProxyRouteMatch Route, string Protocol, int StatusCode, string? ResponseId,
     ProxyObservedBody Request, ProxyObservedBody Response, ProxyUsageObservation? Usage,
-    DateTimeOffset StartedAtUtc = default, DateTimeOffset CompletedAtUtc = default, long ConsentNumber = 0);
+    DateTimeOffset StartedAtUtc = default, DateTimeOffset CompletedAtUtc = default, long ConsentNumber = 0)
+{
+    internal long HeldBytes => Request.HeldBytes + Response.HeldBytes;
+}
 
 /// <summary>
 /// Bounded, optional observations of traffic already admitted by the runtime. Consent is asked at every step; a
@@ -37,19 +55,29 @@ internal sealed class AiProxyCaptureObserver
     private readonly AiProxyCaptureConsent consent;
     private readonly int maximumBytes;
     private readonly int maximumSessions;
+    private readonly long maximumRunningBytes;
+    private readonly long maximumWaitingBytes;
     private readonly AiProxyCaptureDiagnostics? diagnostics;
+    private long runningBytes;
+    private long waitingBytes;
     private bool stopped;
 
     internal AiProxyCaptureObserver(int maximumBytes, int maximumSessions, int queueCapacity,
         Func<string, ProxyRouteMatch, bool> allows, AiProxyCaptureConsent consent,
-        AiProxyCaptureDiagnostics? diagnostics = null)
+        AiProxyCaptureDiagnostics? diagnostics = null,
+        long maximumRunningBytes = AiProxyAdmissionLifecycle.CaptureMaximumRunningBytes,
+        long maximumWaitingBytes = AiProxyAdmissionLifecycle.CaptureMaximumWaitingBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSessions);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumRunningBytes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumWaitingBytes);
         ArgumentNullException.ThrowIfNull(allows);
         ArgumentNullException.ThrowIfNull(consent);
         this.maximumBytes = maximumBytes;
         this.maximumSessions = maximumSessions;
+        this.maximumRunningBytes = maximumRunningBytes;
+        this.maximumWaitingBytes = maximumWaitingBytes;
         this.allows = allows;
         this.consent = consent;
         this.diagnostics = diagnostics;
@@ -58,9 +86,13 @@ internal sealed class AiProxyCaptureObserver
             FullMode = BoundedChannelFullMode.Wait,
             AllowSynchronousContinuations = false,
         });
+        Completed = new ReleasingReader(completed.Reader, this);
     }
 
-    internal ChannelReader<ProxyObservedConversation> Completed => completed.Reader;
+    /// <summary>The waiting conversations. Taking one releases its share of the memory limit.</summary>
+    internal ChannelReader<ProxyObservedConversation> Completed { get; }
+    internal long RunningBytes { get { lock (gate) { return runningBytes; } } }
+    internal long WaitingBytes => Interlocked.Read(ref waitingBytes);
     internal int Dropped { get; private set; }
     internal int Active { get { lock (gate) { return sessions.Count; } } }
 
@@ -197,6 +229,7 @@ internal sealed class AiProxyCaptureObserver
             }
 
             (request ? state.Request : state.Response).Append(args.BodyBytes, !args.IsChunked || args.IsLastChunk);
+            LimitRunning(state);
         }
     }
 
@@ -230,6 +263,12 @@ internal sealed class AiProxyCaptureObserver
                 return;
             }
 
+            // Titanium keeps a small body for replay on a reused connection and raises no body event for it.
+            if (state.Request.IsEmpty && request.HasBody && request.IsBodyRead)
+            {
+                state.Request.Append(request.Body, end: true);
+            }
+
             var sent = state.Request.Finish(request.HasBody, request.ContentLength);
             var received = state.Response.Finish(response.HasBody, response.ContentLength);
             if (sent.Status == "Incomplete" || received.Status == "Incomplete" ||
@@ -249,7 +288,7 @@ internal sealed class AiProxyCaptureObserver
                 var encodings = response.Headers.GetHeaders("Content-Encoding")?.Select(header => header.Value) ?? [];
                 var usage = received.Status == "Stored" && format is not null
                     ? ReadHttpUsage(state.Route.Provider, format, received.Messages[0], encodings)
-                    : null;
+                    : received.Status == "TooLarge" ? AceOutpostProxyUsageParser.Missing("BodyTooLarge") : null;
                 Publish(new(state.Harness, state.Route, state.Protocol, response.StatusCode, null, sent, received, usage,
                     state.StartedAtUtc, DateTimeOffset.UtcNow, state.ConsentNumber));
             }
@@ -300,12 +339,13 @@ internal sealed class AiProxyCaptureObserver
                     return;
                 }
 
-                reader.Accept(args.Buffer.AsSpan(args.Offset, args.Count), message =>
+                void Observe(byte[]? message, long length)
                 {
                     var phase = state.Exchange.Phase;
                     try
                     {
-                        ObserveSocketMessage(state, session.HttpClient.Response.StatusCode, message, outgoing, phase);
+                        ObserveSocketMessage(state, session.HttpClient.Response.StatusCode, message, length,
+                            reader.SkippedForMemory, outgoing, phase);
                     }
                     catch (AiProxyWebSocketMessageException exception)
                     {
@@ -319,8 +359,12 @@ internal sealed class AiProxyCaptureObserver
                         RecordMessageRejection(state, outgoing, phase, AiProxyWebSocketRejection.UnexpectedFailure);
                         throw;
                     }
-                });
+                }
 
+                reader.Accept(args.Buffer.AsSpan(args.Offset, args.Count), message => Observe(message, message.Length),
+                    length => Observe(null, length));
+
+                LimitRunning(state);
                 if (reader.IsClosed)
                 {
                     if (state.Exchange.Pending)
@@ -339,11 +383,16 @@ internal sealed class AiProxyCaptureObserver
         }
     }
 
-    private void ObserveSocketMessage(Observation state, int statusCode, byte[] message, bool outgoing,
-        AiProxyWebSocketPhase phase)
+    // A null message was not kept, for its size or for memory: only its length is known.
+    private void ObserveSocketMessage(Observation state, int statusCode, byte[]? message, long length, bool forMemory,
+        bool outgoing, AiProxyWebSocketPhase phase)
     {
         var now = DateTimeOffset.UtcNow;
-        var step = state.Exchange.Accept(message, outgoing, now);
+        var step = message is null
+            ? state.Exchange.AcceptOversize(length, outgoing, now,
+                forMemory ? ProxyObservedBody.MemoryLimit : ProxyObservedBody.OverCaptureLimit)
+            : state.Exchange.Accept(message, outgoing, now);
+        LimitRunning(state);
         if (step.Diagnostic is { } observation)
         {
             Record(state, observation);
@@ -381,7 +430,9 @@ internal sealed class AiProxyCaptureObserver
     internal static ProxyObservedConversation CreateSocketObservation(string harness, ProxyRouteMatch route,
         string protocol, int statusCode, AiProxyWebSocketCompletion completion, DateTimeOffset completedAtUtc)
     {
-        var usage = Parse(route.Provider, "WebSocketMessages", completion.Response.Messages);
+        // Without the answer text, the terminal message alone still holds the token counts.
+        IReadOnlyList<byte[]> source = completion.Response.Status == "Stored" ? completion.Response.Messages : [completion.Terminal];
+        var usage = Parse(route.Provider, "WebSocketMessages", source);
         return new(harness, route, protocol, statusCode, completion.ResponseId,
             completion.Request, completion.Response, usage, completion.StartedAtUtc, completedAtUtc);
     }
@@ -439,11 +490,64 @@ internal sealed class AiProxyCaptureObserver
         }
 
         diagnostics?.Record(observation.Route, observation.Protocol, AiProxyCaptureEvent.ObservationCompleted);
+        long bytes = observation.HeldBytes;
+        if (Interlocked.Read(ref waitingBytes) + bytes > maximumWaitingBytes)
+        {
+            // Only the text is lost: sizes and token counts are already known and take no space.
+            diagnostics?.Record(observation.Route, observation.Protocol, AiProxyCaptureEvent.QueueFull);
+            observation = observation with
+            {
+                Request = observation.Request.ReleaseText(),
+                Response = observation.Response.ReleaseText(),
+            };
+            bytes = 0;
+        }
+
+        // Count before writing: the reader may take the conversation, and release it, at once.
+        Interlocked.Add(ref waitingBytes, bytes);
         if (!completed.Writer.TryWrite(observation))
         {
+            Interlocked.Add(ref waitingBytes, -bytes);
             Dropped++;
             diagnostics?.Record(observation.Route, observation.Protocol, AiProxyCaptureEvent.QueueFull);
         }
+    }
+
+    /// <summary>
+    /// Updates the share of one running conversation. Above the limit, the largest conversations give up their text first.
+    /// Only when that is not enough do they give up what their token counts are read from.
+    /// </summary>
+    private void LimitRunning(Observation state)
+    {
+        Charge(state);
+        foreach (bool tokensToo in new[] { false, true })
+        {
+            if (runningBytes <= maximumRunningBytes)
+            {
+                return;
+            }
+
+            foreach (var largest in sessions.Values.OrderByDescending(item => item.ChargedBytes).ToArray())
+            {
+                if (runningBytes <= maximumRunningBytes)
+                {
+                    return;
+                }
+
+                if (largest.ReleaseText(tokensToo))
+                {
+                    Record(largest, AiProxyCaptureEvent.QueueFull);
+                    Charge(largest);
+                }
+            }
+        }
+    }
+
+    private void Charge(Observation state)
+    {
+        long held = state.HeldBytes;
+        runningBytes += held - state.ChargedBytes;
+        state.ChargedBytes = held;
     }
 
     private void Record(Observation state, AiProxyCaptureEvent outcome) =>
@@ -469,11 +573,38 @@ internal sealed class AiProxyCaptureObserver
 
     private void Remove(SessionEventArgs session)
     {
-        if (sessions.Remove(session, out var state) && state.WebSocket)
+        if (!sessions.Remove(session, out var state))
+        {
+            return;
+        }
+
+        runningBytes -= state.ChargedBytes;
+        state.ChargedBytes = 0;
+        if (state.WebSocket)
         {
             session.DataSent -= state.Sent;
             session.DataReceived -= state.Received;
         }
+    }
+
+    private sealed class ReleasingReader(ChannelReader<ProxyObservedConversation> inner, AiProxyCaptureObserver owner)
+        : ChannelReader<ProxyObservedConversation>
+    {
+        public override Task Completion => inner.Completion;
+
+        public override bool TryRead([MaybeNullWhen(false)] out ProxyObservedConversation item)
+        {
+            if (!inner.TryRead(out item))
+            {
+                return false;
+            }
+
+            Interlocked.Add(ref owner.waitingBytes, -item.HeldBytes);
+            return true;
+        }
+
+        public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) =>
+            inner.WaitToReadAsync(cancellationToken);
     }
 
     private sealed class Observation(string harness, ProxyRouteMatch route, string protocol, bool websocket, int maximum,
@@ -492,6 +623,14 @@ internal sealed class AiProxyCaptureObserver
         internal AiProxyWebSocketReader? ReceivedReader { get; set; }
         internal EventHandler<DataEventArgs>? Sent { get; set; }
         internal EventHandler<DataEventArgs>? Received { get; set; }
+        internal long ChargedBytes { get; set; }
+        internal long HeldBytes => Request.HeldBytes + Response.HeldBytes + Exchange.HeldBytes +
+            (SentReader?.HeldBytes ?? 0) + (ReceivedReader?.HeldBytes ?? 0);
+
+        // The token counts are in the HTTP answer, or in the last WebSocket message, which may be the unfinished one.
+        internal bool ReleaseText(bool tokensToo) => tokensToo
+            ? Response.ReleaseText() | (SentReader?.ReleaseText() ?? false) | (ReceivedReader?.ReleaseText() ?? false)
+            : Request.ReleaseText() | Exchange.ReleaseText();
     }
 
     private sealed class Body(int maximum)
@@ -499,13 +638,35 @@ internal sealed class AiProxyCaptureObserver
         private readonly MemoryStream bytes = new();
         private long count;
         private bool ended;
+        private bool released;
+
+        internal bool IsEmpty => count == 0;
+        internal long HeldBytes => bytes.Capacity;
+
+        internal bool ReleaseText()
+        {
+            if (HeldBytes == 0)
+            {
+                return false;
+            }
+
+            released = true;
+            Free();
+            return true;
+        }
+
+        private void Free()
+        {
+            bytes.SetLength(0);
+            bytes.Capacity = 0;
+        }
 
         internal void Append(byte[] data, bool end)
         {
             count += data.Length;
-            if (count > maximum)
+            if (count > maximum || released)
             {
-                bytes.SetLength(0);
+                Free();
             }
             else
             {
@@ -519,7 +680,12 @@ internal sealed class AiProxyCaptureObserver
         {
             if (count > maximum)
             {
-                return new("TooLarge", count, []);
+                return ProxyObservedBody.WithoutText(count, ProxyObservedBody.OverCaptureLimit);
+            }
+
+            if (released)
+            {
+                return ProxyObservedBody.WithoutText(count, ProxyObservedBody.MemoryLimit);
             }
 
             if (!hasBody && count == 0 && !ended)
@@ -529,7 +695,8 @@ internal sealed class AiProxyCaptureObserver
 
             if (!ended || (expected > 0 && expected != count))
             {
-                return new("Incomplete", count, []);
+                return new("Incomplete", count, [], count == 0 ? ProxyObservedBody.BodyNotSeen :
+                    ended ? ProxyObservedBody.LengthMismatch : ProxyObservedBody.EndNotSeen);
             }
 
             return new("Stored", count, [bytes.ToArray()]);

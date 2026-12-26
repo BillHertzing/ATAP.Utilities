@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.1.7
+
+- `Resolve-PlanningWorktreeRoot`, called outside a sprint folder, takes the Overview
+  workspace file of the highest sprint number (SC-0278). It no longer prefers the old
+  spelling `Overview.Sprint.NNNN` over `Overview.SprintNNNN`, nor the newest file.
+- An unreadable, contradictory or conflicting file of the highest sprint is reported. The
+  command never uses an older sprint instead. As before, it returns the stable worktree
+  (`IsSprint` is false) when that file names no `_Planning` worktree with an inbox.
+- Inside a sprint folder the sprint of that folder still decides. Workspace files that name
+  different `_Planning` worktrees for it are reported instead of taking the newest file.
+
 ## 0.1.6
 
 - Fixed `Invoke-GitCommit` dropping the source deletion of a staged `git mv`.

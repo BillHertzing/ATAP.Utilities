@@ -17,6 +17,12 @@
 - `Test-FailureAcknowledgedGate`
 - `Test-PairedAgentTextSuite`
 
+## Private helpers
+
+- `Get-AICoreInstructionBody` — composes the shared core body from the canonical source.
+- `Get-SprintOverviewWorkspaceFile` — finds the Overview workspace of the highest sprint
+  for the four instruction builders (SC-0278).
+
 ## Assets
 
 - `Resources/FailureAcknowledged.schema.json`

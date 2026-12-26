@@ -23,7 +23,7 @@ current working directory.
 
 .PARAMETER WorkspacePath
 Optional explicit path to the sprint Overview code-workspace file. When omitted,
-the newest supported Overview sprint workspace in the worktree parent is used.
+the Overview workspace of the highest sprint number in the worktree parent is used.
 
 .OUTPUTS
 System.Management.Automation.PSCustomObject
@@ -64,6 +64,11 @@ function Build-AIInstructionsPerRepository {
     $mn = 'ATAP.Utilities.BuildTooling.AiRendering.PowerShell'
 
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
+
+    # Source fallback: the module loader has already defined this helper.
+    if (-not (Get-Command -Name 'Get-SprintOverviewWorkspaceFile' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '../private/Get-SprintOverviewWorkspaceFile.ps1')
+    }
 
     $builderOrder = @(
       [PSCustomObject]@{ Name = 'Build-CLAUDEPerRepository'; Property = 'Claude' }
@@ -115,18 +120,7 @@ function Build-AIInstructionsPerRepository {
       if ($PSBoundParameters.ContainsKey('WorkspacePath') -and -not [string]::IsNullOrWhiteSpace($WorkspacePath)) {
         $workspaceFile = Get-Item -LiteralPath $WorkspacePath -ErrorAction Stop
       } else {
-        $workspaceFiles = @()
-        $workspaceFiles += Get-ChildItem -Path $worktreeParent -Filter 'Overview.Sprint.????.code-workspace' -File -ErrorAction SilentlyContinue
-        # Legacy compatibility only:
-        $workspaceFiles += Get-ChildItem -Path $worktreeParent -Filter 'Overview-wt-sprint????.code-workspace' -File -ErrorAction SilentlyContinue
-        $workspaceFiles += Get-ChildItem -Path $worktreeParent -Filter 'Overview.Sprint????.code-workspace' -File -ErrorAction SilentlyContinue
-        $workspaceFiles += Get-ChildItem -Path $worktreeParent -Filter 'OverviewSprint????.code-workspace' -File -ErrorAction SilentlyContinue
-        if ($workspaceFiles.Count -eq 0) {
-          throw "No Overview sprint code-workspace file found in '$worktreeParent'."
-        }
-        $workspaceFile = $workspaceFiles |
-          Sort-Object LastWriteTime, Name -Descending |
-          Select-Object -First 1
+        $workspaceFile = Get-SprintOverviewWorkspaceFile -Path $worktreeParent
       }
 
       $workspaceFile = Get-Item -LiteralPath $workspaceFile.FullName -ErrorAction Stop

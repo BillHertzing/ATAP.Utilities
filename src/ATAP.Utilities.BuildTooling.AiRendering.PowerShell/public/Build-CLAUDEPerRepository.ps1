@@ -3,7 +3,7 @@
 Builds a combined CLAUDE.md file for each repository worktree in the current sprint.
 
 .DESCRIPTION
-Locates the Overview-wt-sprintNNNN.code-workspace file one level above the current
+Locates the Overview.SprintNNNN.code-workspace file one level above the current
 worktree root, reads the folders list, then for each repository worktree:
   1. Builds the shared core body from canonical (Task 14.60)
   2. Reads ai-local.md (legacy: CLAUDE-local.md) from the repository worktree root (if present)
@@ -89,6 +89,12 @@ function Build-CLAUDEPerRepository {
 
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
 
+    # Source fallback: the module loader has already defined this helper.
+    if ($null -eq $RepositoryContext -and
+      -not (Get-Command -Name 'Get-SprintOverviewWorkspaceFile' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '../private/Get-SprintOverviewWorkspaceFile.ps1')
+    }
+
     # Snippet: Check and populate simple parameter
     # Parameter: WorktreeRoot
     if ($null -eq $RepositoryContext -and
@@ -153,20 +159,7 @@ function Build-CLAUDEPerRepository {
         } else {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Searching for workspace file in: $parentDir"
 
-          $workspaceFiles = @()
-          $workspaceFiles += Get-ChildItem -Path $parentDir -Filter 'Overview.Sprint.????.code-workspace' -File -ErrorAction SilentlyContinue
-          # Legacy compatibility only:
-          $workspaceFiles += Get-ChildItem -Path $parentDir -Filter 'Overview-wt-sprint????.code-workspace' -File -ErrorAction SilentlyContinue
-          $workspaceFiles += Get-ChildItem -Path $parentDir -Filter 'OverviewSprint????.code-workspace' -File -ErrorAction SilentlyContinue
-
-          if (-not $workspaceFiles -or $workspaceFiles.Count -eq 0) {
-            throw "No Overview sprint code-workspace file found in '$parentDir'"
-          }
-          if ($workspaceFiles.Count -gt 1) {
-            $workspaceFiles = $workspaceFiles | Sort-Object LastWriteTime, Name -Descending
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Multiple workspace files found; using latest: $($workspaceFiles[0].Name)"
-          }
-          $workspaceFile = $workspaceFiles[0]
+          $workspaceFile = Get-SprintOverviewWorkspaceFile -Path $parentDir
         }
 
         $workspaceFile = Get-Item -LiteralPath $workspaceFile.FullName -ErrorAction Stop

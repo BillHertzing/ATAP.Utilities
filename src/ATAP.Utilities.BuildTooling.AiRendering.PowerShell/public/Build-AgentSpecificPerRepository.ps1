@@ -76,6 +76,12 @@ function Build-AgentSpecificPerRepository {
 
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
 
+    # Source fallback: the module loader has already defined this helper.
+    if ($null -eq $RepositoryContext -and
+      -not (Get-Command -Name 'Get-SprintOverviewWorkspaceFile' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '../private/Get-SprintOverviewWorkspaceFile.ps1')
+    }
+
     # The agent-specific surfaces distributed to every repo. RelativePath is the
     # repo-relative destination; a parent directory is created when needed.
     $agentSpecificFiles = @(
@@ -137,20 +143,7 @@ function Build-AgentSpecificPerRepository {
             throw "WorkspacePath does not exist: $WorkspacePath"
           }
         } else {
-          $workspaceFiles = @()
-          $workspaceFiles += Get-ChildItem -Path $parentDir -Filter 'Overview.Sprint.????.code-workspace' -File -ErrorAction SilentlyContinue
-          # Legacy compatibility only:
-          $workspaceFiles += Get-ChildItem -Path $parentDir -Filter 'Overview-wt-sprint????.code-workspace' -File -ErrorAction SilentlyContinue
-          $workspaceFiles += Get-ChildItem -Path $parentDir -Filter 'OverviewSprint????.code-workspace' -File -ErrorAction SilentlyContinue
-
-          if (-not $workspaceFiles -or $workspaceFiles.Count -eq 0) {
-            throw "No Overview sprint code-workspace file found in '$parentDir'"
-          }
-          if ($workspaceFiles.Count -gt 1) {
-            $workspaceFiles = $workspaceFiles | Sort-Object LastWriteTime, Name -Descending
-            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Multiple workspace files found; using latest: $($workspaceFiles[0].Name)"
-          }
-          $workspaceFile = $workspaceFiles[0]
+          $workspaceFile = Get-SprintOverviewWorkspaceFile -Path $parentDir
         }
 
         $workspaceFile = Get-Item -LiteralPath $workspaceFile.FullName -ErrorAction Stop

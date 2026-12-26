@@ -7,8 +7,59 @@ That commit converted `ATAP.Utilities.Loader`, `ATAP.Utilities.Secrets`,
 `ATAP.Console.ManimDemo` to the facade layout, then spent two follow-up fix
 commits repairing what the move broke. Both halves are instructive.
 
+## 0. Current pattern, which wins over the historical snippets below
+
+Ruled by Bill on 2026-11-19 (BF-D2, BF-D3, BF-D4). The XML below is the live
+`src/ATAP.Utilities.Secrets/ATAP.Utilities.Secrets.csproj` with its three stale
+`MajorVersion`/`MinorVersion`/`PatchVersion` lines removed. On 2026-11-19 the
+live facade and four of its children still carried them, with values that
+disagree with their `version.json`. The sections after
+this one are a faithful record of commit `39f5e28da`. Their property blocks show
+the **older** shape, so do not copy those properties into new projects.
+
+The facade `.csproj` today:
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- dependency order: StringConstants -> Enumerations -> Interfaces -> Model -> Shim -->
+    <ProjectReference Include="StringConstants\ATAP.Utilities.Secrets.StringConstants.csproj" />
+    <ProjectReference Include="Enumerations\ATAP.Utilities.Secrets.Enumerations.csproj" />
+    <ProjectReference Include="Interfaces\ATAP.Utilities.Secrets.Interfaces.csproj" />
+    <ProjectReference Include="Model\ATAP.Utilities.Secrets.Model.csproj" />
+  </ItemGroup>
+  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+  </ItemGroup>
+</Project>
+```
+
+Rules for new facades and children:
+
+| Rule | Why |
+| --- | --- |
+| `GeneratePackageOnBuild=false` on the facade and every child | Packages are packed once by the BuildMaster C# stage runner, not on every build |
+| `IncludeBuildOutput=false` on a facade with no compile items | The facade package is a dependency roll-up, not an assembly |
+| No `PackageLabel`, no `PackageLifeCycleStage`, no `MajorVersion`/`MinorVersion`/`PatchVersion` | Legacy pre-NBGV properties (BF-D2). `Directory.Build.targets` still turns `MajorVersion` into `$(Version)` when it is present |
+| A `version.json` beside **every** new project, facade and children, starting at `0.1.0` | NBGV is authoritative for new projects; each child is its own package with its own version (BF-D3, BF-D4) |
+| No `MethodBoundaryAspect.Fody` `PackageReference` | `Directory.Build.targets` injects it. A child that must not be woven sets `<DisableFody>true</DisableFody>` |
+| No `TargetFramework(s)` unless the child needs a platform TFM | `Directory.Build.props` supplies `net8.0;net9.0;net10.0` |
+| One test project per child that has behaviour, named `<Child>.UnitTests` | The ATAP.Utilities test policy (`SolutionDocumentation/CSharp-Packages-Test-Process.md`) |
+
+`Properties\AssemblyInfo.cs` belongs to the legacy versioning system. Do not add
+one to a new facade. §2 shows the older Secrets facade that still compiled one.
+
 ## Contents
 
+- [0. Current pattern](#0-current-pattern-which-wins-over-the-historical-snippets-below)
 - [1. Loader — the canonical library conversion](#1-loader)
 - [2. Secrets — facade keeping a parent-level file](#2-secrets)
 - [3. PluginDemo / ManimDemo — facade over an executable](#3-executable-children)
@@ -148,7 +199,9 @@ The leaf of the dependency order — properties only, no references at all.
 
 `ATAP.Utilities.Secrets` shows a facade that must keep one file compiling at the
 parent level. Because `EnableDefaultItems=false` disables the glob, the file has
-to be named explicitly:
+to be named explicitly. This is the facade **as of commit `39f5e28da`**. The live
+facade has since dropped `AssemblyInfo.cs`, the legacy label properties and the
+Fody `PackageReference`; see §0.
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">

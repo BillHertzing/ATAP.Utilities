@@ -101,7 +101,7 @@
     'Set-ServiceLogonAccount',
     'Start-AceOutpostMeteredHarness',
     'Test-ProfiledRemotingEndpoint', 'Test-StartupScheduledTaskPresence', 'Test-WinRM',
-    'Unregister-ProfiledRemotingEndpoint', 'Unregister-StartupScheduledTask', 'Watch-ETWEvents'
+    'Unregister-ProfiledRemotingEndpoint', 'Unregister-StartupScheduledTask', 'Update-PowerShellCore', 'Watch-ETWEvents'
 
     # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
     CmdletsToExport      = '*'

@@ -16,8 +16,17 @@ It never prompts, records the previous text in an `Amended` line, and leaves eve
 byte outside the item unchanged. Decided items accept `-AddText` only. The rules are
 in `ScopeCreepManagement/ScopeCreep-Process.md` in the `_Planning` repository.
 
-`Add-ScopeCreepIdea`, `Update-ScopeCreepIdea` and `Complete-PlanningSession` share
-one lock, so their changes cannot overwrite each other on one computer. A
+`Close-ScopeCreepIdea` marks one finished item as Completed:
+
+```powershell
+Close-ScopeCreepIdea -Id SC-0294 -ClosedBy Bill -Reason 'Released with version 0.1.5.'
+```
+
+It accepts only items with Status Inbox, records the person and the reason, and changes nothing
+else in the file.
+
+`Add-ScopeCreepIdea`, `Update-ScopeCreepIdea`, `Close-ScopeCreepIdea` and
+`Complete-PlanningSession` share one lock, so their changes cannot overwrite each other on one computer. A
 caller waits up to 30 seconds and then fails with an error. `Start-PlanningSession`
 takes the same lock while it looks for the folder and reads the inbox. The lock does not cover
 hand edits, or changes that arrive from another computer.

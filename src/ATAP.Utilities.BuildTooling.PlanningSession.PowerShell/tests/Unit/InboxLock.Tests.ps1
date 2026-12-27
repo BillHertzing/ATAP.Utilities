@@ -6,6 +6,7 @@ BeforeAll {
     (Get-ChildItem -LiteralPath "$script:ModuleRoot\private" -Filter '*.ps1').FullName
     "$script:ModuleRoot\public\Add-ScopeCreepIdea.ps1"
     "$script:ModuleRoot\public\Update-ScopeCreepIdea.ps1"
+    "$script:ModuleRoot\public\Close-ScopeCreepIdea.ps1"
     "$script:ModuleRoot\public\Complete-PlanningSession.ps1"
   )
   foreach ($source in $script:Sources) { . $source }
@@ -85,6 +86,9 @@ Describe 'Every writer waits for the inbox lock' -Tag 'Unit' {
   It '<Name> keeps a change that was being saved when it started' -ForEach @(
     @{ Name = 'Update-ScopeCreepIdea'; Expected = '*Added*by Pat:*'; Run = {
         param($Root) Update-ScopeCreepIdea -Id SC-0001 -AmendedBy Pat -AddText 'More' -PlanningRoot $Root -Confirm:$false }
+    }
+    @{ Name = 'Close-ScopeCreepIdea'; Expected = '*closed as Completed*'; Run = {
+        param($Root) Close-ScopeCreepIdea -Id SC-0001 -ClosedBy Pat -Reason 'Built' -PlanningRoot $Root -Confirm:$false }
     }
     @{ Name = 'Add-ScopeCreepIdea'; Expected = '*## SC-0004*Title*: Added later*'; Run = {
         param($Root) Add-ScopeCreepIdea -Title 'Added later' -SuggestedBy Pat -Repo Cross-Repo -Context C -InitialSize S -Tags T -Description D -PlanningRoot $Root -Confirm:$false }

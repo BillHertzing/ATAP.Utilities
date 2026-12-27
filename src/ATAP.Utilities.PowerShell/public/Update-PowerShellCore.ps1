@@ -21,9 +21,15 @@ function Update-PowerShellCore {
     The installer removes the old version before it installs the new one. While it runs, nothing
     can start pwsh.exe, so let all chats and scripts finish first.
 
-    No program is closed. Files in use are replaced by Windows at the next restart, so
+    The function asks the installer to close no program. But while Windows removes the old
+    version, it does not use that setting and can close programs that use files of the PowerShell
+    folder. Save your work first. Files in use stay in memory until the next restart, so
     RestartNeeded is usually true. Restart Windows soon: until then, open PowerShell windows run
     the old program with new files.
+
+    The version is read by starting pwsh.exe, because a running PowerShell can still get the old
+    version of its own replaced file. If Windows has registered the new version, but pwsh.exe does
+    not show it before the restart, the Status is RestartRequired. That is no failed installation.
 
   .PARAMETER Version
     A version to install instead of the newest one, for example 7.6.11. It must be in the
@@ -41,7 +47,8 @@ function Update-PowerShellCore {
 
   .OUTPUTS
     PSCustomObject with VersionBefore, VersionTarget, VersionAfter, NewestRelease, Status
-    (Current, NotRun, Updated), RestartNeeded, ChangedFiles and LogPath.
+    (Current, NotRun, Updated, RestartRequired), RestartNeeded, ChangedFiles and LogPath.
+    VersionAfter is empty when pwsh.exe did not start before the restart.
 
   .EXAMPLE
     Update-PowerShellCore -WhatIf
@@ -78,11 +85,13 @@ function Update-PowerShellCore {
     $mn = 'ATAP.Utilities.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering $fn"
 
-    # ProductVersion looks like '7.6.10 SHA: <commit>'.
+    # Asks a new process. Do not read VersionInfo here: for the pwsh.exe that runs this function,
+    # Windows returns the version of the loaded program, also after the file was replaced.
+    # '-Version' loads no profile and prints, for example, 'PowerShell 7.6.10'.
     function Get-InstalledPwshVersion([string] $Path) {
-      $productVersion = (Get-Item -LiteralPath $Path -ErrorAction Stop).VersionInfo.ProductVersion
-      if ($productVersion -notmatch '^(\d+\.\d+\.\d+)(?!\S)') {
-        throw "'$Path' has the version '$productVersion'. This function updates stable versions only."
+      $output = (& $Path -Version) -join ' '
+      if ($output -notmatch '^PowerShell (\d+\.\d+\.\d+)\s*$') {
+        throw "'$Path' has the version '$output'. This function updates stable versions only."
       }
       [version] $Matches[1]
     }
@@ -199,7 +208,8 @@ function Update-PowerShellCore {
     $last = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\PowerShellCore\InstallerProperties' -ErrorAction SilentlyContinue
     $options = @($installerOptions.Keys | Sort-Object | Where-Object { $last.$_ -eq '1' } | ForEach-Object { "$($installerOptions[$_])=1" })
 
-    # MSIRESTARTMANAGERCONTROL=Disable: the installer closes no running program.
+    # MSIRESTARTMANAGERCONTROL=Disable: the installation closes no running program. Windows
+    # does not pass it on to the removal of the old version.
     $arguments = @('/i', "`"$msi`"", '/qn', '/norestart', 'MSIRESTARTMANAGERCONTROL=Disable') + $options + @('/l*v', "`"$($result.LogPath)`"")
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Installing PowerShell $($target.Version) over $before"
     $installer = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList $arguments -Wait -PassThru -ErrorAction Stop
@@ -207,8 +217,18 @@ function Update-PowerShellCore {
       throw "The installer stopped with code $($installer.ExitCode). The old version may be removed already. If pwsh.exe is missing, run this in an elevated Command Prompt: msiexec /i `"$msi`" $($options -join ' '). Log: $($result.LogPath)"
     }
 
-    $result.RestartNeeded = $installer.ExitCode -eq 3010
-    $result.VersionAfter = Get-InstalledPwshVersion $PwshPath
+    # Code 0 does not mean that no file was in use. The log tells it: 1603 names a file in use,
+    # 1902 and 1903 a file that Windows replaces or deletes at the restart. Without a log, assume a restart.
+    $result.RestartNeeded = $installer.ExitCode -eq 3010 -or
+      -not (Test-Path -LiteralPath $result.LogPath) -or
+      (Select-String -LiteralPath $result.LogPath -Pattern '^Info 1(603|90[23])\.' -Quiet)
+    $versionError = $null
+    try {
+      $result.VersionAfter = Get-InstalledPwshVersion $PwshPath
+    } catch {
+      $result.VersionAfter = $null
+      $versionError = $_.Exception.Message
+    }
     $result.ChangedFiles = @(
       foreach ($file in $ownFiles) {
         if (-not (Test-Path -LiteralPath $file.Path) -or (Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash -ne $file.Hash) { $file.Path }
@@ -217,11 +237,22 @@ function Update-PowerShellCore {
     if ($result.ChangedFiles.Count) {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Changed or missing after the update: $($result.ChangedFiles -join ', '). Copies: $copyFolder"
     }
-    if ($result.VersionAfter -ne $target.Version) {
-      throw "The installer ended with code $($installer.ExitCode), but '$PwshPath' is still $($result.VersionAfter). Restart Windows and check again. Log: $($result.LogPath)"
+    if ($result.VersionAfter -eq $target.Version) {
+      $result.Status = 'Updated'
+      return $result
     }
-    $result.Status = 'Updated'
-    $result
+
+    $found = if ($versionError) { "pwsh.exe gives no version ($versionError)" } else { "pwsh.exe is $($result.VersionAfter)" }
+    $registered = @(
+      Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -eq 'PowerShell 7-x64' } | ForEach-Object { $_.DisplayVersion }
+    )
+    if ($result.RestartNeeded -and $registered -contains "$($target.Version).0") {
+      $result.Status = 'RestartRequired'
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Windows installed PowerShell $($target.Version), but files were in use and $found. Restart Windows, then check with: pwsh -Version. Log: $($result.LogPath)"
+      return $result
+    }
+    throw "The installer ended with code $($installer.ExitCode), but PowerShell $($target.Version) is not installed correctly: $found; registered in Windows: $(if ($registered) { $registered -join ', ' } else { 'none' }). Log: $($result.LogPath)"
   }
 
   end {

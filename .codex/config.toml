@@ -27,10 +27,10 @@
 [sandbox_workspace_write]
 writable_roots = [
   "C:\\Users\\whertzing\\AppData\\Local\\PSResourceGet",
-  "C:\\Dropbox\\whertzing\\GitHub\\SharedVSCode\\.git",
-  "C:\\Dropbox\\whertzing\\GitHub\\ATAP.Utilities\\.git",
-  "C:\\Dropbox\\whertzing\\GitHub\\ATAP.IAC\\.git",
-  "C:\\Dropbox\\whertzing\\GitHub\\Ace\\.git",
-  "C:\\Dropbox\\whertzing\\GitHub\\_Planning\\.git"
+  "E:\\GitHub\\SharedVSCode\\.git",
+  "E:\\GitHub\\ATAP.Utilities\\.git",
+  "E:\\GitHub\\ATAP.IAC\\.git",
+  "E:\\GitHub\\Ace\\.git",
+  "E:\\GitHub\\_Planning\\.git"
 ]
 # END ATAP AI SETTINGS (managed)

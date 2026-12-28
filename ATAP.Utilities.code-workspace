@@ -396,7 +396,7 @@
   "settings": {
     "dotnet.defaultSolution": "ATAP.Utilities.sln",
     "powershell.cwd": "ATAP.Utilities (Root)",
-    "atap.sharedVSCode.repoRoot": "C:\\dropbox\\whertzing\\GitHub\\SharedVSCode",
+    "atap.sharedVSCode.repoRoot": "E:/GitHub/SharedVSCode",
     "atap.sharedVSCode.templateRef": "main",
     "atap.sharedVSCode.profile": "default"
   }

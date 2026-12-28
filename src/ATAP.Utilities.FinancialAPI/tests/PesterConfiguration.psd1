@@ -1,1 +1,1 @@
-C:/Dropbox/whertzing/GitHub/SharedVSCode/PesterConfiguration.psd1
+../../../../SharedVSCode/PesterConfiguration.psd1

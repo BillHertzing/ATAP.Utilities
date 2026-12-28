@@ -1,1 +1,1 @@
-C:/Dropbox/whertzing/GitHub/SharedVSCode/.eslintrc.js
+../SharedVSCode/.eslintrc.js

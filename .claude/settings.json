@@ -10,11 +10,11 @@
       "C:\\Dropbox\\whertzing\\GitHub",
       "C:\\Program Files\\PowerShell\\Modules",
       "C:\\Program Files\\PowerShell\\7",
-      "C:\\Dropbox\\whertzing\\GitHub\\SharedVSCode",
-      "C:\\Dropbox\\whertzing\\GitHub\\_Planning",
-      "C:\\Dropbox\\whertzing\\GitHub\\ATAP.Utilities",
-      "C:\\Dropbox\\whertzing\\GitHub\\ATAP.IAC",
-      "C:\\Dropbox\\whertzing\\GitHub\\Ace"
+      "E:\\GitHub\\SharedVSCode",
+      "E:\\GitHub\\_Planning",
+      "E:\\GitHub\\ATAP.Utilities",
+      "E:\\GitHub\\ATAP.IAC",
+      "E:\\GitHub\\Ace"
     ]
   },
   "hooks": {
@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\\Dropbox\\whertzing\\GitHub\\SharedVSCode\\.claude\\hooks\\PreToolUse-PwshGuard.ps1\""
+            "command": "pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"E:\\GitHub\\SharedVSCode\\.claude\\hooks\\PreToolUse-PwshGuard.ps1\""
           }
         ]
       }

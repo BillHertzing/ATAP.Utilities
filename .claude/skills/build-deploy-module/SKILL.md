@@ -60,7 +60,7 @@ for this workflow.
 
 ## 1. Resolve the sprint worktree
 
-Search sibling worktrees under `C:/Dropbox/whertzing/GitHub` for sprint
+Search sibling worktrees under `E:/GitHub` for sprint
 directories that contain `src/<ModuleName>/version.json`.
 
 - Prefer the worktree the assignment names, then the one bound in the highest

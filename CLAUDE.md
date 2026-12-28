@@ -1,6 +1,6 @@
 # Repo: ATAP.Utilities
 
-**Root:** `C:/Dropbox/whertzing/github/ATAP.Utilities`
+**Root:** `E:/GitHub/ATAP.Utilities`
 **Role:** Reusable C# class library — schema framework, DB operations, API interactions
 **Primary concerns:** NuGet-publishable packages, no UI dependencies, broad reusability,
 Entity Framework Core abstractions, Flyway migration helpers
@@ -12,9 +12,9 @@ Entity Framework Core abstractions, Flyway migration helpers
 
 | Source File    | Last Modified            |
 | -------------- | ------------------------ |
-| main-instructions.md | 2026-12-15 07:56:30 |
-| ai-local.md | 2026-10-24 23:03:09 |
-| CLAUDE.md (combined) | 2026-12-15 08:00:57 |
+| main-instructions.md | 2026-12-28 13:46:48 |
+| ai-local.md | 2026-12-28 13:46:48 |
+| CLAUDE.md (combined) | 2026-12-28 13:47:09 |
 
 ---
 
@@ -59,12 +59,12 @@ which exists for the duration of a work sprint. Sprint worktrees' root paths mat
 
 | Repository     | Root Path                                  | Role                                                                 |
 | -------------- | ------------------------------------------ | -------------------------------------------------------------------- |
-| \_Planning     | C:/Dropbox/whertzing/github/\_Planning     | Planning information for this shared workspace                       |
-| Ace            | C:/Dropbox/whertzing/github/Ace            | Multi-tenant .NET server, Blazor WASM UI, ETW streaming              |
+| \_Planning     | E:/GitHub/\_Planning     | Planning information for this shared workspace                       |
+| Ace            | E:/GitHub/Ace            | Multi-tenant .NET server, Blazor WASM UI, ETW streaming              |
 |                |                                            | on Windows platfor, Also Android and iOS apps                        |
-| ATAP.Utilities | C:/Dropbox/whertzing/github/ATAP.Utilities | Reusable C# library, schema framework, DB/API utilities              |
-| SharedVSCode   | C:/Dropbox/whertzing/github/SharedVSCode   | Shared VS Code config, source of AiAgent configuration surfaces      |
-| ATAP.IAC       | C:/Dropbox/whertzing/github/ATAP.IAC       | Host Settings on a per-workstation basis,                            |
+| ATAP.Utilities | E:/GitHub/ATAP.Utilities | Reusable C# library, schema framework, DB/API utilities              |
+| SharedVSCode   | E:/GitHub/SharedVSCode   | Shared VS Code config, source of AiAgent configuration surfaces      |
+| ATAP.IAC       | E:/GitHub/ATAP.IAC       | Host Settings on a per-workstation basis,                            |
 |                |                                            | also a lot of "Infrastructure -As-Code" which is older code          |
 |                |                                            | that will be integrated into a working Ansible controller and agents |
 |                |                                            | in some future sprint                                                |

@@ -36,6 +36,11 @@ function Invoke-SprintEndLifecycle {
   .PARAMETER ApplyBoundary
   Applies the SprintEnd AIAdapter/template boundary reset.
 
+  .PARAMETER EvidenceRoot
+    Explicit working directory under configured ATAP Artifacts, outside repository
+    worktrees. Required before requested boundary, cleanup, or handoff effects and
+    forwarded to those routes. Read-only/WhatIf runs do not invent a fallback.
+
   .PARAMETER SkipSharedVSCodeSettings
   Defers the shared settings render and symlink retarget during the boundary
   pass, for a premerge close. Stable settings must be reasserted after merge;
@@ -49,6 +54,13 @@ function Invoke-SprintEndLifecycle {
   Clears every selected sprint worktree's `_generated/` before any pull request
   is created or merged (R-38, Task 16.91.a). Refused while the
   GeneratedArtifacts gate fails.
+  .PARAMETER GeneratedArtifactDisposition
+  Optional path to a generated-artifact disposition passed to each clear guard.
+
+  .PARAMETER GeneratedArtifactArchive
+  Optional folder of a checked copy of the sprint's _generated folders, passed
+  to each clear guard. Cited files and folders that the copy holds unchanged no
+  longer block the close.
 
   .PARAMETER CreatePullRequests
   Creates missing draft PRs and ensures closing keywords. Like every close
@@ -57,7 +69,12 @@ function Invoke-SprintEndLifecycle {
   InformationForTheFuture citation of an existing `_generated/` path.
 
   .PARAMETER MergePullRequests
-  Merges ready PRs and verifies originating issues close.
+  Merges ready PRs and verifies originating issues close. Creating or merging
+  PRs is refused for every repository while any selected worktree has
+  uncommitted files, sprint settings, commits that its GitHub branch or merged
+  PR does not have, or a PR that cannot merge. WhatIf reports the same refusals.
+  When both PR switches are used, missing PRs are created and checked before
+  the first merge. A failed merge stops the remaining ones.
 
   .PARAMETER MergeAuthorizationConfirmed
   Records that the operator already authorized this close's pull-request merge,
@@ -76,7 +93,9 @@ function Invoke-SprintEndLifecycle {
   'Delegated'.
 
   .PARAMETER ArchiveHistory
-  Copies dotted sprint task artifacts into SprintHistory.
+  Copies dotted sprint task artifacts into SprintHistory before any PR work.
+  New copies must be committed and pushed before a merge or teardown, so run
+  this together with -ApplyBoundary, commit, then run the merge.
 
   .PARAMETER VerifyCheckpoints
   Verifies every selected worktree has a reachable canonical Planning checkpoint
@@ -96,7 +115,10 @@ function Invoke-SprintEndLifecycle {
   Generates HANDOFF.SprintNNNN.md.
 
   .PARAMETER CloseOverview
-  Updates Overview.code-workspace and archives Overview.Sprint.NNNN.code-workspace.
+    Archives the selected Overview.SprintNNNN.code-workspace before any PR work.
+    Updating Overview.code-workspace and removing the sprint workspace wait for
+    the merge, or for a run without boundary or PR work, and for the archived
+    copy to be committed.
 
   .PARAMETER CleanupInfrastructure
   Drops sprint databases, clears BuildMaster variables, and reasserts stable boundary.
@@ -118,6 +140,12 @@ function Invoke-SprintEndLifecycle {
 
   .OUTPUTS
   PSCustomObject containing compact phase results.
+
+  .PARAMETER RetainedGeneratedArtifacts
+  Keeps the sprint _generated folders and worktrees. Requires
+  -GeneratedArtifactArchive and a passing GeneratedArtifacts gate, and cannot be
+  used with -ClearGeneratedArtifacts. A -WhatIf run reports in
+  Phases.FinalBoundary what the final check will say about _generated.
 
   .EXAMPLE
   Invoke-SprintEndLifecycle -GitRoot C:\Repos -PlanningRoot C:\Repos\_Planning-wt-20-Sprint-0010-work-items `
@@ -154,6 +182,8 @@ function Invoke-SprintEndLifecycle {
     [Parameter()]
     [switch]$ApplyBoundary,
 
+    [string]$EvidenceRoot,
+
     [Parameter()]
     [switch]$SkipSharedVSCodeSettings,
 
@@ -163,6 +193,12 @@ function Invoke-SprintEndLifecycle {
 
     [Parameter()]
     [switch]$ClearGeneratedArtifacts,
+
+    [Parameter()]
+    [string]$GeneratedArtifactDisposition,
+
+    [Parameter()]
+    [string]$GeneratedArtifactArchive,
 
     [Parameter()]
     [switch]$CreatePullRequests,
@@ -214,6 +250,9 @@ function Invoke-SprintEndLifecycle {
     [switch]$TestFreshShell,
 
     [Parameter()]
+    [switch]$RetainedGeneratedArtifacts,
+
+    [Parameter()]
     [switch]$ThrowOnFailure,
 
     [Parameter()]
@@ -222,6 +261,27 @@ function Invoke-SprintEndLifecycle {
   )
 
   begin {
+    if (($ApplyBoundary -or $CleanupInfrastructure -or $WriteHandoff) -and -not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Invoke-SprintEndLifecycle requires an explicit absolute EvidenceRoot before requested boundary, cleanup, or handoff effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
+    if ($RetainedGeneratedArtifacts) {
+      if ($ClearGeneratedArtifacts) { throw '-RetainedGeneratedArtifacts cannot be used together with -ClearGeneratedArtifacts.' }
+      if ([string]::IsNullOrWhiteSpace($GeneratedArtifactArchive)) { throw '-RetainedGeneratedArtifacts requires -GeneratedArtifactArchive.' }
+    }
+    # The choice is not remembered between runs: a later handoff without either
+    # switch would remove worktrees whose _generated folders were copied to keep.
+    if ($WriteHandoff -and -not [string]::IsNullOrWhiteSpace($GeneratedArtifactArchive) -and
+        -not $RetainedGeneratedArtifacts -and -not $ClearGeneratedArtifacts) {
+      throw '-WriteHandoff with -GeneratedArtifactArchive requires -RetainedGeneratedArtifacts or -ClearGeneratedArtifacts.'
+    }
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -237,6 +297,10 @@ function Invoke-SprintEndLifecycle {
         $hostDispositionContext = Resolve-SprintEndHostDisposition -HostDisposition $HostDisposition
         $hostDispositionParameters.HostDisposition = $hostDispositionContext.Metadata
       }
+    }
+
+    if (-not (Get-Command -Name 'Get-SprintEndMergeBlocker' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '../private/Get-SprintEndMergeBlocker.ps1')
     }
 
     $fn = 'Invoke-SprintEndLifecycle'
@@ -271,8 +335,8 @@ function Invoke-SprintEndLifecycle {
         IsPlanningWorktree       = [StringComparer]::OrdinalIgnoreCase.Equals($worktreePath, $planningRootFull)
         PullRequestClosePlanned  = [bool]($CreatePullRequests -or $MergePullRequests)
         PullRequestMergePlanned  = [bool]$MergePullRequests
-        BranchDeletePlanned      = [bool]$WriteHandoff
-        WorktreeRemovalPlanned   = [bool]$WriteHandoff
+        BranchDeletePlanned      = [bool]($WriteHandoff -and -not $RetainedGeneratedArtifacts)
+        WorktreeRemovalPlanned   = [bool]($WriteHandoff -and -not $RetainedGeneratedArtifacts)
       }
     }
     $phases.ClosePlan = @($closePlan)
@@ -369,8 +433,32 @@ function Invoke-SprintEndLifecycle {
       }
     }
 
+    # Built here: inside the script block $PSBoundParameters would be the block's own.
+    $generatedParameters = @{ WorktreePaths = $worktreeFullPaths; PlanningRoot = $planningRootFull }
+    if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $generatedParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
+    if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $generatedParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
+    $runGeneratedArtifactGate = {
+      try {
+        if (-not (Get-Command -Name 'Get-SprintGeneratedArtifactState' -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot '../private/Get-SprintGeneratedArtifactState.ps1')
+        }
+        $phases.GeneratedArtifacts = Get-SprintGeneratedArtifactState @generatedParameters
+        if (-not $phases.GeneratedArtifacts.Ok) { [void]$failures.Add('GeneratedArtifacts') }
+      } catch {
+        $phases.GeneratedArtifacts = [PSCustomObject]@{ Ok = $false; Failures = @($_.Exception.Message) }
+        [void]$failures.Add('GeneratedArtifacts')
+      }
+    }
+    # With retention, check the copy before the boundary reset: the reset rewrites
+    # its own receipt under _generated. Nothing is deleted, so the earlier result
+    # stands for this run.
+    if ($failures.Count -eq 0 -and $RetainedGeneratedArtifacts) {
+      . $runGeneratedArtifactGate
+    }
+
     if ($failures.Count -eq 0 -and $ApplyBoundary) {
       $boundaryParameters = @{
+        EvidenceRoot = $EvidenceRoot
         Boundary                    = 'End'
         GitRoot                     = $gitRootFull
         SharedVSCodeWorktreePath    = [IO.Path]::GetFullPath($SharedVSCodeWorktreePath)
@@ -425,7 +513,17 @@ function Invoke-SprintEndLifecycle {
           . (Join-Path $PSScriptRoot '../private/Set-UserSettingsSymlink.ps1')
         }
         $phases.SettingsPreCleanup = Set-UserSettingsSymlink -SharedVSCodeWorktreePath (Join-Path $gitRootFull 'SharedVSCode') -CheckOnly -WorktreePaths $worktreeFullPaths -Confirm:$false
-        if ($null -eq $phases.SettingsPreCleanup -or -not $phases.SettingsPreCleanup.Ok) { throw 'Settings must target readable stable SharedVSCode before closing sprint worktrees.' }
+        if ($null -eq $phases.SettingsPreCleanup -or -not $phases.SettingsPreCleanup.Ok) {
+          # A dry run cannot apply the boundary reset, so when this command would apply it, a link that still
+          # points to this close's SharedVSCode sprint worktree is expected. Otherwise the live command refuses too.
+          $pending = $WhatIfPreference -and $ApplyBoundary -and -not $SkipSharedVSCodeSettings -and "$($phases.SettingsPreCleanup.Error)" -like 'Settings target mismatch:*' -and
+            [IO.Path]::GetFullPath([string]@($phases.SettingsPreCleanup.Before.Target)[0], (Split-Path -Path $phases.SettingsPreCleanup.Before.Path -Parent)) -eq
+            [IO.Path]::GetFullPath((Join-Path $SharedVSCodeWorktreePath 'UserSettings.jsonc'))
+          if (-not $pending) { throw 'Settings must target readable stable SharedVSCode before closing sprint worktrees.' }
+          $message = 'pending: settings still point to the sprint worktree'
+          $phases.SettingsPreCleanup | Add-Member -NotePropertyMembers @{ Pending = $true; Message = $message }
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message $message
+        }
       } catch {
         $phases.SettingsPreCleanup = [PSCustomObject]@{ Ok = $false; Error = $_.Exception.Message }
         [void]$failures.Add('SettingsPreCleanup')
@@ -465,20 +563,11 @@ function Invoke-SprintEndLifecycle {
     # branch, and cited evidence must be relocated before it can be cleared.
     # This read-only gate guards every close effect, including dry runs.
     $closeEffectRequested = [bool]($ClearGeneratedArtifacts -or $CreatePullRequests -or $MergePullRequests -or
-      $WriteHandoff -or $CleanupInfrastructure)
-    $phases.GeneratedArtifacts = $null
-    if ($failures.Count -eq 0 -and $closeEffectRequested) {
-      try {
-        if (-not (Get-Command -Name 'Get-SprintGeneratedArtifactState' -ErrorAction SilentlyContinue)) {
-          . (Join-Path $PSScriptRoot '../private/Get-SprintGeneratedArtifactState.ps1')
-        }
-        $phases.GeneratedArtifacts = Get-SprintGeneratedArtifactState -WorktreePaths $worktreeFullPaths -PlanningRoot $planningRootFull
-        if (-not $phases.GeneratedArtifacts.Ok) { [void]$failures.Add('GeneratedArtifacts') }
-      } catch {
-        $phases.GeneratedArtifacts = [PSCustomObject]@{ Ok = $false; Failures = @($_.Exception.Message) }
-        [void]$failures.Add('GeneratedArtifacts')
-      }
+      $WriteHandoff -or $CleanupInfrastructure -or $RetainedGeneratedArtifacts)
+    if ($failures.Count -eq 0 -and $closeEffectRequested -and -not $phases.Contains('GeneratedArtifacts')) {
+      . $runGeneratedArtifactGate
     }
+    if (-not $phases.Contains('GeneratedArtifacts')) { $phases.GeneratedArtifacts = $null }
 
     # Task 16.91.a. Restore the pre-merge clear that the typed-lifecycle
     # rewrite dropped, so sprint _generated never rides into stable.
@@ -492,6 +581,8 @@ function Invoke-SprintEndLifecycle {
         Force         = $true
         Confirm       = $false
       }
+      if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $clearParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
+      if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $clearParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
       if ($WhatIfPreference) { $clearParameters.WhatIf = $true }
       try {
         $phases.GeneratedClear = Clear-SprintGeneratedArtifacts @clearParameters
@@ -515,9 +606,198 @@ function Invoke-SprintEndLifecycle {
         -Message 'A live pull-request merge was requested without recorded operator authorization. Re-run with -MergeAuthorizationConfirmed after the operator approves the dry run.'
     }
 
+    # The history and overview copies belong in the Planning pull request. Written
+    # after the merge they would never reach main, and teardown would remove them.
+    $phases.History = $null
+    $phases.OverviewArchive = $null
+    $archiveFiles = [System.Collections.Generic.List[string]]::new()
+    if ($failures.Count -eq 0 -and $ArchiveHistory -and $phases.Context.Ok) {
+      $historyParameters = @{
+        PlanningRoot = $planningRootFull
+        SprintNumber = [int]$phases.Context.ClosedSprintNumber
+        Confirm = $false
+      }
+      if ($WhatIfPreference) { $historyParameters.WhatIf = $true }
+      try {
+        $phases.History = Save-SprintHistoryArtifacts @historyParameters
+        if (-not $phases.History.Ok) { [void]$failures.Add('History') }
+        foreach ($file in @($phases.History.Files | Where-Object { $_ })) { [void]$archiveFiles.Add([string]$file.Destination) }
+      } catch {
+        $phases.History = [PSCustomObject]@{ Ok = $false; Error = $_.Exception.Message }
+        [void]$failures.Add("History: $($_.Exception.Message)")
+      }
+    }
+    if ($failures.Count -eq 0 -and $CloseOverview -and $phases.Context.Ok) {
+      $overviewParameters = @{
+        GitRoot       = $gitRootFull
+        PlanningRoot  = $planningRootFull
+        SprintNumber  = [int]$phases.Context.ClosedSprintNumber
+        Confirm       = $false
+      }
+      if ($WhatIfPreference) { $overviewParameters.WhatIf = $true }
+      try {
+        $phases.OverviewArchive = Invoke-SprintEndOverviewClose @overviewParameters -ArchiveOnly
+        if (-not $phases.OverviewArchive.Ok) { [void]$failures.Add('Overview') }
+        if ($phases.OverviewArchive.ArchiveWorkspacePath) { [void]$archiveFiles.Add([string]$phases.OverviewArchive.ArchiveWorkspacePath) }
+      } catch {
+        $phases.OverviewArchive = [PSCustomObject]@{ Ok = $false; Error = $_.Exception.Message }
+        [void]$failures.Add("Overview: $($_.Exception.Message)")
+      }
+    }
+    $archiveMissing = @($archiveFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) } |
+        ForEach-Object { [IO.Path]::GetRelativePath($planningRootFull, $_).Replace('\', '/') })
+    $archiveWritten = @($archiveFiles | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    $archiveUncommitted = @()
+    if ($failures.Count -eq 0 -and $archiveWritten.Count -gt 0) {
+      try {
+        # --ignored: an ignored copy would never be committed either.
+        $archiveStatus = Invoke-SprintEndNativeCommand -FilePath 'git' -ArgumentList (
+          @('-C', $planningRootFull, 'status', '--porcelain=v1', '--untracked-files=all', '--ignored', '--') + $archiveWritten)
+        $archiveUncommitted = @($archiveStatus.Output | Where-Object { $_ -match '^[ MADRCUT?!]{2} ' } | ForEach-Object { $_.Substring(3).Trim('"') })
+      } catch {
+        [void]$failures.Add("ArchiveState: $($_.Exception.Message)")
+      }
+    }
+    $phases.ArchivePending = @($archiveMissing + $archiveUncommitted)
+    if (-not $WhatIfPreference -and $phases.ArchivePending.Count -gt 0 -and
+      ($WriteHandoff -or $CleanupInfrastructure) -and -not ($CreatePullRequests -or $MergePullRequests)) {
+      [void]$failures.Add("ArchiveNotCommitted: $($phases.ArchivePending -join ', '). Commit, push and merge these before the teardown steps.")
+    }
+
+    # Teardown removes the worktrees, and closing the overview removes its original.
+    # Without a merge in this run, both need the current commits to be in main already.
+    $phases.TeardownReadiness = $null
+    $overviewUnmerged = $null
+    $teardownRequested = [bool]($WriteHandoff -or $CleanupInfrastructure)
+    if ($failures.Count -eq 0 -and -not $MergePullRequests -and ($teardownRequested -or $CloseOverview)) {
+      $teardownFailures = [System.Collections.Generic.List[string]]::new()
+      foreach ($worktreePath in @($teardownRequested ? $worktreeFullPaths : $planningRootFull)) {
+        # The state check above already refuses a folder that is not a Git worktree.
+        if (-not (Test-Path -LiteralPath (Join-Path $worktreePath '.git'))) { continue }
+        try {
+          $reason = (Get-SprintEndMergeBlocker -RepoPath $worktreePath -RequireMerged).Reason
+        } catch {
+          $reason = "GitHub could not be checked: $($_.Exception.Message)"
+        }
+        if ($reason) {
+          $repositoryName = @($phases.ClosePlan | Where-Object WorktreePath -EQ $worktreePath)[0].RepositoryName
+          [void]$teardownFailures.Add("$repositoryName is not ready for teardown: $reason.")
+          if ($worktreePath -eq $planningRootFull) { $overviewUnmerged = $reason }
+        }
+      }
+      if ($teardownRequested) {
+        $phases.TeardownReadiness = [PSCustomObject]@{ Ok = ($teardownFailures.Count -eq 0); Failures = $teardownFailures.ToArray() }
+        foreach ($teardownFailure in $teardownFailures) {
+          [void]$failures.Add("TeardownReadiness: $teardownFailure")
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Teardown refused for all repositories. $teardownFailure"
+        }
+      }
+    }
+
+    # The GitHub merge takes what is on the remote branch, so anything that is
+    # uncommitted or unpushed would be lost. Every worktree is checked before the
+    # first pull request is touched.
+    $phases.MergeReadiness = $null
+    $needsPullRequest = [System.Collections.Generic.List[string]]::new()
+    if ($failures.Count -eq 0 -and ($CreatePullRequests -or $MergePullRequests)) {
+      # Blockers need a person to act. Pending items are earlier steps of this close.
+      $readinessBlockers = [System.Collections.Generic.List[string]]::new()
+      $readinessPending = [System.Collections.Generic.List[string]]::new()
+      $readinessState = $null
+      try {
+        # Every change counts here, including the paths this check calls expected.
+        $readinessState = Test-SprintEndWorktreeState -WorktreePaths $worktreeFullPaths
+        if (-not $readinessState.Ok) {
+          foreach ($stateFailure in @($readinessState.Failures)) { [void]$readinessBlockers.Add([string]$stateFailure) }
+          if ($readinessBlockers.Count -eq 0) { [void]$readinessBlockers.Add('The worktree state could not be confirmed.') }
+        }
+      } catch {
+        [void]$readinessBlockers.Add("The worktree state could not be read: $($_.Exception.Message)")
+      }
+      if ($archiveMissing.Count -gt 0) {
+        [void]$readinessPending.Add("_Planning still needs its sprint archive, which must be committed and pushed before the merge: $($archiveMissing -join ', '). Run the same archive switches without pull request switches first.")
+      }
+      foreach ($worktreePath in $worktreeFullPaths) {
+        $repositoryName = @($phases.ClosePlan | Where-Object WorktreePath -EQ $worktreePath)[0].RepositoryName
+        $entry = @($readinessState.PerWorktree | Where-Object { $_ -and $_.Path -eq $worktreePath }) | Select-Object -First 1
+        # Not 'ForEach-Object Path': that form obeys WhatIf and would return nothing in a dry run.
+        $changedFiles = @(@(@($entry.ExpectedChanges) + @($entry.UnexpectedChanges) | Where-Object { $_ }).Path | Where-Object { $_ })
+        if ($changedFiles.Count -gt 0) {
+          $shown = ($changedFiles | Select-Object -First 20) -join ', '
+          if ($changedFiles.Count -gt 20) { $shown += " and $($changedFiles.Count - 20) more" }
+          [void]$readinessBlockers.Add("$repositoryName has uncommitted changes: $shown. Commit and push them, then re-run.")
+        }
+        # Checked even without -ApplyBoundary, which is when a forgotten reset would go unseen.
+        $workspaceFiles = @(Get-ChildItem -LiteralPath $worktreePath -Filter '*.code-workspace' -File -ErrorAction SilentlyContinue).FullName
+        if ($workspaceFiles) {
+          try {
+            # -WhatIf makes this command return its findings instead of throwing; it never writes.
+            $settingsCheck = Assert-MainBranchTemplateRef -WorkspaceFiles $workspaceFiles -WhatIf
+            if ($settingsCheck.WouldThrow) {
+              $settingsMessage = "$repositoryName still needs its boundary reset, which must be committed and pushed before the merge: $(@($settingsCheck.Violations) -join '; '). Run -ApplyBoundary without pull request switches first."
+              if ($ApplyBoundary) { [void]$readinessPending.Add($settingsMessage) } else { [void]$readinessBlockers.Add($settingsMessage) }
+            }
+          } catch {
+            [void]$readinessBlockers.Add("$repositoryName settings could not be checked: $($_.Exception.Message)")
+          }
+        }
+        # The state check above already refuses a folder that is not a Git worktree.
+        if (Test-Path -LiteralPath (Join-Path $worktreePath '.git')) {
+          try {
+            $mergeBlocker = Get-SprintEndMergeBlocker -RepoPath $worktreePath -CreateIfMissing:$CreatePullRequests -Merge:$MergePullRequests
+            if ($mergeBlocker.Reason) { [void]$readinessBlockers.Add("$repositoryName is not ready to merge: $($mergeBlocker.Reason).") }
+            if ($mergeBlocker.NeedsPullRequest) { [void]$needsPullRequest.Add($worktreePath) }
+          } catch {
+            [void]$readinessBlockers.Add("$repositoryName is not ready to merge: GitHub could not be checked: $($_.Exception.Message).")
+          }
+        }
+      }
+      $readinessFailures = @($readinessBlockers) + @($readinessPending)
+      $phases.MergeReadiness = [PSCustomObject]@{
+        Ok               = ($readinessFailures.Count -eq 0)
+        Failures         = $readinessFailures
+        Blockers         = $readinessBlockers.ToArray()
+        # Conflicts and checks cannot be read until these pull requests exist.
+        NeedsPullRequest = $needsPullRequest.ToArray()
+        WorktreeState    = $readinessState
+      }
+      foreach ($readinessFailure in $readinessFailures) {
+        [void]$failures.Add("MergeReadiness: $readinessFailure")
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "Pull request work refused for all repositories. $readinessFailure"
+      }
+    }
+
+    # Create missing pull requests first, and check them too, so a conflict in the
+    # last repository is found before the first one merges.
+    if ($failures.Count -eq 0 -and -not $WhatIfPreference -and $MergePullRequests -and $needsPullRequest.Count -gt 0) {
+      foreach ($worktreePath in $needsPullRequest) {
+        $repositoryName = @($phases.ClosePlan | Where-Object WorktreePath -EQ $worktreePath)[0].RepositoryName
+        try {
+          [void](Invoke-SprintEndGitHubClose -RepoPath $worktreePath -CreateIfMissing -Confirm:$false)
+          $reason = (Get-SprintEndMergeBlocker -RepoPath $worktreePath -Merge).Reason
+        } catch {
+          $reason = $_.Exception.Message
+        }
+        if ($reason) {
+          $message = "$repositoryName is not ready to merge: $reason."
+          $phases.MergeReadiness.Ok = $false
+          $phases.MergeReadiness.Failures += $message
+          $phases.MergeReadiness.Blockers += $message
+          [void]$failures.Add("MergeReadiness: $message")
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "No pull request was merged. $message"
+        }
+      }
+    }
+
     $githubResults = [System.Collections.Generic.List[object]]::new()
     if ($failures.Count -eq 0 -and ($CreatePullRequests -or $MergePullRequests)) {
       foreach ($worktreePath in $worktreeFullPaths) {
+        if ($failures.Count -gt 0 -and -not $WhatIfPreference) {
+          [void]$githubResults.Add([PSCustomObject]@{
+              RepoPath = $worktreePath; Ok = $false; Skipped = $true; Error = 'Not attempted because an earlier repository failed.'
+            })
+          continue
+        }
         $githubParameters = @{
           RepoPath        = $worktreePath
           CreateIfMissing = [bool]$CreatePullRequests
@@ -545,35 +825,26 @@ function Invoke-SprintEndLifecycle {
     }
     $phases.GitHub = $githubResults.ToArray()
 
-    if ($failures.Count -eq 0 -and $ArchiveHistory -and $phases.Context.Ok) {
-      $historyParameters = @{
-        PlanningRoot = $planningRootFull
-        SprintNumber = [int]$phases.Context.ClosedSprintNumber
-        Confirm = $false
-      }
-      if ($WhatIfPreference) { $historyParameters.WhatIf = $true }
-      $phases.History = Save-SprintHistoryArtifacts @historyParameters
-      if (-not $phases.History.Ok) { [void]$failures.Add('History') }
-    } else {
-      $phases.History = $null
-    }
-
+    # The sprint workspace stays in place until its archived copy is committed and
+    # the merge is done, because other steps and chats still read it.
+    $phases.Overview = $null
     if ($failures.Count -eq 0 -and $CloseOverview -and $phases.Context.Ok) {
-      $overviewParameters = @{
-        GitRoot       = $gitRootFull
-        PlanningRoot  = $planningRootFull
-        SprintNumber  = [int]$phases.Context.ClosedSprintNumber
-        Confirm       = $false
+      if ($phases.ArchivePending.Count -gt 0 -or (-not $MergePullRequests -and ($ApplyBoundary -or $CreatePullRequests -or $overviewUnmerged))) {
+        $phases.Overview = [PSCustomObject]@{ Ok = $true; Deferred = $true; Detail = 'The archive copy is written. The sprint workspace is removed after the merge.' }
+      } else {
+        try {
+          $phases.Overview = Invoke-SprintEndOverviewClose @overviewParameters
+          if (-not $phases.Overview.Ok) { [void]$failures.Add('Overview') }
+        } catch {
+          $phases.Overview = [PSCustomObject]@{ Ok = $false; Error = $_.Exception.Message }
+          [void]$failures.Add("Overview: $($_.Exception.Message)")
+        }
       }
-      if ($WhatIfPreference) { $overviewParameters.WhatIf = $true }
-      $phases.Overview = Invoke-SprintEndOverviewClose @overviewParameters
-      if (-not $phases.Overview.Ok) { [void]$failures.Add('Overview') }
-    } else {
-      $phases.Overview = $null
     }
 
     if ($failures.Count -eq 0 -and $WriteHandoff) {
       $handoffParameters = @{
+        EvidenceRoot = $EvidenceRoot
         GitRoot       = $gitRootFull
         WorktreePaths = $worktreeFullPaths
         SprintNumber  = $phases.Context.ClosedSprintNumber
@@ -581,6 +852,10 @@ function Invoke-SprintEndLifecycle {
         Confirm       = $false
       }
       if ($WhatIfPreference) { $handoffParameters.WhatIf = $true }
+      if ($RetainedGeneratedArtifacts) {
+        $handoffParameters.RetainedGeneratedArtifacts = $true
+        $handoffParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive
+      }
       if ($PSBoundParameters.ContainsKey('DatabaseCleanupTargets')) {
         $handoffParameters.DatabaseCleanupTargets = $DatabaseCleanupTargets
       }
@@ -600,6 +875,7 @@ function Invoke-SprintEndLifecycle {
 
     if ($failures.Count -eq 0 -and $CleanupInfrastructure) {
       $cleanupParameters = @{
+        EvidenceRoot = $EvidenceRoot
         GitRoot = $gitRootFull
         WorktreePaths = $worktreeFullPaths
         ProfiledRemotingPolicy = $ProfiledRemotingPolicy
@@ -617,6 +893,8 @@ function Invoke-SprintEndLifecycle {
       $phases.InfrastructureCleanup = $null
     }
 
+    # Retention applies only after the GeneratedArtifacts gate has passed.
+    $retainGenerated = [bool]($RetainedGeneratedArtifacts -and $phases.GeneratedArtifacts -and $phases.GeneratedArtifacts.Ok)
     if (-not $WhatIfPreference -and ($ApplyBoundary -or $CleanupInfrastructure)) {
       $finalBoundaryParameters = @{
         GitRoot = $gitRootFull
@@ -625,6 +903,10 @@ function Invoke-SprintEndLifecycle {
         TestFreshShell = [bool]$TestFreshShell
       }
       if ($PSBoundParameters.ContainsKey('LoginScriptPath')) { $finalBoundaryParameters.LoginScriptPath = $LoginScriptPath }
+      if ($retainGenerated) {
+        $finalBoundaryParameters.RetainedGeneratedArtifacts = $true
+        $finalBoundaryParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive
+      }
       $phases.FinalBoundary = Test-SprintEndBoundaryState @finalBoundaryParameters @hostDispositionParameters
       if (-not $phases.FinalBoundary.Ok) { [void]$failures.Add('FinalBoundary') }
     } else {
@@ -635,6 +917,27 @@ function Invoke-SprintEndLifecycle {
         SearchRoots = $worktreeFullPaths
         TestFreshShell = [bool]$TestFreshShell
         Detail = 'Final boundary verification is planned after live mutations are applied.'
+      }
+      # The live final check runs after the merges, so a dry run reports now what
+      # it will say about _generated. Other references are expected until the
+      # boundary reset and are not judged here.
+      if ($WhatIfPreference -and $retainGenerated) {
+        if (-not (Get-Command -Name 'Get-SprintStaleReference' -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot '../private/Get-SprintStaleReference.ps1')
+        }
+        $preview = @(Get-SprintStaleReference -SearchRoots $worktreeFullPaths -RetainedWorktreePaths $worktreeFullPaths)
+        $retainedPreview = @($preview | Where-Object Classification -EQ 'RetainedGeneratedArtifact')
+        $failingPreview = @($preview | Where-Object Classification -EQ 'GeneratedArtifact')
+        $phases.FinalBoundary | Add-Member -NotePropertyName RetainedGeneratedArtifactReferences -NotePropertyValue $retainedPreview
+        $phases.FinalBoundary | Add-Member -NotePropertyName GeneratedArtifactReferences -NotePropertyValue $failingPreview
+        $liveFiles = @($preview | Where-Object Classification -EQ 'LiveConfiguration' | ForEach-Object { $_.Path } | Sort-Object -Unique)
+        $phases.FinalBoundary | Add-Member -NotePropertyName LiveStaleReferenceFiles -NotePropertyValue $liveFiles
+        $phases.FinalBoundary.Detail = "Final check preview: $($retainedPreview.Count) retained _generated reference(s); $($failingPreview.Count) _generated reference(s) that will fail it; $($liveFiles.Count) other file(s) with references, which fail it unless the boundary reset rewrites them (LiveStaleReferenceFiles). This preview searched the sprint worktrees only; the handoff and standalone checks search the whole GitRoot."
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message $phases.FinalBoundary.Detail
+        if ($failingPreview.Count -gt 0) {
+          $phases.FinalBoundary.Ok = $false
+          [void]$failures.Add('FinalBoundary')
+        }
       }
     }
 

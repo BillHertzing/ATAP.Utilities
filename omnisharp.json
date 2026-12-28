@@ -16,6 +16,6 @@
   },
   "script": {
     "enableScriptNuGetReferences": true,
-    "defaultTargetFramework": "net9.0"
+    "defaultTargetFramework": "net10.0"
   }
 }

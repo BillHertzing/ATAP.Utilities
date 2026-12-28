@@ -113,4 +113,9 @@ EXEC (@create);
 DECLARE @sql nvarchar(MAX) =
     N'ALTER DATABASE [' + REPLACE(@DatabaseName, N']', N']]') + N'] SET RECOVERY SIMPLE;';
 EXEC (@sql);
+
+-- SQL Server Express turns AUTO_CLOSE on for new databases.
+SET @sql =
+    N'ALTER DATABASE [' + REPLACE(@DatabaseName, N']', N']]') + N'] SET AUTO_CLOSE OFF;';
+EXEC (@sql);
 GO

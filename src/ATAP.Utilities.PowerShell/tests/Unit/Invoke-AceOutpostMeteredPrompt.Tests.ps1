@@ -72,7 +72,7 @@ class Probe {
     var record = new StringBuilder();
     int exitCode = 0;
     foreach (var a in args) { record.AppendLine("ARG:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(a))); }
-    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY" }) {
+    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY", "NO_PROXY" }) {
       var v = Environment.GetEnvironmentVariable(n);
       record.AppendLine("ENV:" + n + "=" + (v == null ? "<null>" : Convert.ToBase64String(Encoding.UTF8.GetBytes(v))));
     }
@@ -84,6 +84,15 @@ class Probe {
       else if (a.StartsWith("--flood=")) { var line = new string('x', 80); int n = int.Parse(a.Substring(8)); for (int i = 0; i < n; i++) { Console.Out.WriteLine(line); } }
     }
     if (args.Length > 1) { File.WriteAllText(args[1], record.ToString(), new UTF8Encoding(false)); }
+    if (Array.IndexOf(args, "--use-proxy") >= 0) {
+      // One request header through the bridge, so the run counts as having used the metered route.
+      var proxy = new Uri(Environment.GetEnvironmentVariable("HTTPS_PROXY"));
+      using (var client = new System.Net.Sockets.TcpClient("127.0.0.1", proxy.Port)) {
+        var header = Encoding.ASCII.GetBytes("CONNECT api.example.invalid:443 HTTP/1.1\r\nHost: api.example.invalid:443\r\n\r\n");
+        client.GetStream().Write(header, 0, header.Length);
+        System.Threading.Thread.Sleep(1500);
+      }
+    }
     return exitCode;
   }
 }
@@ -96,24 +105,32 @@ class Probe {
   # A bare loopback listener standing in for AceOutpostService's proxy endpoint. Ports are chosen
   # dynamically, and must be: 50060-50159 is an OS-reserved exclusion range on this host and
   # 50055 - the AceOutpost default - may be in use by the real listener.
-  $script:freePorts = @()
-  for ($candidate = 50001; $candidate -le 50099 -and $script:freePorts.Count -lt 2; $candidate++) {
+  # 50000-50019 belongs to the AIProxy admission tests (agreed split, 2026-11-28); launch tests use 50020-50099.
+  # Both ports stay taken until AfterAll, so that a test run beside this one cannot use them. The dead
+  # port is bound but does not listen: connections to it fail, and nobody else can listen there.
+  $script:listener = $script:deadSocket = $null
+  for ($candidate = 50020; $candidate -le 50099 -and $null -eq $script:deadSocket; $candidate++) {
     try {
-      $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
-      $attempt.Start()
-      $attempt.Stop()
-      $script:freePorts += $candidate
+      if ($null -eq $script:listener) {
+        $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+        $attempt.Start()
+        $script:listener = $attempt
+        $script:proxyPort = $candidate
+      } else {
+        $attempt = [System.Net.Sockets.Socket]::new('InterNetwork', 'Stream', 'Tcp')
+        $attempt.ExclusiveAddressUse = $true
+        $attempt.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, $candidate))
+        $script:deadSocket = $attempt
+        $script:deadPort = $candidate
+      }
     } catch {
       # In use, or inside an OS port-exclusion range. Try the next candidate.
+      $attempt.Dispose()
     }
   }
-  if ($script:freePorts.Count -lt 2) {
-    throw 'Fewer than two bindable loopback ports in 50000-50099; this suite needs one listening and one dead.'
+  if ($null -eq $script:deadSocket) {
+    throw 'Fewer than two bindable loopback ports in 50020-50099; this suite needs one listening and one dead.'
   }
-  $script:proxyPort = $script:freePorts[0]
-  $script:listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $script:proxyPort)
-  $script:listener.Start()
-  $script:deadPort = $script:freePorts[1]
 
   function ConvertFrom-ProbeRecord {
     param([string]$Path)
@@ -164,6 +181,7 @@ class Probe {
 
 AfterAll {
   if ($null -ne $script:listener) { $script:listener.Stop() }
+  if ($null -ne $script:deadSocket) { $script:deadSocket.Dispose() }
   Remove-Item -LiteralPath Function:\Get-SecretATAP -ErrorAction SilentlyContinue
 }
 
@@ -234,7 +252,8 @@ Describe 'Invoke-AceOutpostMeteredPrompt' -Tag 'Unit' {
       $claude.Captured.Args[0] | Should -BeExactly '-p'
       $claude.Captured.Args[1] | Should -BeExactly $claude.OutPath
       $claude.Captured.Args[2] | Should -BeExactly '--settings'
-      $settings = $claude.Captured.Args[3] | ConvertFrom-Json
+      # The core adds both spellings of the proxy names, which need a case-sensitive reader.
+      $settings = $claude.Captured.Args[3] | ConvertFrom-Json -AsHashtable
       $settings.env.NODE_EXTRA_CA_CERTS | Should -BeExactly $script:rootPem
       $settings.env.NODE_USE_SYSTEM_CA | Should -BeExactly '1'
       $settings.env.NODE_TLS_REJECT_UNAUTHORIZED | Should -BeExactly '1'
@@ -337,9 +356,13 @@ Describe 'Invoke-AceOutpostMeteredPrompt' -Tag 'Unit' {
       ($launch.Result | ConvertTo-Json -Depth 6) | Should -Not -Match 'test-secret'
     }
 
-    It 'launched the probe through the core, which composed the proxy block' {
+    It 'launched the probe through the core, which composed a credential-free bridge proxy block' {
+      # 0.2.18+: the core's private bridge holds the credential; the harness sees only the bridge.
       $launch = Invoke-ProbePrompt
-      $launch.Captured.Env.HTTPS_PROXY | Should -Be "http://test-user:test-secret@127.0.0.1:$($script:proxyPort)"
+      $launch.Result.CredentialBridgeUsed | Should -BeTrue
+      $launch.Captured.Env.HTTPS_PROXY | Should -Match '^http://127\.0\.0\.1:\d+$'
+      $launch.Captured.Env.HTTPS_PROXY | Should -Not -Match 'test-secret|test-user|@'
+      $launch.Captured.Env.HTTPS_PROXY | Should -Not -Be "http://127.0.0.1:$($script:proxyPort)" -Because 'the harness talks to the bridge, not to the AceOutpost listener directly'
       $launch.Result.HarnessProcessId | Should -Be $launch.Captured.Pid
     }
   }
@@ -451,20 +474,34 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
   Context 'Honest metering claim per client' {
 
     It 'reports Codex as harness-traffic-only metering' {
-      $launch = Invoke-ProbePrompt -Client Codex
-      $launch.Result.MeteringClaim | Should -Match '^Harness traffic only'
+      $launch = Invoke-ProbePrompt -Client Codex -ExtraArguments '--use-proxy'
+      $launch.Result.MeteredTrafficObserved | Should -BeTrue
+      $launch.Result.MeteringClaim | Should -Match '^Traffic was seen on the proxy; this does not prove that all of it was metered\. Harness traffic only'
       $launch.Result.MeteringClaim | Should -Match 'inherit = "core"'
     }
 
+    It 'makes no metering claim for <_> when nothing went through the bridge, even with exit code 0' -ForEach @('Codex', 'ClaudeCode') {
+      $launch = Invoke-ProbePrompt -Client $_
+      $launch.Result.ExitCode | Should -Be 0
+      $launch.Result.MeteredTrafficObserved | Should -BeFalse
+      $launch.Result.MeteringClaim | Should -Match '^Not metered'
+    }
+
     It 'accepts ClaudeCode, launches through the core, and reports truthful harness metering with the child-tool boundary' {
-      $launch = Invoke-ProbePrompt -Client ClaudeCode
+      $launch = Invoke-ProbePrompt -Client ClaudeCode -ExtraArguments '--use-proxy'
       $launch.Result.Client | Should -Be 'ClaudeCode'
       $launch.Result.ClientId | Should -Be 'claude-code'
       $launch.Result.ExitCode | Should -Be 0
-      $launch.Result.MeteringClaim | Should -Match '^Harness traffic is metered'
+      $launch.Result.MeteringClaim | Should -Match '^Traffic was seen on the proxy; this does not prove that all of it was metered\.'
       $launch.Result.MeteringClaim | Should -Match 'invocation-scoped Node CA settings'
       $launch.Result.MeteringClaim | Should -Match '15\.190\.f section 4'
       $launch.Result.TrustVariable | Should -Be 'NODE_EXTRA_CA_CERTS'
+    }
+
+    It 'does not call a run metered when the core reports nothing about its traffic' {
+      Mock Start-AceOutpostMeteredHarness { [pscustomobject]@{ Started = $true; ExitCode = 0; ProxyEndpoint = "http://127.0.0.1:$ProxyPort" } }
+      $launch = Invoke-ProbePrompt -Client ClaudeCode
+      $launch.Result.MeteringClaim | Should -Match '^Not confirmed'
     }
 
     It 'documents automatic Claude trust and both clients honest coverage boundaries in help' {
@@ -528,8 +565,94 @@ $result | Select-Object InvocationId, ParentInvocationId, IsNested, NestingEvide
         -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -WhatIf -ArgumentList @($outPath)
       $result.Started | Should -BeFalse
       $result.ExitCode | Should -BeNullOrEmpty
+      $result.MeteringClaim | Should -BeExactly 'No metering claim: the harness was not started.'
       $result.InvocationId | Should -Not -BeNullOrEmpty
       Test-Path -LiteralPath $outPath | Should -BeFalse
     }
+  }
+
+  Context 'Current host in the NO_PROXY entry' {
+
+    It 'gives the child the core default, with the host appended, when the switch is not set' {
+      $outPath = Join-Path $TestDrive 'noproxy-default.txt'
+      $null = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'p' -ProxyPort $script:proxyPort `
+        -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false -ArgumentList @($outPath)
+      (ConvertFrom-ProbeRecord -Path $outPath).Env['NO_PROXY'] |
+        Should -BeExactly "localhost,127.0.0.1,::1,$([Environment]::MachineName.ToLowerInvariant())"
+    }
+
+    It 'gives the child the value without the host when the switch is set' {
+      $outPath = Join-Path $TestDrive 'noproxy-excluded.txt'
+      $null = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'p' -ProxyPort $script:proxyPort `
+        -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false `
+        -ExcludeCurrentHostFromNoProxy -ArgumentList @($outPath)
+      (ConvertFrom-ProbeRecord -Path $outPath).Env['NO_PROXY'] | Should -BeExactly 'localhost,127.0.0.1,::1'
+    }
+
+    It 'passes the switch to the core when set' {
+      Mock Start-AceOutpostMeteredHarness { [pscustomobject]@{ Started = $true; ProxyEndpoint = 'http://127.0.0.1:50055' } }
+      $null = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'p' -ProxyPort $script:proxyPort `
+        -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false -ExcludeCurrentHostFromNoProxy
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 1 -Exactly -ParameterFilter {
+        $PesterBoundParameters.ContainsKey('ExcludeCurrentHostFromNoProxy') -and [bool]$ExcludeCurrentHostFromNoProxy
+      }
+    }
+
+    It 'omits the switch from the core call when not set' {
+      Mock Start-AceOutpostMeteredHarness { [pscustomobject]@{ Started = $true; ProxyEndpoint = 'http://127.0.0.1:50055' } }
+      $null = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'p' -ProxyPort $script:proxyPort `
+        -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 1 -Exactly -ParameterFilter {
+        -not $PesterBoundParameters.ContainsKey('ExcludeCurrentHostFromNoProxy')
+      }
+    }
+  }
+
+  # The core is mocked: these tests check that API-key mode is refused before the core is called.
+  # The core's own refusal is covered by
+  # Start-AceOutpostMeteredHarness.ProviderApiKey.Tests.ps1.
+  Context 'Codex AuthMode (API-key mode)' {
+
+    BeforeEach {
+      Mock Start-AceOutpostMeteredHarness { [pscustomobject]@{ Started = $true; ProxyEndpoint = 'http://127.0.0.1:50055' } }
+    }
+
+    It 'leaves the default subscription call unchanged: no profile and no provider SecretName' {
+      $result = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'p' -ProxyPort $script:proxyPort `
+        -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false -ArgumentList @('a1')
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 1 -Exactly -ParameterFilter {
+        -not $PesterBoundParameters.ContainsKey('ProviderApiKeySecretName') -and
+        ($ArgumentList -join '|') -ceq 'exec|a1|--|p'
+      }
+      $result.AuthMode | Should -Be 'Subscription'
+      $result.ProviderApiKeySecretName | Should -BeNullOrEmpty
+    }
+
+    It 'refuses ApiKey mode for <Client> before calling the core' -ForEach @(
+      @{ Client = 'Codex'; Extra = @{} }
+      @{ Client = 'Codex'; Extra = @{ ProviderApiKeySecretName = 'Test.Other.API.Key' } }
+      @{ Client = 'Codex'; Extra = @{ WhatIf = $true } }
+      @{ Client = 'ClaudeCode'; Extra = @{} }
+    ) {
+      { Invoke-AceOutpostMeteredPrompt -Client $Client -AuthMode ApiKey -Prompt 'p' -ProxyPort $script:proxyPort `
+          -StateDirectory $script:stateDirectory -HarnessPath $script:probeExe -Confirm:$false @Extra } |
+        Should -Throw -ExpectedMessage 'AuthMode ApiKey is turned off*'
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
+    }
+
+    It 'refuses ApiKey mode in any casing' {
+      { Invoke-AceOutpostMeteredPrompt -Client Codex -AuthMode apikey -Prompt 'p' -ProxyPort $script:proxyPort `
+          -StateDirectory $script:stateDirectory -Confirm:$false } |
+        Should -Throw -ExpectedMessage 'AuthMode ApiKey is turned off*'
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
+    }
+
+    It 'refuses a provider SecretName in subscription mode' {
+      { Invoke-AceOutpostMeteredPrompt -Client Codex -ProviderApiKeySecretName 'Test.Other.API.Key' -Prompt 'p' `
+          -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory -Confirm:$false } |
+        Should -Throw -ExpectedMessage 'ProviderApiKeySecretName is turned off*'
+      Should -Invoke Start-AceOutpostMeteredHarness -Times 0 -Exactly
+    }
+
   }
 }

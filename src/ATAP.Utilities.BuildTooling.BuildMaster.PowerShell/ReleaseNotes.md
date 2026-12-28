@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.1.7
+
+- D-N10-1: `Remove-BuildMasterRelease` without `-Purge` now sends the native
+  `Releases_CancelRelease` parameters `Application_Id`, `Release_Number` and
+  `CancelledReason_Text`. It used to send only `Release_Id`, which that method
+  does not take, so BuildMaster answered HTTP 500 and a release could not be
+  canceled (release 10542, module 0.1.6). New optional `-CancelReason`
+  (default `Canceled by Remove-BuildMasterRelease.`). The `-ExpectedReleaseId`
+  drift check still runs before the call.
+- The unit test that asserted the wrong `Release_Id` body now asserts the exact
+  three fields; new tests cover `-CancelReason` and refuse an empty reason.
+- The manifest's `ModuleVersion` now matches `version.json`.
+
 ## 0.1.6
 
 - SC-0360 (Task 16.92.a): `Start-BuildMasterPackagePipeline` and

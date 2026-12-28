@@ -238,6 +238,7 @@ Describe 'Install-ATAPModuleAllUsers' {
       -Value "@{ ModuleVersion = '$script:Version'; RootModule = '$script:Name.psm1'; FunctionsToExport = @('Get-FixtureThing') }"
     Set-Content -LiteralPath (Join-Path $pkgSrc "$script:Name.psm1") `
       -Value "function Get-FixtureThing { 'fixture' }"
+    Set-Content -LiteralPath (Join-Path $pkgSrc "$script:Name.nuspec") -Value "<package><metadata><id>$script:Name</id><version>$script:Version</version></metadata></package>"
     $script:Nupkg = Join-Path $script:Root "$script:Name.$script:Version.nupkg"
     Compress-Archive -Path (Join-Path $pkgSrc '*') -DestinationPath $script:Nupkg -Force
     $script:NupkgHash = (Get-FileHash -Algorithm SHA256 -Path $script:Nupkg).Hash
@@ -576,4 +577,47 @@ Describe 'Install-ATAPModuleAllUsers' {
     $r.VersionPath | Should -BeNullOrEmpty
     Test-Path -LiteralPath (Join-Path (Join-Path $script:ModulesRoot $script:Name) $script:Version) | Should -BeFalse
   }
+
+  It 'rejects <Case> package metadata before destination effects' -ForEach @(
+    @{ Case = 'wrong id'; Xml = '<package><metadata><id>Fixture.Dependency</id><version>1.0.0</version></metadata></package>' }
+    @{ Case = 'wrong version'; Xml = '<package><metadata><id>Fixture.Module</id><version>1.0.1</version></metadata></package>' }
+    @{ Case = 'prerelease'; Xml = '<package><metadata><id>Fixture.Module</id><version>1.0.0-beta</version></metadata></package>' }
+    @{ Case = 'missing id'; Xml = '<package><metadata><version>1.0.0</version></metadata></package>' }
+    @{ Case = 'missing version'; Xml = '<package><metadata><id>Fixture.Module</id></metadata></package>' }
+    @{ Case = 'duplicate id'; Xml = '<package><metadata><id>Fixture.Module</id><id>Other</id><version>1.0.0</version></metadata></package>' }
+    @{ Case = 'duplicate version'; Xml = '<package><metadata><id>Fixture.Module</id><version>1.0.0</version><version>1.0.1</version></metadata></package>' }
+    @{ Case = 'duplicate metadata'; Xml = '<package><metadata><id>Fixture.Module</id><version>1.0.0</version></metadata><metadata /></package>' }
+    @{ Case = 'nested id'; Xml = '<package><metadata><id><nested>Fixture.Module</nested></id><version>1.0.0</version></metadata></package>' }
+    @{ Case = 'DTD'; Xml = '<!DOCTYPE package [<!ENTITY value "Fixture.Module">]><package><metadata><id>&value;</id><version>1.0.0</version></metadata></package>' }
+    @{ Case = 'oversized metadata'; Xml = '<package><metadata><id>Fixture.Module</id><version>1.0.0</version><description>' + ('x' * 4MB) + '</description></metadata></package>' }
+    @{ Case = 'missing specification'; Xml = $null }
+    @{ Case = 'duplicate specification'; Xml = '<package><metadata><id>Fixture.Module</id><version>1.0.0</version></metadata></package>' }
+  ) {
+    $pkgSrc = Join-Path $script:Root 'pkgsrc'
+    $nuspec = Join-Path $pkgSrc "$script:Name.nuspec"
+    if ($null -eq $Xml) { Remove-Item -LiteralPath $nuspec }
+    elseif ($Case -eq 'duplicate specification') { Set-Content -LiteralPath (Join-Path $pkgSrc 'Duplicate.nuspec') -Value $Xml }
+    else { Set-Content -LiteralPath $nuspec -Value $Xml }
+    Compress-Archive -Path (Join-Path $pkgSrc '*') -DestinationPath $script:Nupkg -Force
+    $script:NupkgHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $script:Nupkg).Hash
+    $r = Invoke-FixtureInstall
+    $r.ExitStatus | Should -Be 1
+    Test-Path -LiteralPath (Join-Path (Join-Path $script:ModulesRoot $script:Name) $script:Version) | Should -BeFalse
+    Should -Invoke Import-Module -Times 0 -Exactly -ParameterFilter { $FullyQualifiedName }
+  }
+
+  It 'accepts NuGet numeric version normalization <Version> with the same exact requested stable module' -ForEach @(
+    @{ Version = '1.0' }
+    @{ Version = '1.0.0' }
+    @{ Version = '1.0.0.0' }
+  ) {
+    $pkgSrc = Join-Path $script:Root 'pkgsrc'
+    Set-Content -LiteralPath (Join-Path $pkgSrc "$script:Name.nuspec") -Value "<package><metadata><id>fixture.module</id><version>$Version</version></metadata></package>"
+    Compress-Archive -Path (Join-Path $pkgSrc '*') -DestinationPath $script:Nupkg -Force
+    $script:NupkgHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $script:Nupkg).Hash
+    $r = Invoke-FixtureInstall
+    $r.ExitStatus | Should -Be 0
+    Test-Path -LiteralPath (Join-Path (Join-Path $script:ModulesRoot $script:Name) $script:Version) | Should -BeTrue
+  }
+
 }

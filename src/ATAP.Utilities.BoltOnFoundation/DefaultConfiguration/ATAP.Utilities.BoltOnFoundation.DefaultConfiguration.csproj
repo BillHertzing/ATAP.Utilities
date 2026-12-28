@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>Default configuration values for the BoltOn Foundation.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\StringConstants\ATAP.Utilities.BoltOnFoundation.StringConstants.csproj" />
+  </ItemGroup>
+  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+  </ItemGroup>
+</Project>

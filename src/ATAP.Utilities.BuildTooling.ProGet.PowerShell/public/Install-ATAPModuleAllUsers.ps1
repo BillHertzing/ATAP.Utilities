@@ -251,6 +251,51 @@ function Install-ATAPModuleAllUsers {
         -ResultsPath $signatureEvidencePath -RequireTimestamp -ErrorAction Stop | Out-Null
       $result.SignatureVerified = $true
 
+      # Bind the digest-verified archive to its NuGet identity before extraction.
+      # Numeric stable versions are the existing install contract (the final import
+      # compares System.Version). Normalize absent build/revision components to zero.
+      $archive = [System.IO.Compression.ZipFile]::OpenRead($nupkgPath)
+      try {
+        $entries = @($archive.Entries | Where-Object { $_.FullName -match '^[^/\\]+\.nuspec$' })
+        if ($entries.Count -ne 1) { throw 'Expected one root NuGet package specification.' }
+        $maxNuspecLength = 4MB
+        if ($entries[0].Length -gt $maxNuspecLength) { throw 'NuGet package specification exceeds the 4 MiB metadata bound.' }
+        $stream = $entries[0].Open()
+        try {
+          $xmlSettings = [System.Xml.XmlReaderSettings]::new()
+          $xmlSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+          $xmlSettings.XmlResolver = $null
+          $xmlSettings.MaxCharactersInDocument = $maxNuspecLength
+          $reader = [System.Xml.XmlReader]::Create($stream, $xmlSettings)
+          try {
+            $document = [System.Xml.XmlDocument]::new()
+            $document.XmlResolver = $null
+            $document.Load($reader)
+          } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        $metadata = $document.SelectNodes('/*[local-name()="package"]/*[local-name()="metadata"]')
+        if ($metadata.Count -ne 1) { throw 'Expected one NuGet package metadata element.' }
+        $ids = $metadata[0].SelectNodes('./*[local-name()="id"]')
+        $versions = $metadata[0].SelectNodes('./*[local-name()="version"]')
+        if ($ids.Count -ne 1 -or $versions.Count -ne 1 -or
+            $ids[0].SelectNodes('./*').Count -ne 0 -or $versions[0].SelectNodes('./*').Count -ne 0 -or
+            -not [string]::Equals($ids[0].InnerText.Trim(), $ModuleName, [StringComparison]::OrdinalIgnoreCase)) {
+          throw 'NuGet package specification identity does not match the exact requested module.'
+        }
+        $requestedVersion = $null
+        $archiveVersion = $null
+        if (-not [version]::TryParse($RequiredVersion, [ref]$requestedVersion) -or
+            -not [version]::TryParse($versions[0].InnerText.Trim(), [ref]$archiveVersion)) {
+          throw 'NuGet package specification version does not match the supported numeric stable version contract.'
+        }
+        if ($requestedVersion.Major -ne $archiveVersion.Major -or
+            $requestedVersion.Minor -ne $archiveVersion.Minor -or
+            [Math]::Max(0, $requestedVersion.Build) -ne [Math]::Max(0, $archiveVersion.Build) -or
+            [Math]::Max(0, $requestedVersion.Revision) -ne [Math]::Max(0, $archiveVersion.Revision)) {
+          throw 'NuGet package specification version does not match the exact requested module version.'
+        }
+      } finally { $archive.Dispose() }
+
       $extractPath = Join-Path -Path $tempRoot -ChildPath 'expand'
       Expand-Archive -Path $nupkgPath -DestinationPath $extractPath -Force
 

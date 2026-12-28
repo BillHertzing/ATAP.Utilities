@@ -73,7 +73,8 @@ Describe 'New-FeatureSharedDb' -Tag 'Unit' {
       $DatabaseHost -eq 'test-sql' -and $DatabaseName -eq 'master'
     }
     Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It -ParameterFilter {
-      $SqlConnection -eq $script:fakeConnection -and $CommandText.Contains('CREATE DATABASE [AceCommander-PaymentRefactor-shared]')
+      $SqlConnection -eq $script:fakeConnection -and $CommandText.Contains('CREATE DATABASE [AceCommander-PaymentRefactor-shared]') -and
+      $CommandText.Contains('ALTER DATABASE [AceCommander-PaymentRefactor-shared] SET AUTO_CLOSE OFF;')
     }
   }
 

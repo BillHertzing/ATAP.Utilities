@@ -27,7 +27,10 @@
 
 .PARAMETER BackupType
     The type of backup to perform. Must be 'Full' or 'Differential'. Default: 'Full'.
-    A Differential backup requires at least one prior Full backup on the same instance.
+    Before a Differential, the function checks that the full backup it depends on was made
+    by this function and is in the backup folder, and that an encrypted file is undamaged.
+    If not, or if that cannot be established, a Full backup is taken instead, so a
+    differential that nobody could restore is never the only new backup.
 
 .PARAMETER SqlInstance
     The SQL Server instance to connect to. Default: 'localhost\Production'.
@@ -87,6 +90,11 @@
         Duration   [timespan] – elapsed time for the backup operation
         SizeMB     [double]   – compressed size of the .bak file in megabytes (null on failure)
         Message    [string]   – human-readable result or error message
+        BackupType           [string] – type actually taken (Full or Differential)
+        RequestedBackupType  [string] – type the caller asked for
+        ModuleVersion        [string] – module version that ran, or 'source'
+    The type requested and the module version are also stored with the backup itself, in
+    msdb.dbo.backupset.description.
 
 .EXAMPLE
     .\Invoke-SqlServerBackup.ps1 -DatabaseName 'ProGet' -BackupType 'Full'
@@ -368,6 +376,12 @@ begin {
         -IntegratedSecurity:$IntegratedSecurity `
         -Settings $Settings
 
+    if (-not (Get-Command -Name 'Get-SqlServerDifferentialBase' -CommandType Function -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot '..\private\Get-SqlServerDifferentialBase.ps1')
+    }
+    $runningModule = $MyInvocation.MyCommand.Module
+    $moduleVersion = if ($null -ne $runningModule) { [string]$runningModule.Version } else { 'source' }
+
     $resolvedSqlConnection = $resolution.Connection
     $resolvedConnectionOwnedByFunction = -not [bool]$resolution.IsCallerOwned
     $backupDbaConnection = $null
@@ -428,21 +442,12 @@ begin {
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Created temp staging directory: $tempDir"
     }
 
-    $timestamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
-    $typeCode = if ($BackupType -eq 'Full') { 'FULL' } else { 'DIFF' }
-    $backupFileName = "${DatabaseName}_${typeCode}_${timestamp}.bak"
-    $tempFilePath = Join-Path $tempDir $backupFileName
-    # Final file in the backup directory: .bak.7z when using 7-Zip, .bak otherwise
-    $finalFileName = if ($ProtectAndPublish.IsPresent) { "$backupFileName.gz.atapenc" } elseif ($SevenZipCompress.IsPresent) { "$backupFileName.7z" } else { $backupFileName }
-    $backupFilePath = Join-Path $backupDir $finalFileName
-
     $startTime = Get-Date
+    $effectiveBackupType = $BackupType
 }
 
 process {
     try {
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Initiating $BackupType backup → $tempFilePath (staging), then → $backupFilePath"
-
         $backupSqlInstance = $SqlInstance
         if ($TrustServerCertificate.IsPresent) {
             Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Using the approved encrypted-loopback SQL certificate trust override for localhost,50020.'
@@ -456,19 +461,50 @@ process {
             $backupSqlInstance = $backupDbaConnection
         }
 
+        # A differential is only worth taking when its base can be restored from the backup
+        # folder. Any other full backup, for example a deployment snapshot, moves the base.
+        $requestedBackupType = $BackupType
+        if ($BackupType -eq 'Differential') {
+            $artifactSuffix = if ($ProtectAndPublish.IsPresent) { @('.gz.atapenc') } else { @('', '.7z') }
+            try {
+                $differentialBase = Get-SqlServerDifferentialBase -SqlInstance $backupSqlInstance -DatabaseName $DatabaseName -BackupDirectory $backupDir -ArtifactSuffix $artifactSuffix -EncryptionSecretName $EncryptionSecretName
+                $baseUsable = [bool]$differentialBase.Usable
+                $baseReason = $differentialBase.Reason
+            } catch {
+                $baseUsable = $false
+                $baseReason = "the base full backup could not be checked: $($_.Exception.Message)"
+            }
+            if ($baseUsable) {
+                Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Differential of [$DatabaseName]: $baseReason."
+            } else {
+                $effectiveBackupType = 'Full'
+                Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Taking a Full backup of [$DatabaseName] instead of the requested Differential, because $baseReason."
+            }
+        }
+
+        $timestamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
+        $typeCode = if ($effectiveBackupType -eq 'Full') { 'FULL' } else { 'DIFF' }
+        $backupFileName = "${DatabaseName}_${typeCode}_${timestamp}.bak"
+        $tempFilePath = Join-Path $tempDir $backupFileName
+        # Final file in the backup directory: .bak.7z when using 7-Zip, .bak otherwise
+        $finalFileName = if ($ProtectAndPublish.IsPresent) { "$backupFileName.gz.atapenc" } elseif ($SevenZipCompress.IsPresent) { "$backupFileName.7z" } else { $backupFileName }
+        $backupFilePath = Join-Path $backupDir $finalFileName
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Initiating $effectiveBackupType backup → $tempFilePath (staging), then → $backupFilePath"
+
         $backupParams = @{
             SqlInstance     = $backupSqlInstance
             Database        = $DatabaseName
             Path            = $tempDir
             FilePath        = $backupFileName
-            Type            = $BackupType
+            Type            = $effectiveBackupType
+            Description     = "Invoke-SqlServerBackup $moduleVersion; requested $requestedBackupType"
             CompressBackup  = $CompressBackup.IsPresent
             Verify          = $true
             Checksum        = $true
             EnableException = $true
         }
 
-        if ($PSCmdlet.ShouldProcess("$SqlInstance / $DatabaseName", "$BackupType backup to $tempFilePath then move to $backupFilePath")) {
+        if ($PSCmdlet.ShouldProcess("$SqlInstance / $DatabaseName", "$effectiveBackupType backup to $tempFilePath then move to $backupFilePath")) {
             $result = Backup-DbaDatabase @backupParams
             $duration = (Get-Date) - $startTime
 
@@ -556,6 +592,9 @@ process {
                 Duration   = $duration
                 SizeMB     = $sizeMB
                 Message    = 'Backup completed successfully.'
+                BackupType = $effectiveBackupType
+                RequestedBackupType = $requestedBackupType
+                ModuleVersion = $moduleVersion
             }
         }
     } catch {
@@ -568,6 +607,9 @@ process {
             Duration   = (Get-Date) - $startTime
             SizeMB     = $null
             Message    = $errMsg
+            BackupType = $effectiveBackupType
+            RequestedBackupType = $BackupType
+            ModuleVersion = $moduleVersion
         }
         throw
     } finally {

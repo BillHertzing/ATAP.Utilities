@@ -1,0 +1,26 @@
+# Promotion of an already published Developer Installer package, one feed for each stage (CL-D23-42).
+# Sync this plan and DeveloperInstaller-Promote.pipeline.json together. It never builds, signs or uploads.
+# The four stages are started by hand, one at a time. Production also needs the independent review receipt.
+# Variables (all non-secret):
+#   $BuildToolingSourcePath  - frozen, clean ATAP.Utilities clone at $ToolingCommit (runner and secret resolver)
+#   $ToolingCommit           - full commit of that clone
+#   $SourceOutputRoot        - output root of the signing build
+#   $SourceBuildId           - the DeveloperInstaller-2Stage build that prepared and signed the package
+#   $ReleaseVersion          - installer version, e.g. 0.1.23
+#   $ExpectedPackageSha256   - SHA-256 of the signed .upack
+#   $PromoteOutputRoot       - output root for this promotion build, under D:\ATAPArtifacts
+#   $ReviewReceiptPath       - JSON receipt of the review; "none" until Production
+#   $ReviewReceiptSha256     - SHA-256 of that receipt; "none" until Production
+#   $ProGetBaseUrl           - https://utat022:50000
+#   $ProGetApiKeySecretName  - SecretName only: ProGet.BuildMaster.API.Key.utat022, never a value
+set $DeveloperInstallerPlans = $PathCombine($BuildToolingSourcePath, src\ATAP.Utilities.BuildTooling.BuildMaster\Plans);
+set $DeveloperInstallerPromoter = $PathCombine($DeveloperInstallerPlans, Invoke-DeveloperInstallerPromote.ps1);
+set $PromoteBuildId = $BuildMasterId(build);
+
+InedoCore::Exec
+(
+    FileName: C:\Program Files\PowerShell\7\pwsh.exe,
+    Arguments: >>-NonInteractive -File "$DeveloperInstallerPromoter" -Stage "$PipelineStageName" -BuildToolingSourcePath "$BuildToolingSourcePath" -ToolingCommit "$ToolingCommit" -SourceOutputRoot "$SourceOutputRoot" -SourceBuildId "$SourceBuildId" -ReleaseVersion "$ReleaseVersion" -ExpectedPackageSha256 "$ExpectedPackageSha256" -PromoteOutputRoot "$PromoteOutputRoot" -BuildMasterBuildId "$PromoteBuildId" -ReviewReceiptPath "$ReviewReceiptPath" -ReviewReceiptSha256 "$ReviewReceiptSha256" -ProGetUrl "$ProGetBaseUrl" -ProGetApiKeySecretName "$ProGetApiKeySecretName">>,
+    WorkingDirectory: $BuildToolingSourcePath,
+    SuccessExitCode: 0
+);

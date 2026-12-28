@@ -29,7 +29,7 @@ Describe 'Initialize-SprintAIAdapters settings integration' {
       'function Invoke-AIAdapterLifecycle {'
       '  [CmdletBinding(SupportsShouldProcess)]'
       '  param($Boundary, $TargetRoot, $SourceRoot, [switch]$FixtureMode, [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, $EvidenceRoot)'
-      '  [pscustomobject]@{ Boundary = $Boundary; TargetRoot = $TargetRoot; DriftClean = $true }'
+      '  [pscustomobject]@{ Boundary = $Boundary; TargetRoot = $TargetRoot; DriftClean = $true; RenderResult = [pscustomobject]@{ ErrorCount = 0; ChangedCount = 0; SecondRunWouldBeClean = $true; Results = @() } }'
       '}'
     ) -join "`n"
     [IO.File]::WriteAllText(
@@ -42,6 +42,7 @@ Describe 'Initialize-SprintAIAdapters settings integration' {
     $result = Initialize-SprintAIAdapters `
       -TargetRoot $script:target `
       -SharedVSCodeWorktreePath $script:source `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -Confirm:$false
 
     $result.AdapterLifecycle.Boundary | Should -Be 'Start'
@@ -53,6 +54,7 @@ Describe 'Initialize-SprintAIAdapters settings integration' {
     $result = Initialize-SprintAIAdapters `
       -TargetRoot $script:target `
       -SharedVSCodeWorktreePath $script:source `
+      -EvidenceRoot (Join-Path $TestDrive 'evidence') `
       -SkipAIAdapterLifecycle `
       -Confirm:$false
 

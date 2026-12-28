@@ -105,15 +105,6 @@ namespace ATAP.Utilities.GenerateProgram {
         }));
     }
 
-    public static IGItemGroupInProjectUnit ServiceStackORMLiteReferencesItemGroupInProjectUnit() {
-      return new GItemGroupInProjectUnit("ServiceStackORMLitePackageReferences",
-        "ServiceStack ORMLite (database) utilities", new GBody(new List<string>() {
-          "<PackageReference Include=\"ServiceStack\" />",
-          "<PackageReference Include=\"ServiceStack.OrmLite\" />",
-          "<PackageReference Include=\"ServiceStack.OrmLite.SqlServer.Data\" />"
-        }));
-    }
-
     public static IGItemGroupInProjectUnit NetCoreGenericHostReferencesItemGroupInProjectUnit() {
       return new GItemGroupInProjectUnit("NetCoreGenericHostAndWebServerHostPackageReferences",
         "Packages necessary to run the ASP.Net Core Generic Host and web server hosts Server", new GBody(new List<string>() {

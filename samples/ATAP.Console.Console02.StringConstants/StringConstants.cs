@@ -35,8 +35,6 @@ namespace ATAP.Console.Console02 {
     public const string RootStringDefault = "E:\\";
     public const string DBConnectionStringConfigRootKey = "DBConnectionString";
     public const string DBConnectionStringDefault = @"Server=tcp:ncat016;Database=GenerateProgram;Integrated Security=true";
-    public const string OrmLiteDialectProviderConfigRootKey = "ORMLiteDialectProvider";
-    public const string OrmLiteDialectProviderDefault = "SqlServerOrmLiteDialectProvider";
     #endregion
   }
 }

@@ -1,132 +1,172 @@
 {
   "schemaVersion": 1,
   "packageId": "ATAPUtilities.Database",
-  "sourceVersion": "0.1.17",
+  "sourceVersion": "0.1.50",
   "files": [
     {
-      "path": "SQL/V00010__Create_ATAPUtilities_Initial_Schema_And_Seed.sql",
+      "path": "SQL/V00010__V6_Identity_And_Rule_Core.sql",
       "kind": "migration",
-      "sha256": "AC6E32F1A7BDB8F97E7F0B58C7FCD0A1C36BD70A945A43E49B4AC8AFD0758E59"
+      "sha256": "BD90C66DF787AEE60A3FFECEF9D9A75A80B417C5718CF2F631F20BB40FA3B31E"
     },
     {
-      "path": "SQL/V00030__Create_AceOutpostContentSummaryPrototype.sql",
+      "path": "SQL/V00020__V6_ExpertSystem_Workflow_And_Materialization.sql",
       "kind": "migration",
-      "sha256": "98C0018A4A92A1A8095CA329D93706A4B426016C1C42B69BC3F7CFB865B38179"
+      "sha256": "4B6523201EB3B1A7788B55D85FE64E20F2DFAE3BE628B080DCDA8DE13F1D0B7D"
     },
     {
-      "path": "SQL/V00040__Add_PhiloteValidityPeriod_SameIdentity_Key.sql",
+      "path": "SQL/V00030__V6_Tags_And_Dictionary.sql",
       "kind": "migration",
-      "sha256": "85EB6D5FC4DCD72A59EA11186FE561FCECDBC912D64D42D7DE2A69B33AC76D14"
+      "sha256": "4BE1439511B6A6D9C1452874496A5BF5B2252128F3D67270CCBB727CEE507691"
     },
     {
-      "path": "SQL/V00050__Create_ATAPUtilities_Tag_Root.sql",
+      "path": "SQL/V00031__V6_Commander_Identity.sql",
       "kind": "migration",
-      "sha256": "3BB2369A24A6A8FE77C8D11A9879D756ECE971CB112752C1A76FBB816F61017F"
+      "sha256": "54FE404176C5E53411D5999AB322B91695373F2A5E90199EDFABCF5C7983A21D"
     },
     {
-      "path": "SQL/V00060__Create_Ace_GatherContent_Submission.sql",
+      "path": "SQL/V00032__V6_Commander_VerifySignIn.sql",
       "kind": "migration",
-      "sha256": "953705FEE9678B532FFF52D780182AA8A7EF3D000DB96873DB9EB58AAAEB46FB"
+      "sha256": "9EBF2C3950964B01D87A1507B37C68B10C9DA19D64954B2E62B07DE1F6A40DF7"
     },
     {
-      "path": "SQL/V00070__Create_Ace_AISupervisor_Telemetry.sql",
+      "path": "SQL/V00033__V6_Commander_Procedure_Access.sql",
       "kind": "migration",
-      "sha256": "501B2C9486C81C706C7C07BB8912053FBE91A5559865C43B57527DDB7E5453C8"
+      "sha256": "F44095E32F2E287718834E07E6E5CE739165F5BA606185B65BD74FD3B6E3C5FF"
     },
     {
-      "path": "SQL/V00080__Create_ATAPUtilities_V4_Core_Identity_And_Overlay.sql",
+      "path": "SQL/V00034__V6_Active_Account_Enrollment.sql",
       "kind": "migration",
-      "sha256": "F7BDAA9688D081DCD61E57466AFAD8AEDB1C256F0223BE6C9C8B5C2FE2B01763"
+      "sha256": "9E618EE94B6E93376F01E5260A742710B2F0036D2E2490F3D95774A35C248838"
     },
     {
-      "path": "SQL/V00090__Create_ATAPUtilities_Tag_Relations_Assignments_And_Rules.sql",
+      "path": "SQL/V00035__V6_Ace_Device_Registry.sql",
       "kind": "migration",
-      "sha256": "34A0EC2A1CE485BECBC0497BD4A726BFEC45CD2DBA7D39E26A753A8A6C594DEB"
+      "sha256": "0FA25176AA9137B9149F930327B797374B23261B447E8F018E1772E03B07131B"
     },
     {
-      "path": "SQL/V00100__Create_ATAPUtilities_ContentSummary_And_Query.sql",
+      "path": "SQL/V00036__V6_Ace_Device_Gateway.sql",
       "kind": "migration",
-      "sha256": "0C2CD88699304D7CC9EF10303CFB4900969159A4A2E90B52C2A175AA1C69262C"
+      "sha256": "93D6E0DDE20F20DA3E66EFD1FD0965E7EC11D1C71A6EE929131C9795946B2C66"
     },
     {
-      "path": "SQL/V00110__Create_ContentSummary_DAB_Principal_Facade.sql",
+      "path": "SQL/V00037__V6_Ace_AISupervisor_Operational_Data.sql",
       "kind": "migration",
-      "sha256": "2AF141C60C16551DE54696B2A9DC20F91D6B6416C029A6B2F80722857FED38B4"
+      "sha256": "BBA925C3E88F6827B8246A44306022B107BA6D4CE9B2F9B0DB6E7918F7A0E5CE"
     },
     {
-      "path": "SQL/V00120__Add_ContentSummary_Provisioning_And_Correction.sql",
+      "path": "SQL/V00038__V6_Ace_Device_Activation.sql",
       "kind": "migration",
-      "sha256": "677D328378A017AD1F67E3BE0951F515530059164BCFA1310E58B2C902B193B1"
+      "sha256": "3CC57BBC8246D3C44FB8A7E07E2D5215937B492981EE05D115446889112FBFE4"
     },
     {
-      "path": "SQL/V00130__Create_ContentSummary_Runtime_Query_Boundary.sql",
+      "path": "SQL/V00039__V6_Ace_Organization_Onboarding.sql",
       "kind": "migration",
-      "sha256": "CACB55C4C1D1ED7598F34BFEB2DF38DFCDF06C681DC358CF990E571A4C54940E"
+      "sha256": "F757BEB988DDF83B5CC00104960FFC2F7A32CC2FFF1FBF0E9882987D2AD3D262"
     },
     {
-      "path": "SQL/V00140__Correct_ContentSummary_Runtime_Query_Denials.sql",
+      "path": "SQL/V00040__V6_Ace_Organization_Roles_And_Device_Administration.sql",
       "kind": "migration",
-      "sha256": "D8707B00E8E303BC9735EF6107A2D6D6B990293D456ADE1C407349C73559E5CB"
+      "sha256": "BE500FF91B75E6CBFE84326D90D26039F135A31C87DCC04F70E5C3CCA3606562"
     },
     {
-      "path": "SQL/V00150__Add_AISupervisor_CacheTokens.sql",
+      "path": "SQL/V00041__V6_Ace_First_User_Bootstrap.sql",
       "kind": "migration",
-      "sha256": "55D78FA138C721E4BBE26534D494A9FDA9C95FDA0BE57040E2159DBC7B77E805"
+      "sha256": "1B1F7D3105530E18467EA0D46FAEF0C7844010A214CEE8D41F85FFF51D357896"
     },
     {
-      "path": "Data/BuildSet.csv",
-      "kind": "seed",
-      "sha256": "8090B31A09A7B5756894FC4438355535DB87D7390EBADC5D2BAA354751EA2DC7"
+      "path": "SQL/V00042__V6_Ace_Device_Command.sql",
+      "kind": "migration",
+      "sha256": "1087E1A4C569263C9597869E6EB4C98F9A0DEAABC49B7CE0EAFCB377E7768C6C"
     },
     {
-      "path": "Data/BuildSetRuleSet.csv",
-      "kind": "seed",
-      "sha256": "EA246A31E1BB546C323AB606DA452E460F90088270A7BEDE384BF283A9C2A6EE"
+      "path": "SQL/V00043__V6_Ace_CommanderService_Role_Member.sql",
+      "kind": "migration",
+      "sha256": "3071369E16D1F36FEAFF9C3B5988299F3BA6287FA133800EE0BC1625168B47D7"
     },
     {
-      "path": "Data/Instantiation.csv",
-      "kind": "seed",
-      "sha256": "A8923995C86EE8AD755DC62380B80A8DB05BCFB0B93EFF49451BC59A2E4857C5"
+      "path": "SQL/V00044__V6_Ace_Device_Certificate_Revocation_Feed.sql",
+      "kind": "migration",
+      "sha256": "B3869974BCBD0B4DCBF6F373777F2FE3A675C34229FCD448073B31B543321C5E"
     },
     {
-      "path": "Data/Philote.csv",
-      "kind": "seed",
-      "sha256": "5237068F282C3FBD1F73EAC5AFE9EBC9101320A685251FF0F9A504F69ABEC337"
+      "path": "SQL/V00045__V6_Ace_Device_Command_V1_Lifetime.sql",
+      "kind": "migration",
+      "sha256": "333DBC84AB393D7CF670FF5BE77C1B39825621C91EFCDB8710F84C391BC6DD7F"
     },
     {
-      "path": "Data/PhiloteValidityPeriod.csv",
-      "kind": "seed",
-      "sha256": "A045605DBC8AB82C169539B1149E1A37D63F7A9687DF324A9EBD4DEE58E9F944"
+      "path": "SQL/V00046__V6_Ace_Product_Catalog.sql",
+      "kind": "migration",
+      "sha256": "D18A54B6F33A08125BDD70156185CCCAA25C0347F1B93F23B008197B2DFC4BD9"
     },
     {
-      "path": "Data/Rule.csv",
-      "kind": "seed",
-      "sha256": "536FDF2365EE625F1BEA95F75D6A9F15F957065650B0C9874A359AAB5461AA30"
+      "path": "SQL/V00047__V6_Ace_Product_Identity_Issuance.sql",
+      "kind": "migration",
+      "sha256": "DCB92C2384A16703D27B22EAAB062C62BA517DC7B4E472179B9A67A3E0B5D730"
     },
     {
-      "path": "Data/RuleKind.csv",
-      "kind": "seed",
-      "sha256": "34AD9AB3E32A8D3F046231BFFA9F0B57BC504B8EFB458E95F436F4CB0E9BCA31"
+      "path": "SQL/V00048__V6_Ace_Release_Sidecar_Registry.sql",
+      "kind": "migration",
+      "sha256": "4A65CD63E00F230234076B8615FECDF4699B93A08582C24DB1EDDACE0197C85B"
     },
     {
-      "path": "Data/RulePrimitive.csv",
-      "kind": "seed",
-      "sha256": "A441E3CAE778AB61029EF69A214EC04012E22FAC7BA576B53D084890A3D8DF6B"
+      "path": "SQL/V00049__V6_Ace_Device_Claim_Reject_And_Pickup_License.sql",
+      "kind": "migration",
+      "sha256": "A5459946AA6A4E0C577CAA94E447BC13EE1EF1AA595E7D55F3B2B41C177DBA23"
     },
     {
-      "path": "Data/RulePrimitiveInput.csv",
-      "kind": "seed",
-      "sha256": "56B6E861CDE9183C3026C9D9A78B07A7047309C02BF67DF5C68059D9EF9A0596"
+      "path": "SQL/V00050__V6_Ace_Organization_Creation_Completeness.sql",
+      "kind": "migration",
+      "sha256": "392A29D60AB65AB498CCF00DF7F92289C0FA5F2A44E506A123724B42AB8D8FA7"
     },
     {
-      "path": "Data/RuleSet.csv",
-      "kind": "seed",
-      "sha256": "156D4F9E22BF19CA41E47B7D45A7F123B0E385ADB18D063568A10A2E76DB7788"
+      "path": "SQL/V00051__V6_Ace_Organization_Tier_Safeguards.sql",
+      "kind": "migration",
+      "sha256": "0FB20DBD980188D8C26FB7D208582DFC162A89350E4894521F5F327DFBCEC3D3"
     },
     {
-      "path": "Data/RuleSetRule.csv",
-      "kind": "seed",
-      "sha256": "2C6D4184230454C658B5A66A79123B36E6A9251EF2686315E925B3A44A93401F"
+      "path": "SQL/V00052__V6_Ace_Commander_Own_Profile.sql",
+      "kind": "migration",
+      "sha256": "FA84E7C0A8E98DDCF4D45BD6EFCD4AF8DD8636E2F5A4089437323E41C2B7DF4B"
+    },
+    {
+      "path": "SQL/V00053__V6_Ace_Claim_Code_Generation.sql",
+      "kind": "migration",
+      "sha256": "6103388CB96CA7938C1F3A8A1727B7F6366A75E4882041D4304B58C211583812"
+    },
+    {
+      "path": "SQL/V00054__V6_Ace_Confirm_License_Metadata.sql",
+      "kind": "migration",
+      "sha256": "5E02E482C7F81873DB32D3B4BBFE1133FAD494504E08DD517FA88CF4B36563CC"
+    },
+    {
+      "path": "SQL/V00055__V6_Ace_License_Authority.sql",
+      "kind": "migration",
+      "sha256": "BC4DE5B5116293A0C472F6479931C642B5A51CAFF479153D9C3C6F7B8DE87AE3"
+    },
+    {
+      "path": "SQL/V00056__V6_Ace_First_Device_License.sql",
+      "kind": "migration",
+      "sha256": "CCE9F902DF273E6CEEDE20BADC2DBB138B0A23E5DD5FEAD5510256AB3CA6244A"
+    },
+    {
+      "path": "SQL/V00057__V6_Ace_Suspended_Account_Roles.sql",
+      "kind": "migration",
+      "sha256": "2A96790D9650C4444CEA9A4C5FB6ADD9362983B67D22169FE0391BF7CBA66AA4"
+    },
+    {
+      "path": "SQL/V00058__V6_Ace_Developer_Host_Check.sql",
+      "kind": "migration",
+      "sha256": "C957826BEAF5044A4FF1F078DC7E1CD1035E9CA269E1C02D5CF8256B12053A06"
+    },
+    {
+      "path": "SQL/V00059__V6_Ace_Remove_Organization_User_Directory.sql",
+      "kind": "migration",
+      "sha256": "5D66765D0E5D28CDA2F84E01088D59E5F6B5DE9CC67FD6A7808FA02BA5BDB532"
+    },
+    {
+      "path": "SQL/V00060__V6_Ace_Seed_ATAP_Organizations.sql",
+      "kind": "migration",
+      "sha256": "D0D875B8187348A40C2D661F0090C5B6534705B0F530CB5AFB3FB69059FE1BB2"
     }
   ]
 }

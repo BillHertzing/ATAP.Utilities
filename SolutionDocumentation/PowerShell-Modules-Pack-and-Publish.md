@@ -180,7 +180,8 @@ The feed name → URI mapping is resolved in this order (first match wins):
 The User-scope env-var fallback is what lets a fresh agent shell publish
 without depending on the user's interactive PowerShell profile.
 
-Typical URI shape: `http://localhost:50000/nuget/PowershellGet-experimental/`.
+Typical URI shape: `https://utat022:50000/nuget/powershellget-experimental/`
+(HTTPS only; the host name must match the ProGet certificate, so not `localhost`).
 See [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md) §3.
 
 ---
@@ -370,7 +371,7 @@ the promotion mechanism — `Promote-ProGetPackage` is.
 
 | Error                                                                           | Cause                                                                                                                                                               | Fix                                                                                                                                                                                |
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `feed URI for tier X is not configured` (raised inside `Promote-ProGetPackage`) | Neither `$global:settings` nor the env var holds the URI for the **target** feed of a promotion. `Publish-PSModuleToProGet` itself only needs the Experimental URI. | `[Environment]::SetEnvironmentVariable('PROGET_POWERSHELLGET_FEED_URI_DEVELOPMENT','http://localhost:50000/nuget/PowershellGet-development/','User')` (substitute the target tier) |
+| `feed URI for tier X is not configured` (raised inside `Promote-ProGetPackage`) | Neither `$global:settings` nor the env var holds the URI for the **target** feed of a promotion. `Publish-PSModuleToProGet` itself only needs the Experimental URI. | `[Environment]::SetEnvironmentVariable('PROGET_POWERSHELLGET_FEED_URI_DEVELOPMENT','https://utat022:50000/nuget/powershellget-development/','User')` (substitute the target tier) |
 | `Unable to resolve ProGet API key`                                              | `ProGet.BuildMaster.API.Key` is missing, empty, or unavailable through `Get-SecretATAP`                                                                              | Provision or grant the canonical SecretName in Bitwarden Secrets Manager; do not create an environment fallback                                                                   |
 | `Publish-PSResource: A NuGet feed already contains this package`                | Same `Module.Version` already published                                                                                                                             | Bump the height (commit something) and rebuild; ProGet rejects re-uploads                                                                                                          |
 | `Publish-PSResource: ResourceUnauthorized`                                      | API key invalid or wrong tier                                                                                                                                       | Verify the key in ProGet UI (Admin → API Keys) matches the tier                                                                                                                    |

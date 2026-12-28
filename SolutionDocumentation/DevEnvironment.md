@@ -312,7 +312,7 @@ VS Code launch configurations (`Launch-Server`, `Launch-Server-With-Debugging`,
 
 | Axis                | Values                                 |
 | ------------------- | -------------------------------------- |
-| TFM                 | `net8.0`, `net9.0`, `net10.0`          |
+| TFM                 | `net10.0`                              |
 | Build Configuration | `Debug`, `Release`, `ReleaseWithTrace` |
 
 That is 9 variants per base config — 27 launch combinations total. The options below were
@@ -335,7 +335,7 @@ them in the `program` path and (critically) in the `preLaunchTask` name.
 "inputs": [
   { "id": "tfm",         "type": "pickString",
     "description": "Target Framework Moniker",
-    "options": ["net10.0", "net9.0", "net8.0"], "default": "net10.0" },
+    "options": ["net10.0"], "default": "net10.0" },
   { "id": "buildConfig", "type": "pickString",
     "description": "Build Configuration",
     "options": ["Debug", "Release", "ReleaseWithTrace"], "default": "Debug" }

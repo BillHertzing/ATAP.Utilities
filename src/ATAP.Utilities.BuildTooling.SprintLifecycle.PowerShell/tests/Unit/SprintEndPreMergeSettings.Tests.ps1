@@ -28,7 +28,7 @@ BeforeAll {
     [CmdletBinding(SupportsShouldProcess)]
     param($Boundary, $GitRoot, $SharedVSCodeWorktreePath, $WorktreePaths,
       $ProfiledRemotingPolicy, $AllowUserGlobalWrite, $CheckpointConfirmed,
-      [switch]$SkipSharedVSCodeSettings)
+      [switch]$SkipSharedVSCodeSettings, [string]$EvidenceRoot)
     throw 'Unmocked boundary mutation'
   }
   function Assert-MainBranchTemplateRef {
@@ -43,13 +43,13 @@ BeforeAll {
   function New-SprintEndHandoff {
     [CmdletBinding(SupportsShouldProcess)]
     param($GitRoot, $WorktreePaths, $SprintNumber, $ProfiledRemotingPolicy,
-      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets)
+      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets, [string]$EvidenceRoot)
     throw 'Unmocked handoff write'
   }
   function Invoke-SprintEndInfrastructureCleanup {
     [CmdletBinding(SupportsShouldProcess)]
     param($GitRoot, $WorktreePaths, $ProfiledRemotingPolicy, [switch]$Apply,
-      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets)
+      [AllowEmptyCollection()][object[]]$DatabaseCleanupTargets, [string]$EvidenceRoot)
     throw 'Unmocked infrastructure mutation'
   }
   . (Join-Path $PSScriptRoot '../../public/Invoke-SprintEndLifecycle.ps1')
@@ -73,6 +73,8 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
       PlanningRoot = $planning
       SharedVSCodeWorktreePath = $shared
       WorktreePaths = @($planning, $shared)
+      # Live lifecycle effects require an absolute evidence root outside every repository.
+      EvidenceRoot = (Join-Path $TestDrive 'Evidence')
       ApplyBoundary = $true
       VerifyCheckpoints = $true
       Confirm = $false
@@ -212,6 +214,86 @@ Describe 'SprintEnd premerge shared settings deferral' -Tag 'Unit' {
     foreach ($call in $targetCalls) {
       $call.Bound | Should -BeTrue
       $call.Targets.Count | Should -Be 0
+    }
+  }
+
+  Context 'settings link still on the sprint worktree' {
+    BeforeAll {
+      . (Join-Path $PSScriptRoot '../../private/Set-UserSettingsSymlink.ps1')
+      $script:realSettingsAudit = ${function:Set-UserSettingsSymlink}
+    }
+    BeforeEach {
+      # The real audit, against a throwaway APPDATA and throwaway SharedVSCode copies.
+      $script:priorAppData = $env:APPDATA
+      $env:APPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+      $codeUser = Join-Path $env:APPDATA 'Code' 'User'
+      $stable = Join-Path $gitRoot 'SharedVSCode'
+      $other = Join-Path $gitRoot 'Elsewhere'
+      New-Item -ItemType Directory -Path $codeUser, $stable, $other -Force | Out-Null
+      foreach ($folder in $stable, $other, $shared) { Set-Content -LiteralPath (Join-Path $folder 'UserSettings.jsonc') -Value '{}' }
+      $script:settingsPath = Join-Path $codeUser 'settings.json'
+      $script:sprintSettings = Join-Path $shared 'UserSettings.jsonc'
+      $script:otherSettings = Join-Path $other 'UserSettings.jsonc'
+      Mock Set-UserSettingsSymlink {
+        & $script:realSettingsAudit -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath -CheckOnly:$CheckOnly -WorktreePaths $WorktreePaths
+      }
+      $lifecycleParameters.SharedVSCodeWorktreePath = $shared
+    }
+    AfterEach { $env:APPDATA = $script:priorAppData }
+
+    It 'reports pending and continues in a dry run' {
+      try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings -ErrorAction Stop | Out-Null }
+      catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
+
+      $result.Ok | Should -BeTrue
+      $result.Phases.SettingsPreCleanup.Pending | Should -BeTrue
+      $result.Phases.SettingsPreCleanup.Message | Should -Be 'pending: settings still point to the sprint worktree'
+      Should -Invoke New-SprintEndHandoff -Times 1 -Exactly
+    }
+
+    It 'still refuses a live close' {
+      try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings -ErrorAction Stop | Out-Null }
+      catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff
+
+      $result.Ok | Should -BeFalse
+      $result.Failures | Should -Contain 'SettingsPreCleanup'
+      Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+    }
+
+    It 'refuses in a dry run, as the live command would, when <Case>' -ForEach @(
+      @{ Case = 'the boundary reset is not requested' }
+      @{ Case = 'the settings reset is skipped' }
+    ) {
+      try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $sprintSettings -ErrorAction Stop | Out-Null }
+      catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
+      if ($Case -like '*not requested') { $lifecycleParameters.Remove('ApplyBoundary') }
+      if ($Case -like '*skipped') { $lifecycleParameters.SkipSharedVSCodeSettings = $true }
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
+
+      $result.Failures | Should -Contain 'SettingsPreCleanup'
+      Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
+    }
+
+    It 'refuses in a dry run when <Case>' -ForEach @(
+      @{ Case = 'the link points somewhere else' }
+      @{ Case = 'settings are an ordinary file' }
+      @{ Case = 'settings are missing' }
+    ) {
+      if ($Case -like '*somewhere else') {
+        try { New-Item -ItemType SymbolicLink -Path $settingsPath -Target $otherSettings -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because "symbolic links unavailable: $($_.Exception.Message)"; return }
+      }
+      if ($Case -like '*ordinary file') { Set-Content -LiteralPath $settingsPath -Value '{}' }
+
+      $result = Invoke-SprintEndLifecycle @lifecycleParameters -WriteHandoff -WhatIf
+
+      $result.Failures | Should -Contain 'SettingsPreCleanup'
+      Should -Invoke New-SprintEndHandoff -Times 0 -Exactly
     }
   }
 }

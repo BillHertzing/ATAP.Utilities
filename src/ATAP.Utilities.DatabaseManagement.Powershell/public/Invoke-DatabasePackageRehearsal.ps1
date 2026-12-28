@@ -50,8 +50,44 @@ function Invoke-DatabasePackageRehearsal {
     Bitwarden secure-note name whose password is a SQL connection string.
     Passed directly to Invoke-FlywayRehearsal.
 
+.PARAMETER FlywayAdditionalArgs
+    Optional ordered Flyway arguments forwarded unchanged to the rehearsal.
+
+.PARAMETER ExpectedSourceDatabaseName
+    Optional explicit source catalog expectation forwarded to Invoke-FlywayRehearsal
+    only when bound. The helper validates the resolved source; this grants no authority.
+
 .PARAMETER LogPath
-    Optional path where the rehearsal result summary is written as JSON.
+    Optional path where the rehearsal result summary is written as JSON. An existing directory gets
+    FlywayRehearsal-<RehearsalDb>.json inside it.
+
+.PARAMETER StagingRoot
+    Optional shared staging directory, forwarded to Invoke-FlywayRehearsal; a -NupkgPath package is
+    then expanded under it. Unbound, Invoke-FlywayRehearsal resolves ATAP_DATABASE_PACKAGE_STAGING_ROOT
+    (BuildMaster) and then the provisioned default C:\ProgramData\ATAP\DatabasePackageStaging.
+
+.PARAMETER FixtureContractPath
+    Absolute path to the rehearsal boundary contract (Database/Verify/RehearsalBoundaries.json,
+    schemaVersion 2). This is the only fixture mode (the pre-V6 Login/Decrypt/Organization
+    verifier modes were retired with the V6 rebaseline). Requires ExpectedSourceDatabaseName,
+    ExpectedPackageName and ExpectedPackageVersion. The manifest migration list must equal the
+    contract migrations through a boundary, the package db\migrations folder must hold exactly
+    those files with their pinned Flyway checksums, and the manifest flywayTargetVersion must
+    equal the contract head; otherwise the rehearsal is refused before any clone exists. The
+    package version is never a literal: it is ExpectedPackageVersion, which must equal the
+    manifest appVersion.
+
+.PARAMETER AllowCodeOutsideContractWorktree
+    Forwarded to Invoke-FlywayRehearsal. Without it, a contract inside a git worktree must be
+    rehearsed by code from that worktree.
+
+.PARAMETER ExpectedPackageName
+    Actual nonempty trim-exact string expected in raw manifest dbChangeUnit.
+    Required only for fixture opt-in; compared Ordinal before invoking the helper.
+
+.PARAMETER ExpectedPackageVersion
+    Actual nonempty trim-exact string expected in raw manifest appVersion.
+    No version is inferred or normalized for fixture opt-in.
 
 .OUTPUTS
     [PSCustomObject] @{
@@ -110,13 +146,78 @@ function Invoke-DatabasePackageRehearsal {
     [string]$DBConnectionStringSecretName,
 
     [Parameter(Mandatory = $false)]
-    [string]$LogPath
+    [string]$LogPath,
+
+    [Parameter(Mandatory = $false)]
+    [AllowEmptyCollection()]
+    [string[]]$FlywayAdditionalArgs,
+
+    [Parameter(Mandatory = $false)]
+    [string]$ExpectedSourceDatabaseName,
+
+    [Parameter(Mandatory = $false)]
+    [string]$StagingRoot,
+
+    [string]$FixtureContractPath,
+    [switch]$AllowCodeOutsideContractWorktree,
+    [object]$ExpectedPackageName,
+    [object]$ExpectedPackageVersion
   )
 
   begin {
     $fn = 'Invoke-DatabasePackageRehearsal'
     $mn = 'ATAP.Utilities.DatabaseManagement.Powershell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering $fn" -Tag 'Trace'
+    # Sibling binding. Dot-sourced from source, the commands this wrapper calls must be the sibling
+    # sources: otherwise PowerShell auto-imports the installed module and silently runs its older
+    # copies. Inside a built module they must come from this same module build (name and version).
+    $ownModule = $MyInvocation.MyCommand.Module
+    $moduleRoot = Split-Path -Parent $PSScriptRoot
+    function Test-PackageRehearsalSiblingSourceNeeded {
+      param([string]$Name, [string]$File)
+      $command = Get-Command $Name -CommandType Function -ErrorAction SilentlyContinue
+      if ($null -eq $ownModule) {
+        if ($null -ne $command -and [string]::IsNullOrEmpty($command.ModuleName)) { return $false }
+        if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "Rehearsal requires the sibling source '$File' for '$Name'." }
+        return $true
+      }
+      if ($null -ne $command -and $null -ne $command.Module -and $command.Module.Name -ceq $ownModule.Name -and
+          $command.Module.Version -eq $ownModule.Version -and $command.Module.ModuleBase -ieq $ownModule.ModuleBase) { return $false }
+      throw "Rehearsal requires '$Name' from this module build ($($ownModule.Name) $($ownModule.Version)); refusing a different copy."
+    }
+    foreach ($siblingName in @('Invoke-FlywayRehearsal', 'Get-DatabasePackageManifest', 'Expand-DatabaseChangePackage')) {
+      $siblingFile = Join-Path $PSScriptRoot "$siblingName.ps1"
+      if (Test-PackageRehearsalSiblingSourceNeeded -Name $siblingName -File $siblingFile) { . $siblingFile }
+    }
+    $stagingHelperFile = Join-Path $moduleRoot 'private/Resolve-DatabasePackageStagingRoot.ps1'
+    if (Test-PackageRehearsalSiblingSourceNeeded -Name 'Resolve-DatabasePackageStagingRoot' -File $stagingHelperFile) { . $stagingHelperFile }
+    $fixtureRequested =$PSBoundParameters.ContainsKey('FixtureContractPath') -or
+      $PSBoundParameters.ContainsKey('ExpectedPackageName') -or
+      $PSBoundParameters.ContainsKey('ExpectedPackageVersion')
+    # The contract is the only fixture mode; package expectations without it are refused below.
+    $contractRequested = $fixtureRequested
+    if ($fixtureRequested) {
+      $requiredFixtureParameters = @('FixtureContractPath', 'ExpectedSourceDatabaseName', 'ExpectedPackageName', 'ExpectedPackageVersion')
+      foreach ($fixtureParameter in $requiredFixtureParameters) {
+        $fixtureValue = $PSBoundParameters[$fixtureParameter]
+        if (-not $PSBoundParameters.ContainsKey($fixtureParameter) -or $fixtureValue -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($fixtureValue) -or
+            -not [string]::Equals($fixtureValue, $fixtureValue.Trim(), [StringComparison]::Ordinal)) {
+          throw "Fixture rehearsal requires explicit nonempty trim-exact '$fixtureParameter'."
+        }
+      }
+      if ($contractRequested) {
+        if (-not [IO.Path]::IsPathFullyQualified($FixtureContractPath)) {
+          throw 'Contract rehearsal requires an absolute FixtureContractPath.'
+        }
+        # Bind the sibling private sources when absent or module-backed; no installed fallback.
+        foreach ($contractSource in @('Get-FlywayMigrationChecksum', 'Read-RehearsalBoundaryContract')) {
+          $contractSourceFile = Join-Path $moduleRoot "private/$contractSource.ps1"
+          if (Test-PackageRehearsalSiblingSourceNeeded -Name $contractSource -File $contractSourceFile) { . $contractSourceFile }
+          $null = Get-Command $contractSource -CommandType Function -ErrorAction Stop
+        }
+      }
+    }
   }
 
   process {
@@ -137,7 +238,13 @@ function Invoke-DatabasePackageRehearsal {
       }
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug `
         -Message "Expanding '$NupkgPath'" -Tag 'Rehearsal'
-      $expandedPath  = Expand-DatabaseChangePackage -NupkgPath $NupkgPath
+      $expandParameters = @{ NupkgPath = $NupkgPath }
+      if ($PSBoundParameters.ContainsKey('StagingRoot')) {
+        # Expand under the same staging root the clone uses, so SQL Server can read the package files.
+        $resolvedStagingRoot = Resolve-DatabasePackageStagingRoot -StagingRoot $StagingRoot
+        $expandParameters['DestinationPath'] = Join-Path $resolvedStagingRoot "dbpkg-expand-$([guid]::NewGuid().ToString('N'))"
+      }
+      $expandedPath  = Expand-DatabaseChangePackage @expandParameters
       $ownedExpanded = $true
     } else {
       $expandedPath = $PackagePath
@@ -146,6 +253,41 @@ function Invoke-DatabasePackageRehearsal {
     try {
       # Read manifest to derive Application name if not supplied
       $manifest = Get-DatabasePackageManifest -PackagePath $expandedPath
+
+      if ($fixtureRequested) {
+        foreach ($identityField in @('dbChangeUnit', 'appVersion')) {
+          if ($null -eq $manifest -or $manifest.PSObject.Properties.Name -notcontains $identityField) {
+            throw "Fixture package manifest is missing '$identityField'."
+          }
+          $identityValue = $manifest.$identityField
+          if ($identityValue -isnot [string] -or [string]::IsNullOrWhiteSpace($identityValue) -or
+              -not [string]::Equals($identityValue, $identityValue.Trim(), [StringComparison]::Ordinal)) {
+            throw "Fixture package manifest '$identityField' must be an actual nonempty trim-exact string."
+          }
+        }
+        if (-not [string]::Equals($manifest.dbChangeUnit, $ExpectedPackageName, [StringComparison]::Ordinal) -or
+            -not [string]::Equals($manifest.appVersion, $ExpectedPackageVersion, [StringComparison]::Ordinal)) {
+          throw 'Fixture package manifest identity does not match the explicit expectations.'
+        }
+      }
+
+      if ($contractRequested) {
+        # Contract mode: the manifest must be exactly the contract's migrations through a boundary,
+        # the package files must carry the pinned Flyway checksums, and the declared target must
+        # be the contract head. No migration boundary is a literal here.
+        $manifestMigrationNames = @($manifest.files | Where-Object kind -CEQ 'migration' | ForEach-Object { [IO.Path]::GetFileName([string]$_.path) })
+        if ($manifestMigrationNames.Count -eq 0) { throw 'Contract rehearsal requires manifest migration entries.' }
+        $contractMigrationsPath = [IO.Path]::GetFullPath((Join-Path $expandedPath 'db\migrations'))
+        $boundaryContract = Read-RehearsalBoundaryContract -Path $FixtureContractPath -MigrationNames $manifestMigrationNames `
+          -MigrationsPath $contractMigrationsPath -ErrorAction Stop
+        if ($boundaryContract.PackageId -cne $ExpectedPackageName -or $boundaryContract.SourceDatabaseName -cne $ExpectedSourceDatabaseName) {
+          throw 'Contract rehearsal package or source catalog does not match the rehearsal boundary contract.'
+        }
+        if ($manifest.PSObject.Properties.Name -notcontains 'flywayTargetVersion' -or
+            [string]$manifest.flywayTargetVersion -cne $boundaryContract.TargetVersion) {
+          throw 'Selected fixture rehearsal does not support this manifest migration boundary.'
+        }
+      }
 
       $appName = $Application
       if ([string]::IsNullOrWhiteSpace($appName)) {
@@ -163,6 +305,20 @@ function Invoke-DatabasePackageRehearsal {
         $packageMigrationsPath = Join-Path $expandedPath 'db\migrations'
         $packageDataPath = Join-Path $expandedPath 'db\seeds'
         $packageFlywayTomlPath = Join-Path $expandedPath 'flyway.toml'
+        # A zip cannot hold an empty folder, so a package with no seed files has no db/seeds.
+        # Only in a folder this cmdlet expanded (disposable), and only when the manifest lists
+        # no seed files, stand in an empty db\seeds. A caller-owned folder, or a manifest that
+        # lists seeds, keeps the hard failure below. The package bytes are never changed.
+        if ($ownedExpanded -and -not (Test-Path -LiteralPath $packageDataPath)) {
+          $manifestSeedEntries = @($manifest.files | Where-Object {
+              $null -ne $_ -and ([string]$_.kind -ceq 'seed' -or ([string]$_.path).Replace('\', '/').StartsWith('db/seeds/', [StringComparison]::OrdinalIgnoreCase))
+            })
+          if ($manifestSeedEntries.Count -eq 0) {
+            New-Item -ItemType Directory -Path $packageDataPath -Force | Out-Null
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+              -Message "Package has no seed files; created empty '$packageDataPath' in the disposable expanded folder." -Tag 'Rehearsal'
+          }
+        }
         foreach ($requiredPath in @($packageMigrationsPath, $packageDataPath, $packageFlywayTomlPath)) {
           if (-not (Test-Path -LiteralPath $requiredPath)) {
             throw "Database package is not deployable: required path '$requiredPath' is missing."
@@ -188,6 +344,16 @@ function Invoke-DatabasePackageRehearsal {
           $rehearsalParams['DatabaseHost'] = $DatabaseHost
         }
         if (-not [string]::IsNullOrWhiteSpace($LogPath))             { $rehearsalParams['LogPath']             = $LogPath }
+
+        if ($PSBoundParameters.ContainsKey('FlywayAdditionalArgs')) { $rehearsalParams['FlywayAdditionalArgs'] = $FlywayAdditionalArgs }
+        if ($PSBoundParameters.ContainsKey('ExpectedSourceDatabaseName')) { $rehearsalParams['ExpectedSourceDatabaseName'] = $ExpectedSourceDatabaseName }
+        if ($PSBoundParameters.ContainsKey('StagingRoot')) { $rehearsalParams['StagingRoot'] = $StagingRoot }
+        if ($fixtureRequested) {
+          $rehearsalParams['FixtureContractPath'] = $FixtureContractPath
+          if ($AllowCodeOutsideContractWorktree) { $rehearsalParams['AllowCodeOutsideContractWorktree'] = $true }
+          $rehearsalParams['PackageName'] = $manifest.dbChangeUnit
+          $rehearsalParams['PackageVersion'] = $manifest.appVersion
+        }
 
         $rehearsalStarted = [datetime]::UtcNow
         $result = Invoke-FlywayRehearsal @rehearsalParams

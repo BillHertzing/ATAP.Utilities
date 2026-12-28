@@ -86,10 +86,20 @@ Describe 'Task 15.180.n deterministic package-security graph' -Tag 'RepoHealth',
     @($script:inventoryPaths | Where-Object { $_ -match $script:excludedPathPattern }).Count | Should -Be 0
   }
 
-  It 'has no legacy ServiceStack SQL Server provider package ingress or resolution' {
-    $legacyProviders = @('ServiceStack.OrmLite.SqlServer', 'ServiceStack.OrmLite.SqlServer.Core')
-    @($script:packageReferences | Where-Object { $_.Package -in $legacyProviders }).Count | Should -Be 0
-    @($script:lockNodes | Where-Object { $_.Package -in $legacyProviders }).Count | Should -Be 0
+  It 'has no ServiceStack.OrmLite package ingress or lock resolution' {
+    # ServiceStack.OrmLite was retired by SC-0586; database persistence belongs to the BoltOn ORM layer.
+    # The match is case-insensitive because NuGet package ids are case-insensitive (e.g. ServiceStack.ORMLite).
+    $ormLitePattern = '^ServiceStack\.OrmLite(\.|$)'
+    $ingress = @($script:packageReferences | Where-Object { $_.Package -imatch $ormLitePattern } | ForEach-Object { "$($_.Path): $($_.Element) $($_.Package)" })
+    $ingress | Should -BeNullOrEmpty
+    $resolution = @($script:lockNodes | Where-Object { $_.Package -imatch $ormLitePattern } | ForEach-Object { "$($_.Path) [$($_.TargetFramework)]: $($_.Package)" } | Sort-Object -Unique)
+    $resolution | Should -BeNullOrEmpty
+  }
+
+  It 'detects ServiceStack.OrmLite package ids in any casing and leaves the other ServiceStack packages alone' {
+    $ormLitePattern = '^ServiceStack\.OrmLite(\.|$)'
+    foreach ($banned in @('ServiceStack.OrmLite', 'ServiceStack.ORMLite', 'servicestack.ormlite.sqlserver.data', 'ServiceStack.OrmLite.Sqlite.Core')) { $banned | Should -Match $ormLitePattern }
+    foreach ($allowed in @('ServiceStack', 'ServiceStack.Text', 'ServiceStack.HttpClient', 'ServiceStack.Text.EnumMemberSerializer', 'ServiceStack.OrmLiteX')) { $allowed | Should -Not -Match $ormLitePattern }
   }
 
   It 'has no System.Data.SqlClient package or C# namespace ingress' {
@@ -109,12 +119,13 @@ Describe 'Task 15.180.n deterministic package-security graph' -Tag 'RepoHealth',
     (Remove-CSharpNonCodeText -Text $allowedNonCode) | Should -Not -Match $script:systemDataNamespacePattern
   }
 
-  It 'pins and resolves XML crypto exactly at 10.0.10' {
+  It 'pins and resolves XML crypto exactly at 10.0.15' {
+    # Raised from 10.0.10 by 821bf9644 (GHSA-7hqp-7c5m-4vq6, GHSA-c399-9853-6jmj, GHSA-r955-8q5j-3h83; fixed in 10.0.13).
     $centralPin = @($script:packageReferences | Where-Object { $_.Element -eq 'PackageVersion' -and $_.Package -eq 'System.Security.Cryptography.Xml' })
     $centralPin.Count | Should -Be 1
-    $centralPin[0].Version | Should -BeExactly '10.0.10'
+    $centralPin[0].Version | Should -BeExactly '10.0.15'
     $resolvedVersions = @($script:lockNodes | Where-Object { $_.Package -eq 'System.Security.Cryptography.Xml' } | Select-Object -ExpandProperty Resolved -Unique)
-    $resolvedVersions | Should -Be @('10.0.10')
+    $resolvedVersions | Should -Be @('10.0.15')
   }
 
   It 'retains exactly the three intentional direct XML crypto references' {

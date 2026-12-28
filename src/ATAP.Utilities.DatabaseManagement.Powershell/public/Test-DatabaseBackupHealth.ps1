@@ -28,6 +28,25 @@
       - a published artifact with no backupset row means something other than SQL Server wrote
         it, which is exactly the unexplained shape of the 2026-04-02..05-03 artifacts.
 
+    Only backups that can protect the current database count. Copy-only fulls (deployment
+    snapshots) and backups older than the database's creation date, which belong to an
+    earlier database of the same name, are ignored. The newest full, and the newest
+    differential that depends on it, must each have their own encrypted file in the backup
+    folder; some other file being there is not enough. Each of those files must also pass its
+    authentication check, which needs the backup encryption key. A damaged, incomplete or
+    differently keyed file is a finding. When the key or a file cannot be read, the folder is
+    reported as not checked, which is not healthy. Nothing is decrypted. Unlike the backup,
+    this check tries the key lookup only once, so that it answers quickly.
+
+    SQL Server first writes an unencrypted file to <LocalDBsRoot>\PRODUCTION\Backup\<Database>.
+    A backup that fails before its encrypted file is published leaves that file behind. Each
+    one older than MaxStagingAgeHours is reported with its name, size and age. The encrypted
+    copies kept in the same folder are normal and are not reported.
+
+    The result is also given in two separate parts, so a caller can show one without the
+    other: SqlBackup says whether SQL Server took the backups, and BackupFolder says whether
+    the finished files reached the backup folder.
+
     No filesystem root is hardcoded. Roots are resolved through Get-PVal from $global:Settings
     keyed by $global:ConfigRootKeys, identically to Invoke-SqlServerBackup:
         LocalDBsRootPathConfigRootKey              -> instance-local staging root
@@ -68,12 +87,21 @@
     full/differential decision.
 
 .PARAMETER MaxStagingAgeHours
-    Artifacts left in instance-local staging longer than this are reported: the publisher ran
-    and did not move them, or died mid-move. Default 6.
+    Unencrypted files left in local staging longer than this are reported. Default 6, which is
+    longer than the 4 hours the backup task may run, so a running backup is never reported.
 
 .OUTPUTS
     [PSCustomObject] with Healthy, FindingCount, CheckedInstanceCount, Findings, and
-    GeneratedUtc. Each finding carries Severity, Check, Instance, Database, Detail.
+    GeneratedUtc. Each finding carries Scope (SqlServer or BackupFolder), Severity, Check,
+    Instance, Database, Detail.
+
+    SqlBackup and BackupFolder each carry Checked, Healthy, FindingCount, CriticalCount and
+    Findings. Checked is false when the comparison could not be made, and Healthy is then
+    also false: not checked never means healthy. SqlBackup.Databases lists LastFull,
+    LastDifferential and LatestCoverage (server local time) for each protected database.
+
+    SqlBackup.Healthy alone does not mean the database is backed up: it only says that SQL
+    Server took the backups, not that a usable file still exists.
 
 .NOTES
     AI assisted using Powershell.instructions.md as guidelines.
@@ -161,9 +189,15 @@ function Test-DatabaseBackupHealth {
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Health check on [$ComputerName]: staging [$LocalDBsRoot], publication [$publicationRootForHost]."
 
     $findings = [System.Collections.Generic.List[object]]::new()
+    $databaseSummaries = [System.Collections.Generic.List[object]]::new()
+    $folderChecks = @('BackupNotPublished', 'DamagedArtifact', 'ArtifactNotChecked', 'ImplausibleArtifactSize', 'UnencryptedPublishedArtifact', 'UnattributedArtifact', 'StaleStaging', 'UnencryptedStagedBackup', 'StagingNotChecked')
+    if (-not (Get-Command -Name 'Test-SqlServerBackupArtifact' -CommandType Function -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\SqlServerBackupArtifact.Helpers.ps1')
+    }
     function Add-Finding {
       param([string]$Severity, [string]$Check, [string]$Instance, [string]$Database, [string]$Detail)
       $findings.Add([PSCustomObject]@{
+          Scope    = if ($Check -in $folderChecks) { 'BackupFolder' } else { 'SqlServer' }
           Severity = $Severity
           Check    = $Check
           Instance = $Instance
@@ -176,6 +210,8 @@ function Test-DatabaseBackupHealth {
   process {
     $now = Get-Date
     $checkedInstances = 0
+    $foldersCompared = 0
+    $filesNotChecked = 0
     $reportedStagingDirs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
     foreach ($instance in $SqlInstances) {
@@ -192,20 +228,31 @@ SELECT d.name AS DatabaseName,
        CONVERT(varchar(30), i.backup_finish_date, 126) AS LastDiff,
        CONVERT(varchar(30), l.backup_finish_date, 126) AS LastLog,
        CONVERT(varchar(40), f.checkpoint_lsn) AS FullCheckpointLsn,
-       CONVERT(varchar(40), i.database_backup_lsn) AS DifferentialBaseLsn
+       CONVERT(varchar(40), i.database_backup_lsn) AS DifferentialBaseLsn,
+       fm.physical_device_name AS FullDevice,
+       im.physical_device_name AS DiffDevice
 FROM sys.databases d
-OUTER APPLY (SELECT TOP (1) backup_finish_date, checkpoint_lsn
+OUTER APPLY (SELECT TOP (1) backup_finish_date, checkpoint_lsn, media_set_id
              FROM msdb.dbo.backupset
              WHERE database_name COLLATE DATABASE_DEFAULT = d.name COLLATE DATABASE_DEFAULT AND type = 'D'
+               AND is_copy_only = 0 AND backup_finish_date >= d.create_date
              ORDER BY backup_finish_date DESC) f
-OUTER APPLY (SELECT TOP (1) backup_finish_date, database_backup_lsn
+OUTER APPLY (SELECT TOP (1) backup_finish_date, database_backup_lsn, media_set_id
              FROM msdb.dbo.backupset
              WHERE database_name COLLATE DATABASE_DEFAULT = d.name COLLATE DATABASE_DEFAULT AND type = 'I'
+               AND backup_finish_date >= d.create_date
              ORDER BY backup_finish_date DESC) i
 OUTER APPLY (SELECT TOP (1) backup_finish_date
              FROM msdb.dbo.backupset
              WHERE database_name COLLATE DATABASE_DEFAULT = d.name COLLATE DATABASE_DEFAULT AND type = 'L'
+               AND backup_finish_date >= d.create_date
              ORDER BY backup_finish_date DESC) l
+OUTER APPLY (SELECT TOP (1) physical_device_name
+             FROM msdb.dbo.backupmediafamily
+             WHERE media_set_id = f.media_set_id ORDER BY family_sequence_number) fm
+OUTER APPLY (SELECT TOP (1) physical_device_name
+             FROM msdb.dbo.backupmediafamily
+             WHERE media_set_id = i.media_set_id ORDER BY family_sequence_number) im
 WHERE d.database_id > 4
   AND d.name NOT LIKE '$ExcludeDatabasePattern';
 "@
@@ -223,7 +270,7 @@ WHERE d.database_id > 4
 
       foreach ($row in $rows) {
         $parts = "$row".Split('|')
-        if ($parts.Count -lt 7) { continue }
+        if ($parts.Count -lt 9) { continue }
         $db = $parts[0].Trim()
         $recovery = $parts[1].Trim()
         $seenDatabases += $db
@@ -233,6 +280,8 @@ WHERE d.database_id > 4
         $lastLog = if ($parts[4].Trim() -in @('NULL', '')) { $null } else { [datetime]::Parse($parts[4].Trim()) }
         $fullCheckpointLsn = $parts[5].Trim()
         $differentialBaseLsn = $parts[6].Trim()
+        $fullFile = ($parts[7].Trim() -split '[\\/]')[-1]
+        $diffFile = ($parts[8].Trim() -split '[\\/]')[-1]
 
         $isProtected = $ProtectedDatabases -contains $db
         if (-not $isProtected) { continue }
@@ -240,7 +289,7 @@ WHERE d.database_id > 4
         # --- The silent case: SQL Server never ran a backup at all. ---
         if ($null -eq $lastFull) {
           Add-Finding -Severity 'Critical' -Check 'NoBackupEverRecorded' -Instance $instance -Database $db `
-            -Detail 'msdb.dbo.backupset holds no full-backup row for this protected database. The mechanism has never engaged. This is the failure shape that produced four months of undetected data loss exposure in Sprint 0015.'
+            -Detail 'msdb.dbo.backupset holds no usable full-backup row for this protected database: none was taken since the database was created, other than copy-only snapshots. The mechanism has never engaged. This is the failure shape that produced four months of undetected data loss exposure in Sprint 0015.'
         } elseif ($lastFull -lt $now.AddDays(-$MaxFullAgeDays)) {
           Add-Finding -Severity 'Critical' -Check 'StaleFullBackup' -Instance $instance -Database $db `
             -Detail "Last full backup recorded $($lastFull.ToString('yyyy-MM-dd HH:mm')), older than the $MaxFullAgeDays-day threshold."
@@ -286,10 +335,46 @@ WHERE d.database_id > 4
           $published = @(Get-ChildItem -LiteralPath $publishedDir -File -Force -ErrorAction SilentlyContinue)
         }
 
-        if ($null -ne $lastFull -and $published.Count -eq 0) {
-          Add-Finding -Severity 'Critical' -Check 'BackupNotPublished' -Instance $instance -Database $db `
-            -Detail "SQL recorded a backup at $($lastFull.ToString('yyyy-MM-dd HH:mm')) but [$publishedDir] holds no artifact. The backup ran and the publisher did not deliver it off-host."
+        # Restoring needs the newest full and, when one depends on it, the newest differential.
+        # Each must have its own encrypted file; an older file in the folder proves nothing.
+        $required = @()
+        if ($null -ne $lastFull) {
+          $foldersCompared++
+          $required += @{ Kind = 'full'; Finished = $lastFull; File = $fullFile }
+          if ($compatibleDifferential -and $lastDiff -ge $lastFull) {
+            $required += @{ Kind = 'differential'; Finished = $lastDiff; File = $diffFile }
+          }
         }
+        $presentRequired = @(foreach ($item in $required) { $published | Where-Object Name -eq "$($item.File).gz.atapenc" })
+        if ($presentRequired) {
+          foreach ($check in Test-SqlServerBackupArtifact -Path $presentRequired.FullName -MaxKeyAttempts 1) {
+            $fileName = Split-Path $check.Path -Leaf
+            if (-not $check.Checked) {
+              $filesNotChecked++
+              Add-Finding -Severity 'Critical' -Check 'ArtifactNotChecked' -Instance $instance -Database $db `
+                -Detail "[$fileName] could not be checked, so it does not count as a backup: $($check.Reason)"
+            }
+            elseif (-not $check.Authentic) {
+              Add-Finding -Severity 'Critical' -Check 'DamagedArtifact' -Instance $instance -Database $db `
+                -Detail "[$fileName] failed its check and cannot be restored: $($check.Reason)"
+            }
+          }
+        }
+        foreach ($item in $required) {
+          $expectedFile = "$($item.File).gz.atapenc"
+          if ($published.Name -notcontains $expectedFile) {
+            Add-Finding -Severity 'Critical' -Check 'BackupNotPublished' -Instance $instance -Database $db `
+              -Detail "SQL Server recorded the newest $($item.Kind) backup at $($item.Finished.ToString('yyyy-MM-dd HH:mm')), but its encrypted file [$expectedFile] is not in [$publishedDir]. Either publishing failed or the backup was not taken by the backup task."
+          }
+        }
+
+        $databaseSummaries.Add([PSCustomObject]@{
+            Instance         = $instance
+            Database         = $db
+            LastFull         = $lastFull
+            LastDifferential = if ($compatibleDifferential -and $lastDiff -ge $lastFull) { $lastDiff } else { $null }
+            LatestCoverage   = $latestCoverage
+          })
 
         foreach ($artifact in $published) {
           if ($artifact.Length -lt $MinPlausibleArtifactBytes) {
@@ -319,22 +404,13 @@ WHERE d.database_id > 4
         }
       }
 
-      # --- Staging: artifacts stranded where SQL wrote them mean the publisher stalled. ---
-      # BOTH staging roots are checked deliberately. The Task 13.60.b policy root is
-      # <LocalDBsRoot>\<INSTANCE>\Backup, but the Gate B decision of 2026-09-10 has SQL
-      # writing to <FastTempBasePath>\CobianReflectorBackup instead (SC-0421 tracks
-      # restoring the policy root). Checking only one would report healthy staging forever
-      # against an empty directory — which is precisely the silent-success failure this
-      # function exists to catch, and would have missed the 32-byte empty archive stranded
-      # in the temp root since 2026-04-02. Checking both is correct before and after SC-0421.
+      # --- Shared temporary staging. Files left here mean that a publisher stalled. ---
       $fastTempKey = $global:ConfigRootKeys['FastTempBasePathConfigRootKey']
       $fastTempRoot = if ($fastTempKey -and $effectiveSettings -and $effectiveSettings.ContainsKey($fastTempKey)) { $effectiveSettings[$fastTempKey] } else { $null }
-
-      $stagingDirs = @(Join-Path (Join-Path $LocalDBsRoot $instance) 'Backup')
+      $stagingDirs = @()
       if (-not [string]::IsNullOrWhiteSpace($fastTempRoot)) {
         $stagingDirs += (Join-Path $fastTempRoot 'CobianReflectorBackup')
       }
-
       foreach ($stagingDir in ($stagingDirs | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath $stagingDir)) { continue }
         # The temp staging root is shared across instances, not instance-scoped, so without
@@ -352,12 +428,41 @@ WHERE d.database_id > 4
       }
     }
 
+    # --- Unencrypted files that a failed backup left in the folder SQL Server writes to. ---
+    # The same folder as in Invoke-SqlServerBackup. SQL Server does not need to be reachable.
+    foreach ($db in $ProtectedDatabases) {
+      $stagingDir = Join-Path $LocalDBsRoot 'PRODUCTION' 'Backup' $db
+      try { $staged = @(Get-ChildItem -LiteralPath $stagingDir -File -Force -ErrorAction Stop) }
+      catch {
+        $filesNotChecked++
+        Add-Finding -Severity 'Warning' -Check 'StagingNotChecked' -Instance '' -Database $db `
+          -Detail "The staging folder [$stagingDir] could not be read, so unencrypted files left there would go unnoticed: $($_.Exception.Message)"
+        continue
+      }
+      foreach ($file in $staged) {
+        if ($file.Name -notmatch '\.bak($|\.)' -or $file.Name -like '*.atapenc*') { continue }
+        # A copied file keeps its old write time, so the newer of the two times counts.
+        $lastActivity = if ($file.CreationTime -gt $file.LastWriteTime) { $file.CreationTime } else { $file.LastWriteTime }
+        if ($lastActivity -ge $now.AddHours(-$MaxStagingAgeHours)) { continue }
+        $backupName = $file.Name.TrimStart('.') -replace '\.bak.*$', '.bak'
+        $publishedCopy = Join-Path $publicationRootForHost $db "$backupName.gz.atapenc"
+        $copyText = if (Test-Path -LiteralPath $publishedCopy -PathType Leaf) { 'An encrypted copy is in the backup folder.' } else { 'No encrypted copy is in the backup folder.' }
+        Add-Finding -Severity 'Warning' -Check 'UnencryptedStagedBackup' -Instance '' -Database $db `
+          -Detail "Unencrypted backup [$($file.Name)], $([math]::Round($file.Length / 1MB, 1)) MB, $([math]::Floor(($now - $lastActivity).TotalHours)) hours old, was left in [$stagingDir]. $copyText"
+      }
+    }
+
     if ($checkedInstances -eq 0) {
       Add-Finding -Severity 'Critical' -Check 'NoInstanceChecked' -Instance '' -Database '' `
         -Detail 'No instance could be reached. This result carries no information about backup health and must never be reported as healthy.'
     }
 
     $critical = @($findings | Where-Object { $_.Severity -eq 'Critical' })
+    $sqlFindings = @($findings | Where-Object { $_.Scope -eq 'SqlServer' })
+    $folderFindings = @($findings | Where-Object { $_.Scope -eq 'BackupFolder' })
+    $sqlChecked = $checkedInstances -eq @($SqlInstances).Count
+    # Without a full backup on record there is nothing to compare the folder with.
+    $folderChecked = $filesNotChecked -eq 0 -and $foldersCompared -eq (@($SqlInstances).Count * @($ProtectedDatabases).Count)
 
     [PSCustomObject]@{
       GeneratedUtc         = (Get-Date).ToUniversalTime()
@@ -369,6 +474,21 @@ WHERE d.database_id > 4
       StagingRoot          = $LocalDBsRoot
       PublicationRoot      = $publicationRootForHost
       Findings             = $findings.ToArray()
+      SqlBackup            = [PSCustomObject]@{
+        Checked       = $sqlChecked
+        Healthy       = ($sqlChecked -and $sqlFindings.Count -eq 0)
+        FindingCount  = $sqlFindings.Count
+        CriticalCount = @($sqlFindings | Where-Object { $_.Severity -eq 'Critical' }).Count
+        Findings      = $sqlFindings
+        Databases     = $databaseSummaries.ToArray()
+      }
+      BackupFolder         = [PSCustomObject]@{
+        Checked       = $folderChecked
+        Healthy       = ($folderChecked -and $folderFindings.Count -eq 0)
+        FindingCount  = $folderFindings.Count
+        CriticalCount = @($folderFindings | Where-Object { $_.Severity -eq 'Critical' }).Count
+        Findings      = $folderFindings
+      }
     }
   }
 

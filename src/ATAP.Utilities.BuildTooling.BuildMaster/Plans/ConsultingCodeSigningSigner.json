@@ -1,0 +1,20 @@
+{
+  "_note": "The S-1C ATAP Consulting code-signing leaf (issued 2026-12-03) and its Consulting R2 chain. Consulting owns AceOutpost and AceCommander (Bill, 2026-12-03, PKI addendum ProductOwnership-20261203). ApplicationReleaseAuthenticodeSigning.ps1 reads this file for Consulting-owned application releases; change the leaf here only.",
+  "owner": "Consulting",
+  "store": "Cert:\\LocalMachine\\My",
+  "subject": "OU=Software Release Engineering, C=US, O=ATAP Consulting, CN=ATAP Consulting Code Signing",
+  "issuer": "C=US, O=ATAP Consulting, CN=ATAP Consulting Issuing CA R2-1",
+  "notBefore": "2026-12-03T04:23:48+00:00",
+  "notAfter": "2028-12-02T04:23:48+00:00",
+  "serialNumber": "18BD44C38C9D1E22",
+  "sha1Thumbprint": "C7E6877A2E0FDA79D3FDA98E516E77BC914615A6",
+  "sha256Fingerprint": "49A8C6D1BC13C07B1B098BE1CB5544154A94EFD192E3336A99AF806486E51F26",
+  "issuingCaSha1Thumbprint": "F2F1F3E034177AE6C993259FF55C0E0EC5A91B49",
+  "issuingCaSha256Fingerprint": "C61A65C7C686B7FE267BC03046A98C4D0068C6D072CA30B929ACF7FF21E269CB",
+  "rootSha1Thumbprint": "92008B6EB39575B673B8D5F9F86F581A800D1578",
+  "rootSha256Fingerprint": "A1D8B354B65E7541A9E1593B341AAAC6AB59E467CB4BDA3F48B918B8909A5BF5",
+  "custodianPrincipal": "UTAT022\\SvcBuildmaster",
+  "computerName": "UTAT022",
+  "identity": "UTAT022\\SvcBuildmaster",
+  "releaseHostName": "utat022"
+}

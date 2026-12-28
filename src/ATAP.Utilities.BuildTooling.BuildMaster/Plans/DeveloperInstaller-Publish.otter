@@ -1,0 +1,25 @@
+# Separate publication of an already signed, verified Developer Installer package (D18-08A).
+# Sync this plan and DeveloperInstaller-Publish.pipeline.json together. One stage, Publish. It never builds or signs:
+# it reads the verified evidence of the signing build named by $SourceBuildId and places the same bytes on the
+# fixed Experimental release-bundle feed. The publication build writes only under $PublishOutputRoot.
+# Variables (all non-secret):
+#   $BuildToolingSourcePath  - frozen, clean ATAP.Utilities clone at $ToolingCommit (runner and secret resolver)
+#   $ToolingCommit           - full commit of that clone
+#   $SourceOutputRoot        - output root of the signing build, e.g. D:\ATAPArtifacts\BuildMaster\Installer-R5
+#   $SourceBuildId           - the DeveloperInstaller-2Stage build that prepared and signed the package
+#   $ReleaseVersion          - installer version, e.g. 0.1.8
+#   $ExpectedPackageSha256   - SHA-256 of the signed .upack
+#   $PublishOutputRoot       - output root for this publication build, under D:\ATAPArtifacts
+#   $ProGetBaseUrl           - https://utat022:50000
+#   $ProGetApiKeySecretName  - SecretName only: ProGet.BuildMaster.API.Key.utat022, never a value
+set $DeveloperInstallerPlans = $PathCombine($BuildToolingSourcePath, src\ATAP.Utilities.BuildTooling.BuildMaster\Plans);
+set $DeveloperInstallerPublisher = $PathCombine($DeveloperInstallerPlans, Invoke-DeveloperInstallerPublish.ps1);
+set $PublishBuildId = $BuildMasterId(build);
+
+InedoCore::Exec
+(
+    FileName: C:\Program Files\PowerShell\7\pwsh.exe,
+    Arguments: >>-NonInteractive -File "$DeveloperInstallerPublisher" -BuildToolingSourcePath "$BuildToolingSourcePath" -ToolingCommit "$ToolingCommit" -SourceOutputRoot "$SourceOutputRoot" -SourceBuildId "$SourceBuildId" -ReleaseVersion "$ReleaseVersion" -ExpectedPackageSha256 "$ExpectedPackageSha256" -PublishOutputRoot "$PublishOutputRoot" -BuildMasterBuildId "$PublishBuildId" -ProGetUrl "$ProGetBaseUrl" -ProGetApiKeySecretName "$ProGetApiKeySecretName">>,
+    WorkingDirectory: $BuildToolingSourcePath,
+    SuccessExitCode: 0
+);

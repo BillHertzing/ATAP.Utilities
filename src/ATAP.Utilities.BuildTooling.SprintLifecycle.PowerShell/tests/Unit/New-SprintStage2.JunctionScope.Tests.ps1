@@ -37,6 +37,7 @@ BeforeAll {
     'Get-SprintTaskRepositoryNames',
     'Initialize-ATAPConfigurationGlobals',
     'Set-BuildMasterSprintVariables',
+    'Set-SprintBuildMasterPathVariables',
     'Reset-SprintDatabases',
     'New-OverviewSprintWorkspace',
     'Build-AIInstructionsPerRepository'
@@ -123,6 +124,10 @@ BeforeAll {
     [PSCustomObject]@{ variablesSet = @('SprintNumber'); errors = @() }
   }
 
+  function global:Set-SprintBuildMasterPathVariables {
+    [PSCustomObject]@{ variablesSet = @(); variablesUnchanged = @(); errors = @() }
+  }
+
   function global:Reset-SprintDatabases {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$DatabaseHost, [string]$ConnectionMethod, [string]$RepositoryRoot, [string]$ProvisioningScriptsPath)
@@ -186,6 +191,8 @@ Describe 'New-SprintStage2 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
     $global:stage2AdapterLifecycleCalls = [System.Collections.Generic.List[object]]::new()
 
     $script:tempGitRoot = Join-Path ([System.IO.Path]::GetTempPath()) "stage2_junctionscope_$([guid]::NewGuid().ToString('N'))"
+    # Live runs require an absolute EvidenceRoot outside every repository worktree.
+    $script:evidenceRoot = Join-Path $script:tempGitRoot 'Evidence'
     $repoPath = Join-Path $script:tempGitRoot 'ATAP.Utilities'
     New-Item -ItemType Directory -Path (Join-Path $repoPath '.git') -Force | Out-Null
 
@@ -227,6 +234,7 @@ Describe 'New-SprintStage2 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
+      -EvidenceRoot $script:evidenceRoot `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
       -Confirm:$false | Out-Null
@@ -241,6 +249,7 @@ Describe 'New-SprintStage2 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
+      -EvidenceRoot $script:evidenceRoot `
       -JunctionFolderNames @('.claude', '.github', '.vscode') `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
@@ -256,6 +265,7 @@ Describe 'New-SprintStage2 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
+      -EvidenceRoot $script:evidenceRoot `
       -SkipDatabaseReset `
       -SkipPowerShellProfileRetarget `
       -Confirm:$false | Out-Null
@@ -271,6 +281,7 @@ Describe 'New-SprintStage2 junction scan scope (SC-0236)' -Tag 'Unit', 'Promoted
       -TasksFilePath $script:tasksPath `
       -GitRoot $script:tempGitRoot `
       -Owner 'owner' `
+      -EvidenceRoot $script:evidenceRoot `
       -AllowUserGlobalWrite `
       -CheckpointConfirmed `
       -SkipDatabaseReset `

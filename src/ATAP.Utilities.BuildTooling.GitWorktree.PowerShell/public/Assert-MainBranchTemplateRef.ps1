@@ -3,10 +3,12 @@ function Assert-MainBranchTemplateRef {
   .SYNOPSIS
     Validates that all workspace files point to SharedVSCode "main".
   .DESCRIPTION
-    Reads each workspace file and checks that atap.sharedVSCode.templateRef
-    equals "main". If any workspace points to a sprint ref or is missing the
-    setting, throws an error listing the offending files. Intended for
-    CI/CD gates on PRs targeting downstream main.
+    Reads each workspace file and checks three settings:
+      atap.sharedVSCode.templateRef equals "main"
+      atap.sharedVSCode.profile equals "default"
+      atap.sharedVSCode.repoRoot is set and is not a sprint or issue worktree path
+    If any setting is wrong or missing, throws an error listing every offending
+    file and setting. Intended for CI/CD gates on PRs targeting downstream main.
   .PARAMETER WorkspaceFiles
     One or more paths to .code-workspace files to validate.
   .EXAMPLE
@@ -29,16 +31,22 @@ function Assert-MainBranchTemplateRef {
   foreach ($workspaceFile in $resolvedWorkspaceFiles) {
     $json = Get-WorkspaceJson -WorkspaceFile $workspaceFile
 
-    $templateRef = $null
-    if ($json.settings) {
-      $templateRef = $json.settings.'atap.sharedVSCode.templateRef'
-    }
-
-    if ([string]::IsNullOrWhiteSpace($templateRef)) {
-      $violations.Add("$workspaceFile - templateRef is missing or empty")
-    }
-    elseif ($templateRef -ne 'main') {
-      $violations.Add("$workspaceFile - templateRef is '$templateRef' (expected 'main')")
+    foreach ($check in @(
+        @{ Name = 'templateRef'; Expected = 'main' }
+        @{ Name = 'profile'; Expected = 'default' }
+        @{ Name = 'repoRoot'; Expected = $null }
+      )) {
+      $value = if ($json.settings) { $json.settings."atap.sharedVSCode.$($check.Name)" } else { $null }
+      if ([string]::IsNullOrWhiteSpace($value)) {
+        $violations.Add("$workspaceFile - $($check.Name) is missing or empty")
+      }
+      elseif ($check.Expected -and $value -ne $check.Expected) {
+        $violations.Add("$workspaceFile - $($check.Name) is '$value' (expected '$($check.Expected)')")
+      }
+      elseif (-not $check.Expected -and $value -match '(?i)-wt-\d+(-|\\|/|$)') {
+        # The stable location depends on the host, so reject worktree paths instead of naming one path.
+        $violations.Add("$workspaceFile - $($check.Name) is '$value' (expected the stable SharedVSCode path)")
+      }
     }
   }
 
@@ -48,7 +56,7 @@ function Assert-MainBranchTemplateRef {
     if (-not $WhatIfPreference) {
       throw $message
     }
-    [void]$PSCmdlet.ShouldProcess(($resolvedWorkspaceFiles -join ', '), "Throw templateRef merge-gate violation for $($violations.Count) workspace file(s)")
+    [void]$PSCmdlet.ShouldProcess(($resolvedWorkspaceFiles -join ', '), "Throw SharedVSCode settings merge-gate violation for $($violations.Count) workspace file(s)")
 
     return [PSCustomObject]@{
       Ok         = $false

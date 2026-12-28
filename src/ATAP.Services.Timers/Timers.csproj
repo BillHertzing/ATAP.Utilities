@@ -4,6 +4,8 @@
     <OutputType>Library</OutputType>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <IsPackable>true</IsPackable>
+    <!-- These sources carry [ETWLogAttribute]; weaving is opt-in since Task 15.180.j, and without it the aspect base type is unreferenced (CS0012). -->
+    <ATAPEnableFody>true</ATAPEnableFody>
     <!-- Assembly, File, and Package Information for this assembly-->
     <!-- Build and revision are created based on date-->
     <MajorVersion>0</MajorVersion>

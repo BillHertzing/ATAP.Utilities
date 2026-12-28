@@ -389,13 +389,48 @@ Task BuildManifest {
 # Stream E  StageContent — copy optional static payload before signing.
 # ---------------------------------------------------------------------------
 Task StageContent BuildPSM1, BuildManifest, {
-  $moduleContentDirectories = @('scripts', 'Resources', 'Documentation', 'Profiles', 'CertificateRequestConfigurations')
+  $moduleContentDirectories = @('scripts', 'Resources', 'Documentation', 'Profiles', 'CertificateRequestConfigurations', 'schemas')
+  # Per-module payload paths (relative to the module root) that stay in source but never ship. A top-level
+  # name drops the whole folder; a nested path drops only that subtree from the staged copy. The PKI module
+  # ships Documentation/PKIForNewOrg.md but not Documentation/PkiWithCrl, which holds the design record and
+  # the historical one-time ceremony records (StepRecords), not module code.
+  $moduleContentExclusions = @{ 'ATAP.Utilities.Security.PKI.PowerShell' = @('Documentation/PkiWithCrl') }
+  $excludedContentPaths = @()
+  if (-not [string]::IsNullOrWhiteSpace($script:ModuleName) -and $moduleContentExclusions.ContainsKey($script:ModuleName)) {
+    $excludedContentPaths = @($moduleContentExclusions[$script:ModuleName])
+  }
   foreach ($contentDirectoryName in $moduleContentDirectories) {
+    if ($contentDirectoryName -in $excludedContentPaths) { continue }
     $sourceContentDirectory = Join-Path $script:ModuleRoot $contentDirectoryName
     if (Test-Path -LiteralPath $sourceContentDirectory -PathType Container) {
       Copy-Item -LiteralPath $sourceContentDirectory -Destination $script:PackageSrcDir `
         -Recurse -Force -ErrorAction Stop
     }
+  }
+  foreach ($excludedContentPath in @($excludedContentPaths | Where-Object { $_ -match '[\\/]' })) {
+    $stagedExcludedPath = Join-Path $script:PackageSrcDir $excludedContentPath
+    if (Test-Path -LiteralPath $stagedExcludedPath) {
+      Remove-Item -LiteralPath $stagedExcludedPath -Recurse -Force -ErrorAction Stop
+    }
+  }
+
+  # The coordination annotation seam reads this exact source file from the package.
+  if ($script:ModuleName -eq 'ATAP.Utilities.BuildTooling.Orchestration.PowerShell') {
+    $readerSourcePath = Join-Path $script:ModuleRoot 'private/Read-CoordBoard.ps1'
+    if (-not (Test-Path -LiteralPath $readerSourcePath -PathType Leaf)) {
+      throw "Required coordination reader source was not found at '$readerSourcePath'."
+    }
+    $readerDestinationDirectory = Join-Path $script:PackageSrcDir 'private'
+    $null = New-Item -ItemType Directory -Path $readerDestinationDirectory -Force -ErrorAction Stop
+    Copy-Item -LiteralPath $readerSourcePath -Destination (Join-Path $readerDestinationDirectory 'Read-CoordBoard.ps1') -Force -ErrorAction Stop
+  }
+
+  # Normalize generated staged metadata before signing; copied static payload is raw.
+  $stagedTextEncoding = [Text.UTF8Encoding]::new($false, $true)
+  foreach ($generatedPath in @($script:GeneratedPsm1Path, $script:GeneratedManifestPath)) {
+    $generatedText = [IO.File]::ReadAllText($generatedPath, $stagedTextEncoding)
+    $generatedText = $generatedText.Replace("`r`n", "`n").Replace("`r", "`n").TrimEnd("`n") + "`n"
+    [IO.File]::WriteAllText($generatedPath, $generatedText, $stagedTextEncoding)
   }
 
   Write-PSFMessage -Level Important -Message 'StageContent — copied optional static module payload.'

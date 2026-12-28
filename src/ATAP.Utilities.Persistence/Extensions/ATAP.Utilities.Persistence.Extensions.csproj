@@ -21,10 +21,6 @@
     <ProjectReference Include="..\Model\ATAP.Utilities.Persistence.Model.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="ServiceStack.OrmLite" />
-  </ItemGroup>
-
   <!-- Packages and projects to implement IL Weaving using Fody during the build process -->
   <ItemGroup>
     <!-- Project Reference to the ETW attribute and log provider -->

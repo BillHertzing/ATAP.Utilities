@@ -129,8 +129,7 @@ namespace FileSystemGraphToDBService {
           nodeFileRelativePath: hostedServiceConfiguration.GetValue<string>(hostedServiceStringConstants.NodeFileRelativePathConfigRootKey, hostedServiceStringConstants.NodeFileRelativePathDefault),
           edgeFileRelativePath: hostedServiceConfiguration.GetValue<string>(hostedServiceStringConstants.EdgeFileRelativePathConfigRootKey, hostedServiceStringConstants.EdgeFileRelativePathDefault),
           filePaths: null,
-          dBConnectionString: "",
-          ormLiteDialectProviderStringDefault: ""
+          dBConnectionString: ""
           ),
         convertFileSystemGraphToDBResults: new ConvertFileSystemGraphToDBResults(
           success: false

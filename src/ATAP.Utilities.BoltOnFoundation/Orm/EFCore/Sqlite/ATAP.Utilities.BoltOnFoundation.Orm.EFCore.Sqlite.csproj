@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <IsPackable>true</IsPackable>
+    <MajorVersion>0</MajorVersion>
+    <MinorVersion>1</MinorVersion>
+    <PatchVersion>0</PatchVersion>
+    <PackageDescription>SQLite provider for the BoltOn Foundation EF Core adapter.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Interfaces\ATAP.Utilities.BoltOnFoundation.Interfaces.csproj" />
+    <ProjectReference Include="..\ATAP.Utilities.BoltOnFoundation.Orm.EFCore.csproj" />
+  </ItemGroup>
+  <!-- MethodBoundaryAspect.Fody is injected by Directory.Build.targets; do not repeat here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\ATAP.Utilities.ETW\ATAP.Utilities.ETW.csproj" />
+  </ItemGroup>
+</Project>

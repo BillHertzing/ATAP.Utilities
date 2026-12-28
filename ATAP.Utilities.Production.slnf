@@ -95,7 +95,6 @@
       "src/ATAP.Utilities.MessageQueue/Shim/RabbitMQ/ATAP.Utilities.MessageQueue.Shim.RabbitMQ.csproj",
       "src/ATAP.Utilities.MessageQueue/Shim/TPL/ATAP.Utilities.MessageQueue.Shim.TPL.csproj",
       "src/ATAP.Utilities.MessageQueue/StringConstants/ATAP.Utilities.MessageQueue.StringConstants.csproj",
-      "src/ATAP.Utilities.ORMLite.Models/ATAP.Utilities.ORMLite.Models.csproj",
       "src/ATAP.Utilities.Persistence/ATAP.Utilities.Persistence.csproj",
       "src/ATAP.Utilities.Persistence/Extensions/ATAP.Utilities.Persistence.Extensions.csproj",
       "src/ATAP.Utilities.Persistence/Interfaces/ATAP.Utilities.Persistence.Interfaces.csproj",

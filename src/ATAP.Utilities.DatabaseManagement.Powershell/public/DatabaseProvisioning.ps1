@@ -59,10 +59,30 @@ function DatabaseProvisioning {
   If true, grants the login BulkAdmin server role
   This is usually supplied by an environment variable or from the global settings. but can be overridden here.
 
+  .PARAMETER DeploymentPrincipalMode
+  After the provisioning scripts succeed, re-grant the BuildMaster database-package deployment
+  principal (default <MachineName>\SvcBuildMaster) db_owner on the recreated database through
+  Invoke-DatabaseProvisioningDeploymentPrincipal. Dropping and recreating the database removes
+  that user, and CreateLoginAndUser.sql recreates only the connection's own login.
+  IfAccountExists (default) grants when the account exists on this host and warns otherwise;
+  Required fails provisioning if the grant cannot be completed; Skip disables the step.
+  Resolved from <DatabaseName>.<Environment>.DeploymentPrincipalMode when not supplied.
+
+  .PARAMETER DeploymentServiceAccountName
+  Host-local deployment account name without the host prefix. Defaults to SvcBuildMaster.
+  Resolved from <DatabaseName>.<Environment>.DeploymentServiceAccountName when not supplied.
+
+  .PARAMETER DeploymentServiceAccountSid
+  Optional frozen SID for the deployment account. When empty, the SID is resolved on this host.
+  Resolved from <DatabaseName>.<Environment>.DeploymentServiceAccountSid when not supplied.
+
   .PARAMETER Force
   If supplied, allow dropping an existing database and removing an existing
   database file folder before provisioning. Without -Force, an existing database
-  or database file folder fails fast.
+  or database file folder fails fast. The drop, folder removal and folder creation
+  each run behind ShouldProcess, so -WhatIf (or a declined -Confirm) changes nothing
+  and then runs no provisioning script. Even with -Force, a drive root or a folder
+  that holds another database's .mdf/.ndf/.ldf files is never removed.
 
   .EXAMPLE
   # Using existing connection
@@ -148,6 +168,17 @@ function DatabaseProvisioning {
     [Parameter(Mandatory = $false, ValueFromPipelineByPropertyName = $true)]
     [bool]$ProvisionForFlyway = $true,
 
+    [Parameter(Mandatory = $false)]
+    [ValidateSet('IfAccountExists', 'Required', 'Skip')]
+    [string]$DeploymentPrincipalMode = 'IfAccountExists',
+
+    [Parameter(Mandatory = $false)]
+    [string]$DeploymentServiceAccountName = 'SvcBuildMaster',
+
+    [Parameter(Mandatory = $false)]
+    [AllowEmptyString()]
+    [string]$DeploymentServiceAccountSid = '',
+
     [switch]$Force
   )
 
@@ -168,6 +199,9 @@ function DatabaseProvisioning {
       }
       if (-not (Get-Command -Name 'Invoke-DatabaseSqlNonQuery' -CommandType Function -ErrorAction SilentlyContinue)) {
         . (Join-Path $repositoryRoot 'src\ATAP.Utilities.DatabaseManagement.Powershell\private\DatabaseSqlCommand.Helpers.ps1')
+      }
+      if (-not (Test-Path -LiteralPath 'Function:\Invoke-DatabaseProvisioningDeploymentPrincipal')) {
+        . (Join-Path $PSScriptRoot 'Invoke-DatabaseProvisioningDeploymentPrincipal.ps1')
       }
     } catch {
       $errorMessage = "Failed to load required functions. Exception: $($_.Exception.Message)"
@@ -305,6 +339,13 @@ function DatabaseProvisioning {
     $GrantDatabaseOwner = Get-PVal -ParameterName 'GrantDatabaseOwner' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.GrantDatabaseOwner" -Settings $databasesCollection -DefaultValue $GrantDatabaseOwner -AsType ([bool]) -AllowMissing
     $GrantBulkAdmin = Get-PVal -ParameterName 'GrantBulkAdmin' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.GrantBulkAdmin" -Settings $databasesCollection -DefaultValue $GrantBulkAdmin -AsType ([bool]) -AllowMissing
     $ProvisionForFlyway = Get-PVal -ParameterName 'ProvisionForFlyway' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.ProvisionForFlyway" -Settings $databasesCollection -DefaultValue $ProvisionForFlyway -AsType ([bool]) -AllowMissing
+    $DeploymentPrincipalMode = [string](Get-PVal -ParameterName 'DeploymentPrincipalMode' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DeploymentPrincipalMode" -Settings $databasesCollection -DefaultValue $DeploymentPrincipalMode -AsType ([string]) -AllowMissing)
+    if ($DeploymentPrincipalMode -notin @('IfAccountExists', 'Required', 'Skip')) {
+      throw "DeploymentPrincipalMode '$DeploymentPrincipalMode' is not one of IfAccountExists, Required or Skip."
+    }
+    $DeploymentServiceAccountName = [string](Get-PVal -ParameterName 'DeploymentServiceAccountName' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DeploymentServiceAccountName" -Settings $databasesCollection -DefaultValue $DeploymentServiceAccountName -AsType ([string]) -AllowMissing)
+    if ([string]::IsNullOrWhiteSpace($DeploymentServiceAccountName)) { $DeploymentServiceAccountName = 'SvcBuildMaster' }
+    $DeploymentServiceAccountSid = [string](Get-PVal -ParameterName 'DeploymentServiceAccountSid' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DeploymentServiceAccountSid" -Settings $databasesCollection -DefaultValue $DeploymentServiceAccountSid -AsType ([string]) -AllowMissing)
 
 
     $errors = [System.Collections.Generic.List[string]]::new()
@@ -355,6 +396,7 @@ function DatabaseProvisioning {
       SqlInstance             = $serverForConnect
       CredentialsKey          = $CredentialsKey
       GrantDatabaseOwner      = $GrantDatabaseOwner
+      DeploymentPrincipal     = $null
       UsingExistingConnection = $usingExistingConnection
       UseIntegratedSecurity   = $useIntegratedSecurity
       ScriptsPlanned          = @()
@@ -444,108 +486,122 @@ ELSE
       throw
     }
 
-    # if $dbExists and $force, drop the database
-    if ($dbExists -and $Force) {
-      try {
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message ("Dropping existing database '{0}' on instance '{1}'" -f $DatabaseName, $serverForConnect) -Tag 'Validation', 'Warning'
-
-        $safeDbName = $DatabaseName -replace "'", "''"
-        $dropQuery = @"
-IF DB_ID(N'$safeDbName') IS NOT NULL
-BEGIN
-  ALTER DATABASE [$DatabaseName] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-  DROP DATABASE [$DatabaseName];
-END
-"@
-
-        [void](Invoke-DatabaseSqlNonQuery `
-            -SqlConnection $openSQLConnection `
-            -CommandText $dropQuery `
-            -CommandTimeout 0)
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Successfully dropped existing database '$DatabaseName' on '$serverForConnect'." -Tag 'Validation', 'Warning'
-      } catch {
-        $errorMessage = "Failed dropping existing database '$DatabaseName' on '$serverForConnect': $($_.Exception.Message)"
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-        $errors.Add($errorMessage) | Out-Null
-        throw
-      }
-    }
-
-    # Ensure a stale database file folder never reaches DropAndCreateDatabase.sql.
-    # SQL Server xp_create_subdir reports error 183 when the folder already exists.
-    if (Test-Path -LiteralPath $DatabasePath -PathType Container) {
-      if (-not $Force) {
-        $errorMessage = "Database folder '$DatabasePath' already exists. Use -Force to remove it before provisioning."
+    # Validate the database and log folders read-only here. Every destructive step (DROP, folder
+    # removal, folder creation, leftover-file removal) runs in PROCESS behind ShouldProcess, so
+    # -WhatIf and a declined -Confirm change nothing. Before 0.1.29 these ran in BEGIN outside
+    # ShouldProcess: -WhatIf -Force still dropped the database and deleted both folders.
+    $folderPlan = [System.Collections.Generic.List[hashtable]]::new()
+    $ownFileNames = @("$DatabaseName.mdf", "${DatabaseName}_log.ldf")
+    $foldersToCheck = @($DatabasePath)
+    if ($DatabaseLogPath -ine $DatabasePath) { $foldersToCheck += $DatabaseLogPath }
+    foreach ($folder in $foldersToCheck) {
+      $label = if ($folder -ieq $DatabasePath) { 'Database folder' } else { 'Database log folder' }
+      if (Test-Path -LiteralPath $folder -PathType Leaf) {
+        $errorMessage = "$label path '$folder' exists as a file, not a folder."
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
         $errors.Add($errorMessage) | Out-Null
         throw $errorMessage
       }
-
-      try {
-        Remove-Item -LiteralPath $DatabasePath -Recurse -Force -ErrorAction Stop
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Deleted existing database folder '$DatabasePath' because -Force is set." -Tag 'Validation', 'Warning'
-      } catch {
-        $errorMessage = "Failed to delete existing database folder '$DatabasePath': $($_.Exception.Message)"
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-        $errors.Add($errorMessage) | Out-Null
-        throw
-      }
-    }
-    elseif (Test-Path -LiteralPath $DatabasePath -PathType Leaf) {
-      $errorMessage = "Database path '$DatabasePath' exists as a file, not a folder."
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-      $errors.Add($errorMessage) | Out-Null
-      throw $errorMessage
-    }
-
-    try {
-      if (-not (Test-Path -LiteralPath $DatabasePath -PathType Container)) {
-        New-Item -ItemType Directory -Path $DatabasePath -Force -ErrorAction Stop | Out-Null
-        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Created database folder '$DatabasePath'."
-      }
-    } catch {
-      $errorMessage = "Failed to create database folder '$DatabasePath': $($_.Exception.Message)"
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
-      $errors.Add($errorMessage) | Out-Null
-      throw
-    }
-
-    if ($DatabaseLogPath -ine $DatabasePath) {
-      if (Test-Path -LiteralPath $DatabaseLogPath -PathType Container) {
-        if (-not $Force) { throw "Database log folder '$DatabaseLogPath' already exists. Use -Force to remove it before provisioning." }
-        Remove-Item -LiteralPath $DatabaseLogPath -Recurse -Force -ErrorAction Stop
-      }
-      New-Item -ItemType Directory -Path $DatabaseLogPath -Force -ErrorAction Stop | Out-Null
-    }
-
-    # Ensure any leftover files are deleted. The folder cleanup above should
-    # normally remove these; keep the file-level cleanup as a precise fallback.
-    $mdf = Join-Path -Path $DatabasePath -ChildPath ($DatabaseName + '.mdf')
-    $ldf = Join-Path -Path $DatabaseLogPath -ChildPath ($DatabaseName + '_log.ldf')
-    $filesToCheck = @($mdf, $ldf)
-    foreach ($file in $filesToCheck) {
-      if (Test-Path $file) {
-        try {
-          Remove-Item -Path $file -Force -ErrorAction Stop
-          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Deleted leftover database file '$file'." -Tag 'Validation', 'Warning'
-        } catch {
-          $errorMessage = "Failed to delete leftover database file '$file': $($_.Exception.Message)"
+      $exists = Test-Path -LiteralPath $folder -PathType Container
+      if ($exists) {
+        if (-not $Force) {
+          $errorMessage = "$label '$folder' already exists. Use -Force to remove it before provisioning."
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
           $errors.Add($errorMessage) | Out-Null
-          throw
+          throw $errorMessage
+        }
+        # -Force removes the folder recursively, so it must be this database's own folder.
+        if ([string]::IsNullOrEmpty([System.IO.Path]::GetDirectoryName($folder.TrimEnd('\', '/')))) {
+          $errorMessage = "$label '$folder' is a drive root; refusing to remove it even with -Force."
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+          $errors.Add($errorMessage) | Out-Null
+          throw $errorMessage
+        }
+        $foreignDatabaseFiles = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction Stop |
+            Where-Object { $_.Extension -in @('.mdf', '.ndf', '.ldf') -and $_.Name -notin $ownFileNames })
+        if ($foreignDatabaseFiles.Count -gt 0) {
+          $errorMessage = "$label '$folder' holds other database files ($((@($foreignDatabaseFiles | Select-Object -First 3 | ForEach-Object Name)) -join ', ')); refusing to remove it even with -Force. Use a per-database folder."
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+          $errors.Add($errorMessage) | Out-Null
+          throw $errorMessage
         }
       }
+      $folderPlan.Add(@{ Path = $folder; Label = $label; Exists = $exists })
     }
-
 
     # Stash script metadata for PROCESS block
     $PlannedScriptsMetadata = $plannedScripts
     $dbExists = $dbExists
     $ServerForConnect = $serverForConnect
     $ResolvedConnectionStringBuilder = $connectionStringBuilder
+    $preparationDone = $false
+    $preparationDeclined = $false
+    $result['PreparationSkipped'] = $false
   }
 
   process {
+
+    # Destructive preparation, once, each step behind ShouldProcess. If any step is skipped
+    # (-WhatIf or a declined -Confirm), no provisioning script runs: DropAndCreateDatabase.sql
+    # would otherwise drop the database and need the folders this step owns.
+    if (-not $preparationDone) {
+      $preparationDone = $true
+      if ($dbExists) {
+        if ($PSCmdlet.ShouldProcess("$ServerForConnect / $DatabaseName", 'Drop existing database (-Force)')) {
+          try {
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message ("Dropping existing database '{0}' on instance '{1}'" -f $DatabaseName, $ServerForConnect) -Tag 'Validation', 'Warning'
+            $safeDbName = $DatabaseName -replace "'", "''"
+            $quotedDbName = Format-DatabaseProvisioningSqlIdentifier -Identifier $DatabaseName
+            $dropQuery = @"
+IF DB_ID(N'$safeDbName') IS NOT NULL
+BEGIN
+  ALTER DATABASE $quotedDbName SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  DROP DATABASE $quotedDbName;
+END
+"@
+            [void](Invoke-DatabaseSqlNonQuery -SqlConnection $openSQLConnection -CommandText $dropQuery -CommandTimeout 0)
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Successfully dropped existing database '$DatabaseName' on '$ServerForConnect'." -Tag 'Validation', 'Warning'
+          } catch {
+            $errorMessage = "Failed dropping existing database '$DatabaseName' on '$ServerForConnect': $($_.Exception.Message)"
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+            $errors.Add($errorMessage) | Out-Null
+            throw
+          }
+        } else {
+          $preparationDeclined = $true
+        }
+      }
+      foreach ($folder in $folderPlan) {
+        if ($preparationDeclined) { break }
+        try {
+          if ($folder.Exists) {
+            if ($PSCmdlet.ShouldProcess($folder.Path, "Remove existing $($folder.Label.ToLowerInvariant()) recursively (-Force)")) {
+              Remove-Item -LiteralPath $folder.Path -Recurse -Force -ErrorAction Stop
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message "Deleted existing $($folder.Label.ToLowerInvariant()) '$($folder.Path)' because -Force is set." -Tag 'Validation', 'Warning'
+            } else {
+              $preparationDeclined = $true
+              break
+            }
+          }
+          if ($PSCmdlet.ShouldProcess($folder.Path, "Create $($folder.Label.ToLowerInvariant())")) {
+            New-Item -ItemType Directory -Path $folder.Path -Force -ErrorAction Stop | Out-Null
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Created $($folder.Label.ToLowerInvariant()) '$($folder.Path)'."
+          } else {
+            $preparationDeclined = $true
+          }
+        } catch {
+          $errorMessage = "Failed preparing $($folder.Label.ToLowerInvariant()) '$($folder.Path)': $($_.Exception.Message)"
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage -Tag 'Validation', 'Error'
+          $errors.Add($errorMessage) | Out-Null
+          throw
+        }
+      }
+      if ($preparationDeclined) {
+        $result['PreparationSkipped'] = $true
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'Preparation was skipped by ShouldProcess; no provisioning script will run.'
+      }
+    }
+    if ($preparationDeclined) { return }
 
     foreach ($meta in $PlannedScriptsMetadata) {
       $scriptPath = $meta.FullPath
@@ -608,6 +664,32 @@ END
   }
 
   end {
+    # Re-grant the BuildMaster deployment principal on the recreated database. Recreating the
+    # database removed its database user, and CreateLoginAndUser.sql grants only the
+    # connection's own login. Runs only after every provisioning script succeeded.
+    if ($errors.Count -eq 0 -and $scriptsRun.Count -eq $PlannedScriptsMetadata.Count) {
+      try {
+        $encryptText = [string]$ResolvedConnectionStringBuilder.Encrypt
+        $principalEncrypt = if ($encryptText -ieq 'Strict') { 'Strict' } elseif ($encryptText -in @('True', 'Mandatory')) { 'Mandatory' } else { 'Optional' }
+        $principalParameters = @{
+          SqlConnection          = $openSQLConnection
+          DatabaseName           = $DatabaseName
+          Mode                   = $DeploymentPrincipalMode
+          ServiceAccountName     = $DeploymentServiceAccountName
+          ExpectedAccountSid     = $DeploymentServiceAccountSid
+          Encrypt                = $principalEncrypt
+          TrustServerCertificate = [bool]$ResolvedConnectionStringBuilder.TrustServerCertificate
+          WhatIf                 = [bool]$WhatIfPreference
+          Confirm                = $false
+        }
+        $result.DeploymentPrincipal = Invoke-DatabaseProvisioningDeploymentPrincipal @principalParameters
+      } catch {
+        $errorMessage = "Failure granting the deployment principal. Exception: $($_.Exception.Message)"
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errorMessage
+        $errors.Add($errorMessage) | Out-Null
+      }
+    }
+
     $result.ScriptsExecuted = $scriptsRun.ToArray()
     $result.Errors = $errors.ToArray()
     $result.Success = ($errors.Count -eq 0)

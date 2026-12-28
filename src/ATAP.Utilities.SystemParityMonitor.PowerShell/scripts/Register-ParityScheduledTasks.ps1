@@ -17,6 +17,11 @@
   must authenticate to a peer SMB share. That Windows logon credential is solely for task
   registration and peer SMB access; it is not a vault credential.
 
+  Registered actions load PowerShell profiles (no -NoProfile; operator decision 2026-11-15)
+  and pass -RequireProfileSettings, so a run fails visibly when the profile did not load
+  $global:settings. The live hosts use the broker's version-independent dispatchers
+  (BuildTooling.ProGet Register-ATAPParityScheduledTasks), which do the same.
+
 .NOTES
   Dual-purpose script guard: registration only fires under `pwsh -File`; dot-sourcing
   or module import defines the function without side effects (module-loading standard).
@@ -211,6 +216,8 @@ function Read-ParityPackageManagerProfilesRegistrationConfiguration {
     [string] $Path
   )
 
+  . (Join-Path $PSScriptRoot 'ParityScheduledTask.Common.ps1')
+
   try {
     $configuration = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
   } catch {
@@ -241,10 +248,17 @@ function Read-ParityPackageManagerProfilesRegistrationConfiguration {
     $minimumCounts[$property.Name] = $property.Value
   }
   Assert-ParityExpectedSurfaceMinimumCounts -MinimumCounts $minimumCounts
+  $mappings = @()
+  if ($configuration.PSObject.Properties['PackageManagerIdentityMappings']) {
+    if ($configuration.PackageManagerIdentityMappings -isnot [array]) { throw 'PackageManagerIdentityMappings must be an array when present.' }
+    $mappings = @($configuration.PackageManagerIdentityMappings)
+    Assert-ParityPackageManagerIdentityMappings -Mappings $mappings
+  }
   return [pscustomobject]@{
     SchemaVersion = 1
     Profiles = $profiles
     ExpectedSurfaceMinimumCounts = $minimumCounts
+    PackageManagerIdentityMappings = $mappings
   }
 }
 
@@ -258,14 +272,22 @@ function Write-ParityPackageManagerProfilesConfiguration {
     [object[]] $Profiles = @(),
 
     [Parameter(Mandatory = $true)]
-    [hashtable] $ExpectedSurfaceMinimumCounts
+    [hashtable] $ExpectedSurfaceMinimumCounts,
+
+    [AllowEmptyCollection()]
+    [object[]] $PackageManagerIdentityMappings = @(),
+
+    [switch] $PreserveExisting
   )
+
+  . (Join-Path $PSScriptRoot 'ParityScheduledTask.Common.ps1')
 
   if (-not [IO.Path]::IsPathFullyQualified($Path)) {
     throw "Package-manager profile configuration path '$Path' must be fully qualified."
   }
   Assert-ParityPackageManagerProfiles -Profiles $Profiles
   Assert-ParityExpectedSurfaceMinimumCounts -MinimumCounts $ExpectedSurfaceMinimumCounts
+  Assert-ParityPackageManagerIdentityMappings -Mappings $PackageManagerIdentityMappings
   $orderedMinimumCounts = [ordered]@{}
   foreach ($category in @($ExpectedSurfaceMinimumCounts.Keys | Sort-Object)) {
     $orderedMinimumCounts[[string]$category] = [int]$ExpectedSurfaceMinimumCounts[$category]
@@ -276,11 +298,24 @@ function Write-ParityPackageManagerProfilesConfiguration {
   $temporaryPath = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
   $backupPath = "$Path.$([guid]::NewGuid().ToString('N')).bak"
   try {
-    [ordered]@{
-      SchemaVersion = 1
-      Profiles = @($Profiles)
-      ExpectedSurfaceMinimumCounts = $orderedMinimumCounts
-    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temporaryPath -Encoding utf8 -ErrorAction Stop
+    $json = if ($PreserveExisting) {
+      $null = Read-ParityPackageManagerProfilesRegistrationConfiguration -Path $Path
+      $existing = [System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($Path))
+      $mappingJson = ConvertTo-Json -InputObject @($PackageManagerIdentityMappings) -Depth 8 -ErrorAction Stop
+      $existing['PackageManagerIdentityMappings'] = [System.Text.Json.Nodes.JsonNode]::Parse($mappingJson)
+      $options = [System.Text.Json.JsonSerializerOptions]::new()
+      $options.WriteIndented = $true
+      $options.MaxDepth = 100
+      $existing.ToJsonString($options)
+    } else {
+      [ordered]@{
+        SchemaVersion = 1
+        Profiles = @($Profiles)
+        ExpectedSurfaceMinimumCounts = $orderedMinimumCounts
+        PackageManagerIdentityMappings = @($PackageManagerIdentityMappings)
+      } | ConvertTo-Json -Depth 8 -ErrorAction Stop
+    }
+    $json | Set-Content -LiteralPath $temporaryPath -Encoding utf8 -ErrorAction Stop
 
     $null = Read-ParityPackageManagerProfilesRegistrationConfiguration -Path $temporaryPath
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
@@ -332,9 +367,14 @@ function Register-ParityScheduledTasks {
     [AllowEmptyCollection()]
     [object[]] $PackageManagerProfiles,
 
+    [AllowEmptyCollection()]
+    [object[]] $PackageManagerIdentityMappings,
+
     [hashtable] $ExpectedSurfaceMinimumCounts,
 
     [string] $PackageManagerProfilesPath,
+
+    [switch] $ConfigurationOnly,
 
     [object] $SharedDotNetToolPolicy,
 
@@ -359,12 +399,15 @@ function Register-ParityScheduledTasks {
   )
 
   begin {
+    . (Join-Path $PSScriptRoot 'ParityScheduledTask.Common.ps1')
     $fn = 'Register-ParityScheduledTasks'
     $mn = 'ATAP.Utilities.SystemParityMonitor.PowerShell'
     $scriptRoot = $PSScriptRoot
+    if (-not $ConfigurationOnly) {
     $pwshPath = (Get-Command -Name 'pwsh' -CommandType Application -ErrorAction Stop).Source
     $packageManagerProfilesWereBound = $PSBoundParameters.ContainsKey('PackageManagerProfiles')
     $minimumCountsWereBound = $PSBoundParameters.ContainsKey('ExpectedSurfaceMinimumCounts')
+    $identityMappingsWereBound = $PSBoundParameters.ContainsKey('PackageManagerIdentityMappings')
     $sharedDotNetToolPolicyWasBound = $PSBoundParameters.ContainsKey('SharedDotNetToolPolicy')
     $defaultMinimumCounts = @{
       OS = 1
@@ -409,6 +452,9 @@ function Register-ParityScheduledTasks {
     }
 
     $configurationWasBound = $packageManagerProfilesWereBound -or $minimumCountsWereBound
+    if ($identityMappingsWereBound -and -not $configurationWasBound) {
+      throw 'PackageManagerIdentityMappings requires profiles or expected minimum counts for validated materialization.'
+    }
     if ($configurationWasBound) {
       if (-not $packageManagerProfilesWereBound) {
         $PackageManagerProfiles = @()
@@ -422,6 +468,11 @@ function Register-ParityScheduledTasks {
       if (-not [IO.Path]::IsPathFullyQualified($PackageManagerProfilesPath)) {
         throw "PackageManagerProfilesPath '$PackageManagerProfilesPath' must be fully qualified."
       }
+      if (-not $identityMappingsWereBound -and (Test-Path -LiteralPath $PackageManagerProfilesPath -PathType Leaf)) {
+        $existingConfiguration = Read-ParityPackageManagerProfilesRegistrationConfiguration -Path $PackageManagerProfilesPath
+        $PackageManagerIdentityMappings = @($existingConfiguration.PackageManagerIdentityMappings)
+      }
+      Assert-ParityPackageManagerIdentityMappings -Mappings @($PackageManagerIdentityMappings | Where-Object { $null -ne $_ })
       Assert-ParityPackageManagerProfiles -Profiles $PackageManagerProfiles
       Assert-ParityExpectedSurfaceMinimumCounts -MinimumCounts $ExpectedSurfaceMinimumCounts
     } elseif (-not [string]::IsNullOrWhiteSpace($PackageManagerProfilesPath)) {
@@ -465,16 +516,30 @@ function Register-ParityScheduledTasks {
         'Highest'
       }
     }
+    }
   }
-
   process {
+    if ($ConfigurationOnly) {
+      if (-not $PSBoundParameters.ContainsKey('PackageManagerProfilesPath') -or [string]::IsNullOrWhiteSpace($PackageManagerProfilesPath)) { throw 'ConfigurationOnly requires an explicit PackageManagerProfilesPath.' }
+      if (-not [IO.Path]::IsPathFullyQualified($PackageManagerProfilesPath)) { throw 'PackageManagerProfilesPath must be fully qualified.' }
+      if (-not $PSBoundParameters.ContainsKey('PackageManagerIdentityMappings')) { throw 'ConfigurationOnly requires explicit PackageManagerIdentityMappings.' }
+      $allowed = @('ConfigurationOnly', 'PackageManagerProfilesPath', 'PackageManagerIdentityMappings', 'WhatIf', 'Confirm', 'ErrorAction', 'WarningAction', 'InformationAction', 'Verbose', 'Debug', 'ErrorVariable', 'WarningVariable', 'InformationVariable', 'OutVariable', 'OutBuffer', 'PipelineVariable')
+      foreach ($key in $PSBoundParameters.Keys) { if ($key -notin $allowed) { throw "Parameter '$key' is not supported with ConfigurationOnly." } }
+      Assert-ParityPackageManagerIdentityMappings -Mappings $PackageManagerIdentityMappings
+      $existingConfiguration = Read-ParityPackageManagerProfilesRegistrationConfiguration -Path $PackageManagerProfilesPath
+      if ($PSCmdlet.ShouldProcess($PackageManagerProfilesPath, 'Update package-manager identity mappings')) {
+        Write-ParityPackageManagerProfilesConfiguration -Path $PackageManagerProfilesPath -Profiles $existingConfiguration.Profiles -ExpectedSurfaceMinimumCounts $existingConfiguration.ExpectedSurfaceMinimumCounts -PackageManagerIdentityMappings $PackageManagerIdentityMappings -PreserveExisting
+      }
+      return
+    }
     $auditArguments = "-StatePath `"$StatePath`" -HostName `"$HostName`""
     if ($configurationWasBound) {
       if ($PSCmdlet.ShouldProcess($PackageManagerProfilesPath, 'Write package-manager profile configuration')) {
         Write-ParityPackageManagerProfilesConfiguration `
           -Path $PackageManagerProfilesPath `
           -Profiles $PackageManagerProfiles `
-          -ExpectedSurfaceMinimumCounts $ExpectedSurfaceMinimumCounts
+          -ExpectedSurfaceMinimumCounts $ExpectedSurfaceMinimumCounts `
+          -PackageManagerIdentityMappings @($PackageManagerIdentityMappings | Where-Object { $null -ne $_ })
       }
       $auditArguments += " -PackageManagerProfilesPath `"$PackageManagerProfilesPath`""
     }
@@ -523,9 +588,14 @@ function Register-ParityScheduledTasks {
       # ScheduledTasks module. Credential-backed S4U registration uses Task Scheduler
       # COM exclusively, so do not resolve any ScheduledTasks cmdlet on that path.
       $usesComS4URegistration = $LogonType -eq 'S4U' -and $null -ne $Credential
+      # PowerShell profiles load (no -NoProfile), by operator decision 2026-11-15 ("I would
+      # rather not start any tasks without the profile"). -RequireProfileSettings makes the run
+      # fail visibly if the profile did not populate $global:settings. One string serves both
+      # registration paths so they cannot drift apart.
+      $actionArguments = "-NonInteractive -ExecutionPolicy Bypass -File `"$scriptPath`" $($definition.Arguments) -RequireProfileSettings"
       if (-not $usesComS4URegistration) {
         $action = New-ScheduledTaskAction -Execute $pwshPath `
-          -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$scriptPath`" $($definition.Arguments)"
+          -Argument $actionArguments
         $trigger = New-ParityScheduledTaskTrigger -Cadence $Cadence -At $definition.At -BiWeeklyDaysOfWeek $BiWeeklyDaysOfWeek
         $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
           -AllowStartIfOnBatteries `
@@ -538,7 +608,7 @@ function Register-ParityScheduledTasks {
         if ($usesComS4URegistration) {
           Register-ParityScheduledTaskS4U `
             -TaskName $definition.TaskName -TaskPath $TaskPath -PwshPath $pwshPath `
-            -Arguments "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$scriptPath`" $($definition.Arguments)" `
+            -Arguments $actionArguments `
             -Cadence $Cadence -At $definition.At -BiWeeklyDaysOfWeek $BiWeeklyDaysOfWeek `
             -UserId $UserId -Credential $Credential -RunLevel $RunLevel
         } elseif ($Credential) {

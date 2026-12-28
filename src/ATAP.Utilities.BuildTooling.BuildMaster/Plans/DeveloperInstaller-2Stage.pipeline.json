@@ -1,0 +1,52 @@
+{
+  "Name": "DeveloperInstaller-2Stage",
+  "Description": "Prepare the Developer Installer on UTAT022. Advance this same build to Sign only after separate full elevated test verification.",
+  "Stages": [
+    {
+      "Name": "Prepare",
+      "Description": "Compile and run service-compatible tests. Freeze the unsigned payload and compiled test inventory.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-2Stage.otter",
+          "EnvironmentName": "Experimental",
+          "ServerNames": [ "localhost" ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": { "Issues": { "Statuses": [] } },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Sign",
+      "Description": "Recheck the prepared build and full elevated suite, then sign and package. Publication is separate.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-2Stage.otter",
+          "EnvironmentName": "Experimental",
+          "ServerNames": [ "localhost" ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": { "Issues": { "Statuses": [] } },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    }
+  ],
+  "TemplateVariables": [],
+  "EventListeners": []
+}

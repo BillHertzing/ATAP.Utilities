@@ -112,7 +112,6 @@ computerManagementDSC
 microsoft.powershell.secretmanagement
 microsoft.powershell.secretstore
 nuget
-PlatyPS
 powershell-yaml
 PSDepend
 PSDscResources

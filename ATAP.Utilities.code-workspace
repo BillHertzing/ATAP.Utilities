@@ -273,10 +273,6 @@
       "path": "./src/ATAP.Utilities.Neo4j.Powershell"
     },
     {
-      "name": "ATAP.Utilities.ORMLite.Models",
-      "path": "./src/ATAP.Utilities.ORMLite.Models"
-    },
-    {
       "name": "ATAP.Utilities.Persistence",
       "path": "./src/ATAP.Utilities.Persistence"
     },

@@ -20,6 +20,7 @@ BeforeDiscovery {
   $script:csprojFiles = @(Get-ChildItem -Path $script:srcRoot -Recurse -Filter *.csproj -File |
       Where-Object {
         $_.FullName -notmatch '\\(bin|obj|_generated)\\' -and
+        $_.FullName -notmatch '\\tests\\fixtures\\' -and
         -not $_.FullName.StartsWith($script:openHardwareMonitorRoot, [StringComparison]::OrdinalIgnoreCase)
       } |
       Sort-Object FullName)
@@ -70,8 +71,9 @@ BeforeAll {
 
 Describe 'Task 15.180.e E07 repository project inventory' -Tag 'RepoHealth', 'Integration', '5Tier' {
   It 'discovers production source projects without OpenHardwareMonitorLib' {
+    # Test fixture projects (for example BuildTooling's ApplicationClassification fixtures) are not production source.
     $inventory = @(Get-ChildItem -Path (Join-Path $script:repoRoot 'src') -Recurse -Filter *.csproj -File |
-        Where-Object { $_.FullName -notmatch '\\(bin|obj|_generated)\\' })
+        Where-Object { $_.FullName -notmatch '\\(bin|obj|_generated)\\' -and $_.FullName -notmatch '\\tests\\fixtures\\' })
     $inventory.Count | Should -BeGreaterThan 0
     @($inventory | Where-Object {
         $_.FullName -match '(^|[\\/])OpenHardwareMonitorLib([\\/]|$)'

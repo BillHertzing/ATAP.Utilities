@@ -183,6 +183,7 @@ function New-DatabasePreMigrationSnapshot {
           -Path $BackupPath `
           -FilePath $bakFileName `
           -Type Full `
+          -CopyOnly `
           -Verify `
           -EnableException `
           -ErrorAction Stop

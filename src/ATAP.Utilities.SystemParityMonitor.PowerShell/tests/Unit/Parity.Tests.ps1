@@ -28,6 +28,9 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
 
     # Audit collectors see deterministic local surfaces, never the workstation.
     $moduleName = 'ATAP.Utilities.SystemParityMonitor.PowerShell'
+    Mock Get-WinGetParitySurfaces -ModuleName $moduleName {
+      [pscustomobject]@{ Category = 'PackageManagerStatus'; Item = 'Machine/WinGet'; Value = '<not-installed>'; Source = 'Fixture only' }
+    }
     Mock Get-Command -ModuleName $moduleName { $null } -ParameterFilter { $Name -eq 'Write-PSFMessage' }
     Mock Get-Command -ModuleName $moduleName { [pscustomobject]@{ Name = 'Get-SmbShare' } } -ParameterFilter { $Name -eq 'Get-SmbShare' }
     Mock Get-CimInstance -ModuleName $moduleName {
@@ -51,6 +54,152 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
 
   # Each test has a unique GUID directory under the run's evidence TEMP root.
   # Retain these fixtures with the test results; evidence retention owns cleanup.
+
+  It 'compares explicitly mapped package identities both ways while retaining real drift and raw items' {
+    $leftSnapshotPath = Join-Path $leftState 'left.json'
+    $rightSnapshotPath = Join-Path $rightState 'right.json'
+    $mapping = @(
+      @{ HostName='utat022'; Identity='UTAT022\whertzing'; Manager='pip'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat01'; Identity='UTAT01\whertzing'; Manager='pip'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat022'; Identity='UTAT022\whertzing'; Manager='NuGet'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat01'; Identity='UTAT01\whertzing'; Manager='NuGet'; ComparisonIdentity='ATAP\Developer' }
+    )
+    foreach ($fixture in @(
+        @{ Path=$leftSnapshotPath; Identity='UTAT022\whertzing'; Version='1.0'; Npm='user-package' },
+        @{ Path=$rightSnapshotPath; Identity='UTAT01\whertzing'; Version='2.0'; Npm='machine-package' }
+      )) {
+      $id = $fixture.Identity
+      $snapshot = @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+        @{ Category='PackageManager'; Item="$id/pip/pyyaml"; Value='6.0.3'; Source="pip path for $id" },
+        @{ Category='PackageManager'; Item="$id/NuGet/microsoft-dataapibuilder"; Value='2.0.9'; Source="tool path for $id" },
+        @{ Category='PackageManager'; Item="$id/pip/different"; Value=$fixture.Version; Source="pip path for $id" },
+        @{ Category='PackageManager'; Item="$id/npm/$($fixture.Npm)"; Value='1.0'; Source="npm path for $id" },
+        @{ Category='PackageManagerStatus'; Item="$id/pip"; Value='Available;PackageCount=2'; Source='python' },
+        @{ Category='PackageManagerStatus'; Item="$id/NuGet"; Value='Available;PackageCount=1'; Source='dotnet' },
+        @{ Category='PackageManagerStatus'; Item="$id/npm"; Value='Available;PackageCount=1'; Source='npm' }
+      ) }
+      $snapshot | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $fixture.Path -Encoding utf8
+    }
+    foreach ($reverse in @($false, $true)) {
+      $args = if (-not $reverse) {
+        @{ LeftStatePath=$leftState; RightStatePath=$rightState; LeftHostName='utat022'; RightHostName='utat01'; LeftSnapshotPath=$leftSnapshotPath; RightSnapshotPath=$rightSnapshotPath }
+      } else {
+        @{ LeftStatePath=$rightState; RightStatePath=$leftState; LeftHostName='utat01'; RightHostName='utat022'; LeftSnapshotPath=$rightSnapshotPath; RightSnapshotPath=$leftSnapshotPath }
+      }
+      $comparison = Compare-ParityAudits @args -PackageManagerIdentityMappings $mapping -ExpectedSurfaceMinimumCounts @{ PackageManager=1 } -ReportPath (Join-Path $testRoot "report-$reverse.md")
+      @($comparison.Differences | Where-Object { $_.Item -match 'pyyaml|microsoft-dataapibuilder|/pip$|/NuGet$' }) | Should -HaveCount 0
+      $difference = @($comparison.Differences | Where-Object Item -eq 'ATAP\Developer/pip/different')
+      $difference | Should -HaveCount 1
+      @($difference[0].LeftValue, $difference[0].RightValue | Sort-Object) | Should -Be @('1.0','2.0')
+      $difference[0].LeftOriginalItem | Should -Match '^UTAT0(1|22)\\whertzing/pip/different$'
+      @($comparison.Differences | Where-Object { $_.Item -match '/npm' }) | Should -HaveCount 4
+    }
+    (Get-Content -LiteralPath $leftSnapshotPath -Raw) | Should -Match 'UTAT022\\\\whertzing'
+  }
+
+  It 'keeps a package present on only one mapped host as drift in both directions' -Tag 'U2020X' {
+    $utat022SnapshotPath = Join-Path $leftState 'one-host-package.json'
+    $utat01SnapshotPath = Join-Path $rightState 'one-host-package.json'
+    $mapping = @(
+      @{ HostName='utat022'; Identity='UTAT022\whertzing'; Manager='pip'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat01'; Identity='UTAT01\whertzing'; Manager='pip'; ComparisonIdentity='ATAP\Developer' }
+    )
+    @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+      @{ Category='PackageManager'; Item='UTAT022\whertzing/pip/shared'; Value='1.0'; Source='pip path for utat022' },
+      @{ Category='PackageManager'; Item='UTAT022\whertzing/pip/only-on-utat022'; Value='3.0'; Source='pip path for utat022' }
+    ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $utat022SnapshotPath -Encoding utf8
+    @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+      @{ Category='PackageManager'; Item='UTAT01\whertzing/pip/shared'; Value='1.0'; Source='pip path for utat01' }
+    ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $utat01SnapshotPath -Encoding utf8
+
+    foreach ($reverse in @($false, $true)) {
+      $compareArguments = if (-not $reverse) {
+        @{ LeftStatePath=$leftState; RightStatePath=$rightState; LeftHostName='utat022'; RightHostName='utat01'; LeftSnapshotPath=$utat022SnapshotPath; RightSnapshotPath=$utat01SnapshotPath }
+      } else {
+        @{ LeftStatePath=$rightState; RightStatePath=$leftState; LeftHostName='utat01'; RightHostName='utat022'; LeftSnapshotPath=$utat01SnapshotPath; RightSnapshotPath=$utat022SnapshotPath }
+      }
+      $comparison = Compare-ParityAudits @compareArguments -PackageManagerIdentityMappings $mapping -ExpectedSurfaceMinimumCounts @{ PackageManager=1 } -ReportPath (Join-Path $testRoot "one-host-package-$reverse.md")
+
+      @($comparison.Differences | Where-Object Item -Match 'whertzing') | Should -HaveCount 0
+      @($comparison.Differences | Where-Object Item -EQ 'ATAP\Developer/pip/shared') | Should -HaveCount 0
+      $difference = @($comparison.Differences | Where-Object Item -EQ 'ATAP\Developer/pip/only-on-utat022')
+      $difference | Should -HaveCount 1
+      $difference[0].Classification | Should -Be 'UndeclaredDrift'
+      if (-not $reverse) {
+        $difference[0].LeftValue | Should -Be '3.0'
+        $difference[0].RightValue | Should -Be '<missing>'
+        $difference[0].LeftOriginalItem | Should -Be 'UTAT022\whertzing/pip/only-on-utat022'
+        $difference[0].RightOriginalItem | Should -BeNullOrEmpty
+      } else {
+        $difference[0].LeftValue | Should -Be '<missing>'
+        $difference[0].RightValue | Should -Be '3.0'
+        $difference[0].LeftOriginalItem | Should -BeNullOrEmpty
+        $difference[0].RightOriginalItem | Should -Be 'UTAT022\whertzing/pip/only-on-utat022'
+      }
+    }
+  }
+
+  It 'keeps a failed manager status on one mapped host as drift in both directions' -Tag 'U2020X' {
+    $utat022SnapshotPath = Join-Path $leftState 'one-host-status.json'
+    $utat01SnapshotPath = Join-Path $rightState 'one-host-status.json'
+    $mapping = @(
+      @{ HostName='utat022'; Identity='UTAT022\whertzing'; Manager='pip'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat01'; Identity='UTAT01\whertzing'; Manager='pip'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat022'; Identity='UTAT022\whertzing'; Manager='NuGet'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat01'; Identity='UTAT01\whertzing'; Manager='NuGet'; ComparisonIdentity='ATAP\Developer' }
+    )
+    @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+      @{ Category='PackageManager'; Item='UTAT022\whertzing/NuGet/shared'; Value='1.0'; Source='tool path for utat022' },
+      @{ Category='PackageManagerStatus'; Item='UTAT022\whertzing/NuGet'; Value='Available;PackageCount=1'; Source='dotnet' },
+      @{ Category='PackageManagerStatus'; Item='UTAT022\whertzing/pip'; Value='Available;PackageCount=0'; Source='python' }
+    ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $utat022SnapshotPath -Encoding utf8
+    @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+      @{ Category='PackageManager'; Item='UTAT01\whertzing/NuGet/shared'; Value='1.0'; Source='tool path for utat01' },
+      @{ Category='PackageManagerStatus'; Item='UTAT01\whertzing/NuGet'; Value='Available;PackageCount=1'; Source='dotnet' },
+      @{ Category='PackageManagerStatus'; Item='UTAT01\whertzing/pip'; Value='<not-installed>'; Source='Get-Command' }
+    ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $utat01SnapshotPath -Encoding utf8
+
+    foreach ($reverse in @($false, $true)) {
+      $compareArguments = if (-not $reverse) {
+        @{ LeftStatePath=$leftState; RightStatePath=$rightState; LeftHostName='utat022'; RightHostName='utat01'; LeftSnapshotPath=$utat022SnapshotPath; RightSnapshotPath=$utat01SnapshotPath }
+      } else {
+        @{ LeftStatePath=$rightState; RightStatePath=$leftState; LeftHostName='utat01'; RightHostName='utat022'; LeftSnapshotPath=$utat01SnapshotPath; RightSnapshotPath=$utat022SnapshotPath }
+      }
+      $comparison = Compare-ParityAudits @compareArguments -PackageManagerIdentityMappings $mapping -ExpectedSurfaceMinimumCounts @{ PackageManager=1 } -ReportPath (Join-Path $testRoot "one-host-status-$reverse.md")
+
+      @($comparison.Differences | Where-Object Item -Match 'whertzing') | Should -HaveCount 0
+      @($comparison.Differences | Where-Object Item -EQ 'ATAP\Developer/NuGet') | Should -HaveCount 0
+      $difference = @($comparison.Differences | Where-Object { $_.Category -eq 'PackageManagerStatus' -and $_.Item -eq 'ATAP\Developer/pip' })
+      $difference | Should -HaveCount 1
+      $difference[0].Classification | Should -Be 'UndeclaredDrift'
+      if (-not $reverse) {
+        $difference[0].LeftValue | Should -Be 'Available;PackageCount=0'
+        $difference[0].RightValue | Should -Be '<not-installed>'
+        $difference[0].RightOriginalItem | Should -Be 'UTAT01\whertzing/pip'
+      } else {
+        $difference[0].LeftValue | Should -Be '<not-installed>'
+        $difference[0].RightValue | Should -Be 'Available;PackageCount=0'
+        $difference[0].LeftOriginalItem | Should -Be 'UTAT01\whertzing/pip'
+      }
+    }
+  }
+
+  It 'rejects identity mappings that collapse distinct same-host surfaces' {
+    $leftSnapshotPath = Join-Path $leftState 'collision-left.json'
+    $rightSnapshotPath = Join-Path $rightState 'collision-right.json'
+    @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+      @{ Category='PackageManager'; Item='host\one/pip/example'; Value='1'; Source='one' },
+      @{ Category='PackageManager'; Item='host\two/pip/example'; Value='2'; Source='two' }
+    ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $leftSnapshotPath -Encoding utf8
+    @{ CapturedAtUtc=[DateTime]::UtcNow.ToString('o'); Surfaces=@(
+      @{ Category='PackageManager'; Item='other/pip/example'; Value='1'; Source='other' }
+    ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rightSnapshotPath -Encoding utf8
+    $mapping = @(
+      @{ HostName='utat022'; Identity='host\one'; Manager='pip'; ComparisonIdentity='ATAP\Developer' },
+      @{ HostName='utat022'; Identity='host\two'; Manager='pip'; ComparisonIdentity='ATAP\Developer' }
+    )
+    { Compare-ParityAudits -LeftStatePath $leftState -RightStatePath $rightState -LeftHostName 'utat022' -RightHostName 'utat01' -LeftSnapshotPath $leftSnapshotPath -RightSnapshotPath $rightSnapshotPath -PackageManagerIdentityMappings $mapping -ExpectedSurfaceMinimumCounts @{ PackageManager=1 } -ReportPath (Join-Path $testRoot 'collision.md') } | Should -Throw '*duplicate profile*'
+  }
 
   It 'keeps a single preloaded fixture identity without importing source again' {
     Mock Import-Module { throw 'Source import must not replace a preloaded fixture.' }
@@ -170,7 +319,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
       $surfaces = @(Get-PackageManagerParitySurfaces -HostName 'utat022' -PackageManagerProfiles $profiles)
 
       @($surfaces | Where-Object Category -eq 'PackageManager') | Should -HaveCount 6
-      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 4
+      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 5
       @($surfaces | Where-Object Item -eq 'ATAP\Developer/pip/requests') | Should -HaveCount 1
       @($surfaces | Where-Object Item -eq 'ATAP\Developer/npm/requests') | Should -HaveCount 1
       @($surfaces | Where-Object Item -eq 'ATAP\Developer/NuGet/dotnet-ef') | Should -HaveCount 1
@@ -202,7 +351,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell module' -Tag 'Unit', 'Pa
       $surfaces = @(Get-PackageManagerParitySurfaces -HostName 'utat022')
 
       @($surfaces | Where-Object Value -eq '<profile-paths-not-configured>') | Should -HaveCount 3
-      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 4
+      @($surfaces | Where-Object Category -eq 'PackageManagerStatus') | Should -HaveCount 5
       Should -Invoke -CommandName Get-Command -ParameterFilter {
         $Name -in @('python', 'npm', 'dotnet')
       } -Times 0
@@ -748,6 +897,13 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell scheduled task scripts' 
   }
 
   BeforeEach {
+    # Registration writes its configuration below StatePath whenever profile settings supply it,
+    # so every case owns a state root under the run's TEMP and never names the live root.
+    $script:fixtureStatePath = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) ('ATAP-ParityRegistration-' + [guid]::NewGuid().ToString('N') + '\ParityState')))
+    if ($script:fixtureStatePath.StartsWith('C:\ProgramData\ATAP\ParityState', [StringComparison]::OrdinalIgnoreCase)) {
+      throw "Refusing a Parity registration fixture inside the live state root: $script:fixtureStatePath"
+    }
+    New-Item -ItemType Directory -Path $script:fixtureStatePath -Force | Out-Null
     $script:scheduledTaskRegistrations = @()
     $script:s4uRegistrations = @()
     Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Write-PSFMessage' }
@@ -793,7 +949,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell scheduled task scripts' 
   It 'Register-ParityScheduledTasks creates only the local audit task for AuditOnly' {
     Register-ParityScheduledTasks `
       -TaskSet AuditOnly `
-      -StatePath 'C:\ProgramData\ATAP\ParityState' `
+      -StatePath $script:fixtureStatePath `
       -HostName 'utat01' `
       -TaskPath '\ATAP-Test\' `
       -UserId 'UTAT01\SvcParityAudit' `
@@ -818,7 +974,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell scheduled task scripts' 
       -TaskSet AuditAndCompare `
       -Cadence BiWeekly `
       -BiWeeklyDaysOfWeek Wednesday `
-      -StatePath 'C:\ProgramData\ATAP\ParityState' `
+      -StatePath $script:fixtureStatePath `
       -RightStatePath '\\utat01\ParityState' `
       -HostName 'utat022' `
       -RightHostName 'utat01' `
@@ -858,7 +1014,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell scheduled task scripts' 
 
     Register-ParityScheduledTasks `
       -TaskSet AuditAndCompare `
-      -StatePath 'C:\ProgramData\ATAP\ParityState' `
+      -StatePath $script:fixtureStatePath `
       -RightStatePath '\\utat01\ParityState' `
       -HostName 'utat022' `
       -RightHostName 'utat01' `
@@ -887,7 +1043,7 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell scheduled task scripts' 
 
     Register-ParityScheduledTasks `
       -TaskSet AuditOnly `
-      -StatePath 'C:\ProgramData\ATAP\ParityState' `
+      -StatePath $script:fixtureStatePath `
       -HostName 'utat01' `
       -TaskPath '\ATAP-Test\' `
       -LogonType S4U `
@@ -903,6 +1059,77 @@ Describe 'ATAP.Utilities.SystemParityMonitor.PowerShell scheduled task scripts' 
     $registration.Credential.GetNetworkCredential().Password | Should -Be 'not-a-real-password'
     $registration.RunLevel | Should -Be 'Limited'
     $registration.Arguments | Should -Match 'Invoke-ParityScheduledAuditTask\.ps1'
+  }
+
+  It 'every registration fixture in this file passes the owned state root explicitly' {
+    $parseErrors = $null
+    $tokens = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref] $tokens, [ref] $parseErrors)
+    $parseErrors | Should -BeNullOrEmpty
+    $calls = @($ast.FindAll({
+          param($node)
+          $node -is [System.Management.Automation.Language.CommandAst] -and
+          $node.GetCommandName() -eq 'Register-ParityScheduledTasks'
+        }, $true))
+
+    $calls.Count | Should -BeGreaterThan 0
+    foreach ($call in $calls) {
+      $elements = @($call.CommandElements)
+      $stateIndex = @(0..($elements.Count - 1) | Where-Object {
+          $elements[$_] -is [System.Management.Automation.Language.CommandParameterAst] -and
+          $elements[$_].ParameterName -eq 'StatePath'
+        })
+      $stateIndex | Should -HaveCount 1 -Because "line $($call.Extent.StartLineNumber) must not fall back to the live default"
+      $elements[$stateIndex[0] + 1].Extent.Text |
+        Should -BeExactly '$script:fixtureStatePath' -Because "line $($call.Extent.StartLineNumber) must use the owned root"
+    }
+  }
+
+  It 'keeps configuration written from profile settings inside the owned state root' {
+    $savedSettings = $global:settings
+    $savedKeys = $global:configRootKeys
+    try {
+      $global:configRootKeys = @{
+        SystemParityMonitorConfigRootKey = 'SystemParityMonitor'
+        SystemParityMonitorPackageManagerProfilesConfigRootKey = 'PackageManagerProfiles'
+        SystemParityMonitorSharedDotNetToolPolicyConfigRootKey = 'SharedDotNetToolPolicy'
+        SystemParityMonitorExpectedSurfaceMinimumCountsConfigRootKey = 'ExpectedSurfaceMinimumCounts'
+      }
+      $global:settings = @{
+        SystemParityMonitor = @{
+          PackageManagerProfiles = @([pscustomobject]@{ Identity = 'ATAP\Developer'; PipPath = 'C:\pip' })
+          SharedDotNetToolPolicy = [pscustomobject]@{
+            SchemaVersion = 1
+            SharedPath = 'C:\ProgramData\dotnet\tools'
+            Tools = @([pscustomobject]@{ PackageId = 'dotnet-trace'; CommandName = 'dotnet-trace.exe'; ExpectedVersion = '10.0.731102' })
+            Consumers = @([pscustomobject]@{ LogicalIdentity = 'ParityAudit'; ActualIdentity = 'UTAT022\SvcParityAudit'; EvidenceMode = 'CurrentProcess' })
+            RequiredChanges = @([pscustomobject]@{ LogicalChangeId = 'fixture'; EntryId = 'fixture-entry'; JournalHostName = 'utat022'; AckHostName = 'utat01'; Category = 'Packages'; Item = 'dotnet-trace/shared'; MinimumAckStatus = 'Verified' })
+          }
+          ExpectedSurfaceMinimumCounts = @{ SQL = 2; PackageManager = 1 }
+        }
+      }
+
+      Register-ParityScheduledTasks `
+        -TaskSet AuditOnly `
+        -StatePath $script:fixtureStatePath `
+        -HostName 'utat01' `
+        -TaskPath '\ATAP-Test\' `
+        -UserId 'UTAT01\SvcParityAudit' `
+        -Confirm:$false
+
+      $profilesPath = Join-Path $script:fixtureStatePath 'Configuration\PackageManagerProfiles.v1.json'
+      $policyPath = Join-Path $script:fixtureStatePath 'Configuration\SharedDotNetTools.v1.json'
+      Test-Path -LiteralPath $profilesPath -PathType Leaf | Should -BeTrue
+      Test-Path -LiteralPath $policyPath -PathType Leaf | Should -BeTrue
+      $script:scheduledTaskRegistrations | Should -HaveCount 1
+      $arguments = $script:scheduledTaskRegistrations[0].Action.Arguments
+      $arguments | Should -Match ([regex]::Escape($profilesPath))
+      $arguments | Should -Match ([regex]::Escape($policyPath))
+      $arguments | Should -Not -Match 'ProgramData\\ATAP\\ParityState'
+    } finally {
+      $global:settings = $savedSettings
+      $global:configRootKeys = $savedKeys
+    }
   }
 
   It 'scheduled task wrappers require no vault command token or credential directory' {

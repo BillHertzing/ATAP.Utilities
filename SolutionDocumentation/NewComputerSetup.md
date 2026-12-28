@@ -448,6 +448,73 @@ this stage, and organization scripts, PowerShell modules, and the Chocolatey pac
 manifest all live under `C:\Dropbox\whertzing\` once Dropbox syncs (Step 3). The remaining
 tools are installed with Chocolatey below.
 
+### 2.0.b Reserve the ATAP fixed-port range 50000-50059 (required)
+
+ATAP reserves TCP and UDP ports 50000-50059 for its fixed services (AceOutpost,
+AceCommander and the other fixed ATAP services) through an *administered* port
+exclusion. Create it on every new host before any ATAP service is installed.
+
+**What it is.** 50000-50059 is an administered port exclusion. An operator created
+it deliberately, at Bill's direction, with `netsh`, and saved it permanently
+(`store=persistent`). `netsh int ipv4 show excludedportrange protocol=tcp` marks it
+with `*`. Windows reapplies it at every boot from its own persistent store; no ATAP
+script or scheduled task does.
+
+**What it does.** Windows' dynamic allocator (Hyper-V, WinNAT, WSL and similar) never
+reserves ports inside it, and ATAP applications can still bind those ports explicitly.
+In Sprint 0015 all 60 ports were bind-tested on IPv4 and IPv6 loopback. ProGet 50000,
+BuildMaster 50017, the SQL instances 50020/50025/50030/50035/50040 and the AceOutpost
+proxy 50055 listen there today.
+
+**Why it matters.** On this host family the dynamic TCP range starts at 1024
+(`netsh int ipv4 show dynamicport tcp` reports start port 1024, 64511 ports). Windows
+can therefore reserve blocks almost anywhere outside the administered range, for
+example 50060-50159 or 50360-50459, and a fixed port there fails with socket error
+10013. Fixed ATAP ports belong inside 50000-50059.
+
+**Create it on a new computer.** Use an elevated PowerShell 7 shell, before any ATAP
+service is installed:
+
+```powershell
+netsh int ipv4 add excludedportrange protocol=tcp startport=50000 numberofports=60 store=persistent
+netsh int ipv6 add excludedportrange protocol=tcp startport=50000 numberofports=60 store=persistent
+netsh int ipv4 add excludedportrange protocol=udp startport=50000 numberofports=60 store=persistent
+netsh int ipv6 add excludedportrange protocol=udp startport=50000 numberofports=60 store=persistent
+```
+
+The add fails if Windows already holds a dynamic reservation that overlaps the block.
+In that case, stop `winnat` first, add the exclusion, then start `winnat` again:
+
+```powershell
+net stop winnat
+# run the four netsh add commands above
+net start winnat
+```
+
+**Verify.** Run each table and look for the `*` on 50000-50059:
+
+```powershell
+netsh int ipv4 show excludedportrange protocol=tcp
+netsh int ipv6 show excludedportrange protocol=tcp
+netsh int ipv4 show excludedportrange protocol=udp
+netsh int ipv6 show excludedportrange protocol=udp
+netsh int ipv4 show dynamicport tcp
+```
+
+On UTAT022 on 2026-12-09 all four tables showed `50000  50059  *`, and the dynamic
+TCP range was start 1024, 64511 ports.
+
+**Where the per-port allocation lives.** See `_Planning`
+`InformationForTheFuture/DAB-Ports-And-Windows-Dynamic-Port-Reservations.md` and the
+AceCommander port allocation in AceCommander `Deployment/INDEX.md`. The AIProxy
+per-tier ports are: Production 50055, Experimental 50056, Development 50057,
+Integration 50058 and QA 50059. Production keeps its port; the moves of the four
+non-production tiers into the range are Bill's 2026-12-09 decision (A21), and the code
+change is done in commit 164195788.
+
+**Do not remove or narrow the range.** Removing a port from it lets Windows reserve
+that port dynamically.
+
 ### 2.1 Install Chocolatey
 
 Chocolatey is the organization's standard Windows package manager and a prerequisite for
@@ -510,6 +577,23 @@ choco install .\packages.config --yes
 Or install individually as needed during setup. After installing VS Code, open a new
 terminal so the `code` command is on `PATH`, then verify with `code --version`. (The `nbgv`
 .NET global tool is installed machine-wide separately in Step 4.4.)
+
+#### 2.2.1 Register AI desktop apps for UTAT022-class workstations
+
+Record these apps separately from the Chocolatey package list. Use the vendor's
+Windows package for the workstation architecture when that product is selected
+for installation.
+
+| Desktop app | Vendor package or installation route | UTAT022 verification on 2026-11-07 |
+| --- | --- | --- |
+| GitHub Copilot app | GitHub publishes Windows x64 and ARM64 installers. The verified x64 reference is `GitHub-Copilot-windows-x64.msi` from v1.1.35. [GitHub release assets](https://github.com/github/app/releases/expanded_assets/v1.1.35) | No desktop registration found in the inspected uninstall, Appx and Start inventories. GitHub Copilot CLI and Microsoft Copilot are separate products. |
+| Google Antigravity App | Select **Antigravity App** for Windows from Google's download page. [Google Antigravity downloads](https://antigravity.google/download) | Version 2.29.0 was observed installed per user and running. The operator reported downloading it directly from Google. Authenticode reported the installed executable as `NotSigned`. Antigravity IDE and Antigravity CLI are separate products. |
+
+After installation, record the product name, version, publisher, installation
+scope, and installer source. Check Windows Installed Apps and confirm the desktop
+executable or package identity. If a query cannot establish the version or scope,
+record it as unknown. Confirm installed-version parity separately using the
+isolated parity workflow before rolling out to UTAT01.
 
 ### 2.3 Install Sysinternals Suite
 
@@ -580,6 +664,64 @@ subject, issuer, and thumbprint are the direct ATAP Foundation values recorded i
 `Avast Web/Mail Shield` certificate. A successful HTTP status alone is insufficient PKI
 evidence because an intercepting certificate can still produce HTTP 200.
 
+#### Known limitation: AI desktop app child processes are still intercepted (SC-0541)
+
+The browser-processes-only setting does not cover processes launched by Claude Desktop
+(`Claude.exe`) or Codex Desktop. Both are desktop AI applications; the likely cause, not
+yet confirmed, is that Avast classifies these Electron/Chromium-based apps as browsers
+and applies that to their child processes. On utat022 (2026-11-07/08), with the setting
+enabled:
+
+- From an operator terminal, ProGet (`utat022:50000`), BuildMaster (`utat022:50017`), and
+  `web.whatsapp.com` presented their real certificates (ATAP Foundation Root CA 2026 and
+  DigiCert).
+- From `pwsh.exe` and `node.exe` launched by Claude Desktop, including the shells that
+  Claude Code sessions use and local MCP servers, all three endpoints presented an
+  `Avast Web/Mail Shield Root` certificate.
+- A Codex Desktop session saw the same `Avast Web/Mail Shield Root` issuer on all three
+  endpoints.
+- Restarting Claude Desktop did not change the result. Avast **Exceptions** entries for
+  `Claude.exe` and `node.exe` did not change it either; they appear to stop file scanning
+  only, not Web Guard HTTPS inspection.
+- Disabling Web Guard made every check pass, and re-enabling it made every check fail
+  again, which isolates Web Guard as the cause.
+- Avast **Exceptions > Website / Domain** rejects single-label host names and ports
+  (`utat022`, `https://utat022`, `https://utat022:50000`, `https://utat022/*`) and
+  accepts an IP address such as `192.168.1.22`. The exception matches by IP: a
+  connection to `192.168.1.22` then received the real ATAP Foundation certificate.
+- That IP exception does not fix a host's connections to its own services by name.
+  Windows answers its own computer name with all local interface addresses and bypasses
+  the hosts file for it, so on utat022 the name `utat022` connects first to an IPv6
+  link-local address (`fe80::…`) that Avast still intercepts. The hosts-file name
+  `utat022-wired` resolves only to `192.168.1.22` but fails certificate validation,
+  because the certificate SAN is `DNS:utat022` only. Excepting every local address is
+  fragile: the Hyper-V/WSL switch address (`172.21.192.1` here) usually changes on
+  restart, and Avast may not accept IPv6 addresses. Keep the LAN IP exception for
+  peer-host traffic (utat01 to utat022), but do not rely on exceptions for same-host
+  traffic.
+
+The failure is loud only for Node.js. Avast installs its root in the Windows certificate
+store, so PowerShell and .NET trust the Avast chain and return TLS-trusted HTTP 200
+responses while talking to Avast. Node.js uses its own CA bundle and rejects the same
+certificate (`UNABLE_TO_VERIFY_LEAF_SIGNATURE` / `unable to verify the first certificate`).
+
+Effects:
+
+- Node-based local MCP servers that these apps launch fail to connect, for example the
+  WhatsApp MCP server and the `npx` memory and github servers.
+- PowerShell automation run from these apps succeeds silently against an Avast leaf
+  instead of the ATAP Foundation PKI. A trusted chain or an HTTP 200 is therefore not
+  evidence that interception is off.
+
+Verify from inside both a Claude Desktop session and a Codex Desktop session, not only
+from a terminal, with a read-only leaf check that reports the issuer, such as
+`D:\ATAPArtifacts\Sprint0017\WhatsAppMcp\Test-TlsLeafIssuer.ps1`. Pass only when the
+issuer is ATAP Foundation Root CA 2026 for `utat022:50000` and `utat022:50017`, and a
+public CA for external sites.
+A durable fix is tracked as SC-0541. Until it lands, `NODE_OPTIONS=--use-system-ca` on a
+specific Node MCP server is an approved-only, per-server workaround: it makes Node trust
+the Avast root, so the traffic is still intercepted.
+
 ### 2.3.2 Install the deterministic C# package build toolchain
 
 Production C# packages require a stable NuGet implementation that honors
@@ -640,15 +782,15 @@ $packTask = Join-Path $dotnetRoot "sdk\$sdkVersion\Sdks\Microsoft.NET.Sdk\tools\
 [Reflection.AssemblyName]::GetAssemblyName($packTask).Version
 ```
 
-The repositories pin stable SDK **10.0.401** with `allowPrerelease=false` (both Ace and
-ATAP.Utilities `global.json`; raised from 10.0.400 on 2026-09-17 so that both hosts run the
+The repositories pin a stable SDK (the version in `global.json`, currently **10.0.404**) with `allowPrerelease=false` (both Ace and
+ATAP.Utilities `global.json`; raised from 10.0.400 to 10.0.401 on 2026-09-17 (historical) so that both hosts run the
 same SDK). **The exact pinned SDK must be installed even when a newer patch is present.**
 `global.json` says `rollForward: latestPatch`, so `dotnet` itself would compile with any
 later patch, but each repository's `Build/Test-ToolchainBaseline.ps1` (run from
 `Directory.Build.targets` on every publish) requires the pinned version to appear in
 `dotnet --list-sdks` and fails the build with `ATAPTOOLCHAIN003: Pinned SDK not installed`
 otherwise — that gate is what makes the build deterministic across hosts. UTAT01 had
-10.0.401 only while the pin still said 10.0.400 and failed the first BuildMaster-driven
+10.0.401 (historical) only while the pin still said 10.0.400 and failed the first BuildMaster-driven
 AceOutpost build this way (Task 15.196.q defect D11, 2026-09-17); the pin was moved
 rather than a second SDK installed. When a host lacks the pinned SDK, install it
 machine-wide from an elevated PowerShell 7 session and verify it is listed:
@@ -738,6 +880,146 @@ Rollback must remove only the certificate whose physical store, thumbprint, and 
 SHA-256 all match the saved ownership record. A missing field or mismatched digest is a hard
 stop. Local Machine removal requires an attended UAC approval until a reviewed broker action
 for this exact operation is deployed.
+
+### 2.3.4 Provision Microsoft-signed Windows SDK x64 SignTool (required on development hosts)
+
+Every Windows host used for ATAP development must have the same approved
+Microsoft-signed x64 `signtool.exe` builds at the same paths. Signing
+certificates, private keys, and signing permissions are governed separately.
+
+Each approved build lives in its own versioned folder. A `current` directory
+junction selects the build that callers use:
+
+```text
+C:\Program Files\ATAP\Tools\SignTool\
+  10.0.26100.9457\x64\signtool.exe
+  10.0.28000.2957\x64\signtool.exe
+  current  ->  10.0.28000.2957
+```
+
+Callers pass `C:\Program Files\ATAP\Tools\SignTool\current\x64\signtool.exe`
+(for example BuildMaster `$SignToolPath` and `Stage-SignBoltOn.ps1 -SignToolPath`).
+Every signing record must name the resolved file, its product version, and its
+SHA-256, never only the `current` path. The F03 approval record and the
+approved-build table in each signing script bind the hash and version, so
+moving `current` to another build makes those routes fail closed until that
+build is approved there. Use a directory junction, not a file symbolic link.
+`C:\Program Files\ATAP` grants `Users` only read and execute, so placing a build
+or moving `current` needs an elevated session.
+
+The approved source is `Microsoft.Windows.SDK.BuildTools` from the official NuGet
+feed. [Package versions](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools)
+· [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+
+| Pin | `10.0.26100.9457` | `10.0.28000.2957` (`current`) |
+| --- | --- | --- |
+| Package SHA-256 | `4C2E0D85F3490E7F7C065C35B4C47FE913B1BC9627E9711AE349B2CDC7EDC791` | `B7163FC6F636172726D0985963E4F7F11C41AFE1C7FDFE78F8051877360ED696` |
+| Package SHA-512 (nuget.org catalog, Base64) | — | `PhfL6f1d9c2CXCD2fyQkwBBFR6/csgVxWDWDj/9uIY3PU5aUR3vtoAJn7HP1d/cMrHGQhuSH1FXHvaZIjOIajw==` |
+| Archive member | `bin/10.0.26100.0/x64/signtool.exe` | `bin/10.0.28000.0/x64/signtool.exe` |
+| Machine | x64 PE32+, `0x8664` | x64 PE32+, `0x8664` |
+| Product version / file version | `10.0.26100.9457` / `4.00 (WinBuild.160101.0800)` | `10.0.28000.2957` / `4.00 (WinBuild.160101.0800)` |
+| Executable bytes | 543,184 | 551,368 |
+| Executable SHA-256 | `0D0189AF3356554A462C2A60D0D59F6006B68D743F5C0CC93C530B083706F075` | `C8AC2561B1E75031EE864CCA3FB2B4CD06630E3EEA42D86AB80A573BCF8B9472` |
+| Authenticode | `Valid`, Microsoft Corporation | `Valid`, Microsoft Corporation |
+
+Bill approved 2957 on 2026-11-29 for placement beside 9457. On the same day,
+UTAT022's `current` moved from 9457 to 2957. 9457 stays installed so the switch
+can be undone. A signing route uses a build only after that route approves it:
+
+| Signing route | Builds it accepts | Where that is set |
+| --- | --- | --- |
+| `Ace\Deployment\BoltOnRelease\Stage-SignBoltOn.ps1` (BoltOn and Core releases) | 10.0.26100.9457 and 10.0.28000.2957 | The approved table in `Ace\Deployment\BoltOnRelease\Resolve-ApprovedSignTool.ps1`, the single shared check that Stage-SignBoltOn dot-sources (Ace-wt-49 `3976f7f`) |
+| BuildMaster `ATAP.Utilities-CSharp` (`CSharpPackageAuthenticodeSigning.ps1`) | The single build named by the F03 record's `tool.signToolSha256` and `tool.productVersion` | The F03 record at `$AuthenticodeApprovalPath` |
+
+1. Download the package from
+   `https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/<version>/microsoft.windows.sdk.buildtools.<version>.nupkg`
+   into an empty folder. Verify the package hash, then extract only the pinned x64
+   archive member. If using an already staged copy, verify its executable hash
+   instead. In an elevated session, create
+   `C:\Program Files\ATAP\Tools\SignTool\<version>\x64`, copy the file there, and,
+   on a new host, create the `current` junction:
+   `New-Item -ItemType Junction -Path 'C:\Program Files\ATAP\Tools\SignTool\current' -Target 'C:\Program Files\ATAP\Tools\SignTool\10.0.28000.2957'`.
+   UTAT022 was placed on 2026-11-29 (evidence:
+   `D:\ATAPArtifacts\AgentWork\Sprint0017\SignToolDurableHome-20261129\Placement-Verification.json`),
+   and its `current` was switched to 2957 the same day
+   (`Switch-10.0.26100.9457-To-10.0.28000.2957-Record.json` in the same folder).
+2. At each versioned path and through `current`, use `Get-Item -LiteralPath $signToolPath` to check size and
+   `VersionInfo.ProductVersion` and `VersionInfo.FileVersion`. Require
+   `Get-AuthenticodeSignature -LiteralPath $signToolPath` to report `Valid` with a
+   Microsoft Corporation signer. Require
+   `(Get-FileHash -LiteralPath $signToolPath -Algorithm SHA256).Hash` to match the
+   executable pin, which also verifies the same x64 binary on each host.
+   A missing file or mismatch leaves parity unverified.
+3. Before an approved installation or upgrade, use `Add-ParityChangeEntry` with
+   `-Category Files`, item `Windows SDK x64 SignTool (signtool.exe)`, and
+   `-PeerActionKind Manual`. Record the actual old state, new full path, SDK and
+   file versions, SHA-256, and applicable development peer. After that peer
+   installs the same binary and verifies the path, version, signature, and hash,
+   run `Confirm-ParityChangeApplied -PeerHostName $sourceHost -EntryId $entryId -Status Verified`
+   from the peer. `Invoke-ParityAudit` currently has no direct-download SignTool
+   collector, so the journal and verified peer acknowledgement record this check.
+4. To move `current` to another installed build, use an elevated session. Only
+   switch when no signing run is in progress: a switch between two signing calls
+   of one release would sign its parts with different builds.
+   - Verify the target build's hash against its pin.
+   - Remove only the junction. `[IO.Directory]::Delete('C:\Program Files\ATAP\Tools\SignTool\current', $false)`
+     deletes the link and leaves the target folder alone; never use a
+     recursive delete here.
+   - Recreate the junction with `New-Item -ItemType Junction` pointing at
+     the new versioned folder.
+   - Verify the version, signature and hash through `current`. During the
+     moment when `current` does not exist, callers fail closed rather than
+     sign.
+   - Record a parity journal entry so the peer makes the same switch.
+   - Confirm that every signing route in the table above accepts the new
+     build. The BuildMaster route needs an F03 record naming it before its
+     next signed Prepare.
+   - To undo the switch, repeat the same steps with the previous build. Both
+     builds stay installed.
+
+### 2.3.5 Install DBeaver Community (Windows development hosts)
+
+Use the **DBeaver Community** desktop installer, version `26.2.5`, from the
+`winget` source. Use machine scope in an elevated PowerShell session so the
+same installation is visible across user accounts. For an x64 host, the
+package selects DBeaver Corp's `dbeaver-ce-26.2.5-windows-x86_64.exe`.
+[DBeaver release](https://github.com/dbeaver/dbeaver/releases/tag/26.2.5) ·
+[WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/766b9b55bf3d45401cca55749e3c801c8d5c0434/manifests/d/DBeaver/DBeaver/Community/26.2.5)
+
+```powershell
+$dbeaverId = 'DBeaver.DBeaver.Community'
+$dbeaverVersion = '26.2.5'
+winget show --id $dbeaverId --exact --source winget --version $dbeaverVersion --architecture x64 --scope machine
+winget list --id $dbeaverId --exact --source winget
+winget list --id $dbeaverId --exact --source winget --scope machine
+```
+
+Require a successful catalog lookup. If both inventory checks report no
+installed match, run the pinned install, then repeat the machine-scope check.
+Skip the install when the machine-scope result already shows `26.2.5`.
+Resolve a different installed version, a user-only installation, or a query
+failure before continuing. Record the exact machine-scope ID and version on
+each development host.
+
+```powershell
+winget install --id $dbeaverId --exact --source winget --version $dbeaverVersion --architecture x64 --scope machine --no-upgrade
+```
+
+DBeaver ships its own OpenJDK 25 runtime. Launch it as the intended developer,
+create a **SQLite** connection to a new disposable, unencrypted file in the
+assigned ATAP Artifacts directory, and accept the SQLite JDBC driver download
+if prompted. Run `SELECT sqlite_version();` from the SQL editor to verify the
+connection. Use an approved SQLite-aware snapshot for any separately authorized
+inspection of protected Ace Outpost data.
+[DBeaver system requirements](https://dbeaver.io/download/#system-requirements) ·
+[DBeaver SQLite setup](https://dbeaver.com/docs/dbeaver/Database-driver-SQLite/)
+
+For matching developer profiles, use the same theme, language and Product
+Configuration feature choices. In **Database > Driver Manager**, verify that
+the SQLite driver resolves to the same Xerial JDBC version on both hosts.
+Keep connection definitions and secure storage on the owning host. To set
+DBeaver as the default for `.sqlite`, select it in **Settings > Apps >
+Default apps** from the intended Windows account.
 
 ### 2.4 Install Python (for Manim or Copilot code execution)
 
@@ -1429,6 +1711,37 @@ foreach ($entry in $serviceAccounts) {
 }
 ```
 
+### Dedicated Ace Outpost admission identity
+
+Development-host setup requires a dedicated, non-administrator local Windows account
+with the proposed name `SvcAceAdmission`. Use the established local-account provisioning
+procedure. Follow the `ComputerLogins` convention for the planned host login item
+`SvcAceAdmission.<hostname>`, using the lowercase hostname. Verify the actual local SID
+and non-administrator status on each host. The current service-account provisioning
+helpers and BWS allowlist do not yet include this account.
+
+Using the account or its key for admission, granting private-key access, and registering
+an admission task require an independently assigned admission-runner role for the host.
+In the proposed ATAP Consulting Coordinator BoltOn workflow, BuildMaster requests an
+on-demand admission action on the assigned host. The action starts on request and runs
+under that host's `SvcAceAdmission` SID with the access needed for admission. This
+workflow requires no continuously running Windows service.
+
+Before enabling the approved runner:
+
+1. Verify the action runs as the recorded local SID and has only the access needed
+   for admission. The account must have no access to S-1C signing keys or publisher
+   rights.
+2. Bind a separately held private key and a certificate with a custom admission-only
+   enhanced key usage (EKU). Require the approved EKU and exact public certificate
+   pin before use. Exclude the standard code-signing EKU. Verify private-key access
+   under the dedicated identity and verify that `SvcBuildMaster` cannot use the key.
+
+Actual host credentials and SIDs, the production admission OID, certificate installation
+and pin, and any task registration remain to be bound and verified. Use the
+[dedicated admission provisioning gate](Runbook-NewComputerProvisioning.md#dedicated-admission-provisioning-gate)
+for the setup sequence and runner approval.
+
 ## Step 6: Install SQL Server and Record the Setup Media Path
 
 ### 6.1 Preserve the setup media location
@@ -1815,6 +2128,9 @@ Pop-Location
 This script should be treated as a temporary bootstrap script until it is converted into a
 module cmdlet. Review its resolved target list before execution. It is not authorization to
 build or seed Production, and it must not collapse the five roles into "two instances total."
+
+Rebuilding a database removes Cobian's permission to back it up. After any rebuild on a host
+that has the jobs from Step 10.1, run the grant command in that step again.
 
 ## Step 9: Install and Configure ProGet and BuildMaster
 
@@ -2639,8 +2955,10 @@ If global IPv6 addresses are dead, fix the host networking — do **not** edit
   netsh interface ipv6 set prefixpolicy ::ffff:0:0/96 60 4
   ```
 
-- Interim: use `localhost` / `127.0.0.1` for host-local calls, and pass
-  `-BuildMasterBaseUrl 'http://localhost:50017/'` to the release cmdlets.
+- There is no `localhost` interim. ProGet and BuildMaster serve HTTPS only, and their
+  certificates name the host, so `https://localhost` and `https://127.0.0.1` fail
+  certificate validation and plain `http://` is refused. Until the IPv6 fix lands, use
+  the IPv4-preference step above and keep calling `https://<host>:50017/`.
 
 > **Do not change `ServicePlacementMap['BuildMaster']` to `localhost`.** The BuildMaster
 > base URL is derived from it, and so is the host-suffixed admin SecretName
@@ -2846,6 +3164,88 @@ Start-Sleep -Seconds 5
 Expect `result=0` and a current timestamp. Access denied means the grant did not target the
 account that actually runs the build tooling.
 
+### Step 9a.0: Register this host's stable feed for the broker account
+
+**Host-specific.** Do this on every host that runs the broker, once the broker task exists.
+Each host registers its **own** stable feed: `https://<host>:50000/nuget/powershellget-stable/`.
+For example, UTAT022 uses `https://utat022:50000/...` and UTAT01 uses `https://utat01:50000/...`.
+
+PowerShellGet repository registrations belong to each user profile. The broker runs as
+`SvcAnsibleAdmin`, so a `powershellget-stable` registration made by your own account is
+invisible to it. Without this step, `Install-ATAPModuleAllUsers` finds no registered name.
+It then registers and removes an `ATAP-Temp-Feed-Install-<guid>` repository on every
+install. The download still comes from the request's `FeedUrl`. Registering the name once
+removes that per-install side effect.
+
+The registration writes only to the broker account's own `LOCALAPPDATA`, so it needs **no
+elevation**. Run it from a normal shell, as the broker account, through secondary logon. The
+password comes from `Get-SecretATAP` and is never printed:
+
+```powershell
+# NORMAL (non-elevated) pwsh, on the host being set up.
+$h = $env:COMPUTERNAME.ToLower()
+$feed = "https://$h`:50000/nuget/powershellget-stable/"
+$pw = Get-SecretATAP -SecretName "SvcAnsibleAdmin.$h"
+$cred = [pscredential]::new("$env:COMPUTERNAME\SvcAnsibleAdmin", (ConvertTo-SecureString $pw -AsPlainText -Force))
+$pw = $null
+$child = @"
+# Fail closed unless this is the broker account's own environment (see -UseNewEnvironment below).
+`$real = [Environment]::GetFolderPath('LocalApplicationData')
+if (`$env:USERNAME -ne 'SvcAnsibleAdmin' -or `$env:LOCALAPPDATA -ne `$real) { throw "ENVIRONMENT MISMATCH: `$env:LOCALAPPDATA vs `$real" }
+Import-Module PowerShellGet -MinimumVersion 2.2.5 -ErrorAction Stop
+`$r = Get-PSRepository -Name powershellget-stable -ErrorAction SilentlyContinue
+if (`$r -and `$r.SourceLocation.TrimEnd('/') -ne '$feed'.TrimEnd('/')) { throw "CONFLICT: `$(`$r.SourceLocation)" }
+if (-not `$r) { Register-PSRepository -Name powershellget-stable -SourceLocation '$feed' -PublishLocation '$feed' -InstallationPolicy Trusted }
+Get-PSRepository | Format-Table Name, SourceLocation, InstallationPolicy -AutoSize
+'CHILD-COMPLETE'
+"@
+# Secondary logon caps the command line at 1024 characters, so -EncodedCommand is too long.
+# Stage the child where the broker account can read it, run it with -File, then remove it.
+# Staging happens inside the try, so the finally removes the folder on any error or Ctrl+C.
+$stage = Join-Path $env:ProgramData ("ATAP-BrokerStableRepo-{0}" -f [guid]::NewGuid().ToString('N'))
+$out = Join-Path $env:TEMP 'broker-stable-repo.out.txt'
+try {
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  Set-Content -LiteralPath "$stage\child.ps1" -Value $child -Encoding UTF8
+  Start-Process pwsh.exe -Credential $cred -LoadUserProfile -UseNewEnvironment -WorkingDirectory $env:SystemRoot `
+    -ArgumentList '-NoLogo', '-NonInteractive', '-File', "`"$stage\child.ps1`"" `
+    -RedirectStandardOutput $out -RedirectStandardError "$out.err" -Wait
+} finally { $cred = $null; Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+Get-Content $out, "$out.err"
+# Success means the LAST stdout line is CHILD-COMPLETE.
+if ((Get-Content $out | Select-Object -Last 1).Trim() -ne 'CHILD-COMPLETE') { throw 'Child did not complete; read the output above.' }
+```
+
+A command line that is too long fails with "The parameter is incorrect".
+
+**Judge success by the `CHILD-COMPLETE` line, not by the exit code.** A non-elevated caller
+usually cannot open a handle to a process owned by another account, so the child's
+`ExitCode` reads as empty. This was seen on UTAT01 on 2026-11-18. The child prints
+`CHILD-COMPLETE` last, and only when every step before it succeeded.
+
+**Leftover staging folders.** If the shell window or process is killed outright, the
+`finally` block never runs and a `C:\ProgramData\ATAP-BrokerStableRepo-*` folder is left
+behind. It holds only `child.ps1`, with no secret in it, and can be deleted.
+
+**`-UseNewEnvironment` is mandatory.** Without it, `Start-Process -Credential` passes the
+caller's environment block to the child: `USERPROFILE`, `LOCALAPPDATA` and `USERNAME` still
+name the calling user. PowerShellGet then reads and writes the **caller's**
+`PSRepositories.xml` while running as `SvcAnsibleAdmin`. It reports the caller's
+registrations as if they were the broker's, and a registration would land in the wrong
+store. This was seen on UTAT022 on 2026-11-18. The guard at the top of the child refuses to
+run in that state.
+
+- **Idempotent:** it does nothing when the name is already registered with this host's URL.
+- **Fails closed:** it changes nothing when the name points somewhere else.
+- **Do not set `ScriptPublishLocation`.** The broker never publishes, and a cleartext `http` value has no place there.
+- **Verify** with a read-back of `C:\Users\SvcAnsibleAdmin\AppData\Local\Microsoft\Windows\PowerShell\PowerShellGet\PSRepositories.xml`:
+  - `powershellget-stable` must be present.
+  - No `ATAP-Temp-Feed-Install-*` entries may remain.
+  - A normal account may get Access denied on that file (seen on UTAT01). If it does, the child's own `Get-PSRepository` output is the proof. Do not rerun elevated just to read it.
+- **Proof on the next real broker install:** the installer's JSON record under `C:\ProgramData\ATAP\ElevationBroker\_generated\deploy\` must show `TempRepositoryName: null`.
+- **If secondary logon is refused** (for example, the account is denied local logon), run the same child command at the console from `runas /user:<HOST>\SvcAnsibleAdmin pwsh` instead.
+- Do not add a broker installer entry for this.
+
 ### Step 9a.1: Activate hash-pinned corpus sealing
 
 Do this only after ProGet module 0.1.22 and SprintLifecycle module 0.1.37 are installed at
@@ -2903,6 +3303,52 @@ The broker is host-local configuration in scope for SystemParityMonitor; journal
 provisioning with `Add-ParityChangeEntry` so the peer host records a declared change rather
 than undeclared drift. See `Runbook-ElevationBroker-PeerHost.md` for the peer-host steps.
 
+## Step 9b: Prepare the Ace Outpost data folder and host file
+
+**Release 1: UTAT022 only (R28).** Do this after `SvcAceOutpost` exists (Step 5) and before you start the Ace Outpost release that opens the host file. The full installer instructions are in the Ace repository, `AceOutpost.Windows\INSTALLER-README.md`.
+
+All SQLite files of the service live under `C:\ProgramData\ATAP\AceOutpostService\data\` (decision R32):
+
+| Folder | Holds | Release 1 |
+| --- | --- | --- |
+| `data\host\` | The core host file `AceOutpost.Host.sqlite` | Created by hand |
+| `data\host\users\` | Per-user files | Not created |
+| `data\BoltOns\<ProductCode>\` | A BoltOn's host file | Created with the BoltOn |
+| `data\BoltOns\<ProductCode>\users\` | A BoltOn's per-user files | Not created |
+
+**`SvcAceOutpost` needs modify on `data\`.** A new folder under the service root inherits only read and execute for the service account. With that alone the service can open the host file but cannot write it: not its `DeviceIdentity` row, and not SQLite's `-journal`, `-wal` and `-shm` sidecar files, which SQLite creates in the same folder as the database. Give `data\` the same explicit grant `state\`, `logs\` and `work\` already have. This was found and fixed on UTAT022 on 2026-11-18.
+
+1. In an **elevated** PowerShell 7 window, create the folder and set the grant:
+
+   ```powershell
+   $data = 'C:\ProgramData\ATAP\AceOutpostService\data'
+   New-Item -ItemType Directory -Path "$data\host" -Force | Out-Null
+   icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$env:COMPUTERNAME\SvcAceOutpost:(OI)(CI)M"
+   ```
+
+2. Read back. `data\` must show inheritance off and exactly three explicit allow rules: SYSTEM full control, Administrators full control and `SvcAceOutpost` modify. `data\host\` must show the same three, inherited, and nothing else:
+
+   ```powershell
+   foreach ($p in $data, "$data\host") {
+     $a = Get-Acl -LiteralPath $p
+     "$p protected=$($a.AreAccessRulesProtected)"
+     $a.Access | ForEach-Object { "  $($_.IdentityReference) $($_.FileSystemRights) $($_.AccessControlType) inherited=$($_.IsInherited)" }
+   }
+   ```
+
+3. Initialize the host file once, by hand (decision R37). The service never creates it. In the Ace sprint worktree, run `_generated\Sprint0017\AO9-HostFile\Initialize-AceOutpostHostFile.ps1`:
+   - It refuses to run if the file or any sidecar already exists.
+   - It requires the WinGet `sqlite3` 3.54.1 and checks both setup scripts against their reviewed hashes.
+   - It runs `0001-HostFile-Tables.sql` and `0002-HostFile-Seed.sql` and reads the result back.
+   - It writes a receipt.
+
+   Never copy, open or edit the file by hand afterwards.
+
+4. Journal the change with `Add-ParityChangeEntry`. The folder and its grant are host-local configuration, so the peer host should record a declared change rather than undeclared drift.
+
+- Never put a SQLite file of the service in a Dropbox folder, a repository worktree or a network share.
+- If the service account cannot write the folder, the service stops at start-up with log event `HostFileRejected` (id 15203). It names the file and the failure `AccessDenied`. This stops the proxy too (decision R36).
+
 ## Step 10: Create Cobian Backup Jobs for the Tooling Databases
 
 Create separate Cobian jobs for `ProGet` and `BuildMaster`. Each Cobian job should call
@@ -2929,6 +3375,77 @@ Operational guidance:
    reconstruct outcomes from Git, packages, and reviewed configuration.
 6. Retention, recovery objectives, monitoring, and rehearsal remain gated by Task 13.60.
 
+### 10.1 Back up the four lower tiers
+
+Do this on the development host that has the `ATAPUtilities` database on the
+`EXPWHERTZING`, `DEVWHERTZING`, `INTEGRATION` and `QA` instances (UTAT022). The instance
+names are fixed in both scripts. These jobs never touch Production. Finish Step 8 first,
+and use an elevated PowerShell 7 shell.
+
+1. Create the folders and install the two scripts. Only SYSTEM and Administrators may change
+   the scripts, because Cobian runs them as SYSTEM:
+
+   ```powershell
+   $source  = 'C:\Dropbox\whertzing\GitHub\ATAP.IAC\Windows\CobianBackups'
+   $install = 'C:\Program Files\ATAP\CobianBackups'
+   $backups = 'D:\ATAPBackups'
+   $tiers   = 'Experimental', 'Development', 'Integration', 'QA'
+   $folders = @($install, "$backups\NonProduction\Logs") + ($tiers | ForEach-Object { "$backups\NonProduction\$_" })
+   New-Item -ItemType Directory -Path $folders -Force | Out-Null
+
+   # Well-known SIDs: S-1-5-18 is SYSTEM, S-1-5-32-544 is Administrators.
+   foreach ($folder in $install, $backups) {
+       icacls $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+   }
+   # The SQL Server service account writes the backup files.
+   foreach ($tier in $tiers) {
+       icacls "$backups\NonProduction\$tier" /grant "${env:COMPUTERNAME}\SvcSQLServer:(OI)(CI)M"
+   }
+   Copy-Item "$source\Backup-NonProductionDatabase.ps1", "$source\Grant-SystemBackup.ps1" -Destination $install
+   ```
+
+2. Give SYSTEM permission to back up each tier. It gets `BACKUP DATABASE` and `CONNECT` on
+   `ATAPUtilities`, and no role:
+
+   ```powershell
+   & 'C:\Program Files\ATAP\CobianBackups\Grant-SystemBackup.ps1' -Apply
+   ```
+
+   Every tier must report `Right` or `Granted`. If one reports `Refused`, find out why it has
+   other access before you change anything.
+
+3. In Cobian's window, turn on **Analyze exit codes for Execute and wait events**. Without it,
+   Cobian shows a failed backup as a success. The setting applies to every job.
+
+4. In Cobian's window, add four jobs of type **Dummy**. Do not edit Cobian's job list by hand.
+
+   | Job | Daily at | `-Tier` |
+   | --- | --- | --- |
+   | SQL - ATAPUtilities Experimental - Full | 02:35 | `Experimental` |
+   | SQL - ATAPUtilities Development - Full | 02:40 | `Development` |
+   | SQL - ATAPUtilities Integration - Full | 02:45 | `Integration` |
+   | SQL - ATAPUtilities QA - Full | 02:50 | `QA` |
+
+   Give each job one pre-backup event, **Execute and wait**, and turn on **Cancel if
+   pre-backup events fail**. Change only the tier in the parameters:
+
+   ```text
+   Program:    C:\Program Files\PowerShell\7\pwsh.exe
+   Parameters: -NonInteractive -File "C:\Program Files\ATAP\CobianBackups\Backup-NonProductionDatabase.ps1" -Tier Experimental
+   ```
+
+5. Close Cobian's window and let each job run once from its schedule. With the window open,
+   the jobs run as the signed-in user, which hides a missing SYSTEM permission. Each
+   `D:\ATAPBackups\NonProduction\Logs\<Tier>.log` must end with an `exit 0` line. Check each
+   new file with `RESTORE VERIFYONLY`.
+
+**Run step 2 again after a tier's database is rebuilt,** or restored from a backup made before
+the permission was granted. Sprint start rebuilds Development and Experimental, and its
+instructions include this step.
+
+- The files are not encrypted. Never put them in Dropbox. They have no cloud copy.
+- Files are kept for 14 days, and always at least the newest seven.
+- Nobody is told about a failed backup. It is one line in the tier's log and one in Cobian's log.
 ## Phase 3: Validate the Development Environment
 
 ## Step 11: Validate Stable-Branch Builds and Tests
@@ -2983,9 +3500,12 @@ must carry an explicit prerelease label.
 Example reachability checks:
 
 ```powershell
-Invoke-WebRequest 'http://localhost:50000/' -UseBasicParsing | Select-Object StatusCode
-Invoke-WebRequest 'http://localhost:50017/' -UseBasicParsing | Select-Object StatusCode
+Invoke-WebRequest "https://$($env:COMPUTERNAME.ToLower()):50000/" -UseBasicParsing | Select-Object StatusCode
+Invoke-WebRequest "https://$($env:COMPUTERNAME.ToLower()):50017/" -UseBasicParsing | Select-Object StatusCode
 ```
+
+Both services are HTTPS only. Use the host name, not `localhost`: the certificate names
+the host, so `https://localhost` fails validation.
 
 ### 11.4 GitHub MCP access validation
 
@@ -3374,9 +3894,270 @@ to `media\videos\test_manim\480p15\HelloManim.mp4` relative to the project folde
 was installed, optionally verify equation rendering with a `MathTex(r"e^{i\pi} + 1 = 0")`
 scene — MiKTeX downloads required LaTeX packages automatically on first run.
 
+## (Optional) AceVideo avatar tooling: VTracer
+
+VTracer converts flat raster images (PNG/JPG) to SVG. The AceVideo avatar pipeline uses it to
+vectorize stylized portraits. See `_Planning` `InformationForTheFuture/Sprint0018/AceCommander/AceVideo/Avatars/`.
+
+- **Direct download only.** As of 2026-11-10 there is no Chocolatey or winget package
+  (based on a web search; re-check with `choco search vtracer` and `winget search vtracer`).
+  The Windows release is a zip containing a single `vtracer.exe`.
+- **Install location: `C:\Program Files\VTracer`, on the Machine `PATH`.** This follows the
+  `bws` pattern in Step 4.6. The pipeline will eventually run under BuildMaster
+  (`SvcBuildMaster`, which starts with `-NoProfile`), and only the Machine `PATH` reaches it.
+  Do not copy `vtracer.exe` into a folder another tool owns, such as
+  `C:\ProgramData\chocolatey\bin` or `System32`.
+- **Pinned build (installed on UTAT022, 2026-11-10):**
+
+  | Field | Value |
+  | --- | --- |
+  | `vtracer --version` | `vtracer 1.0.0-alpha.4` |
+  | `vtracer.exe` size | 2,394,112 bytes |
+  | `vtracer.exe` SHA-256 | `185C20424A5EED31F2ED0CAF9D72B6CC7AE86480BAB05199FD5CBDE55D4B40B1` |
+  | Release | GitHub `visioncortex/vtracer`, tag `1.0.0-alpha.4` (published 2026-08-29) |
+  | Zip asset | `vtracer-x86_64-pc-windows-msvc.zip`, 965,231 bytes (size from the GitHub releases API) |
+  | Zip URL | `https://github.com/visioncortex/vtracer/releases/download/1.0.0-alpha.4/vtracer-x86_64-pc-windows-msvc.zip` |
+
+  The same release also has `VTracer_1.0.0-alpha.4_x64-setup.exe` (about 21 MB), which appears
+  to be the desktop GUI app's installer. This setup uses the zip, because the pinned hash is for
+  the zip's command-line `vtracer.exe`.
+
+Run from an **elevated** PowerShell 7 session:
+
+```powershell
+# Pin the build. Bump these lines to upgrade, and update the table above.
+$vtracerUrl       = 'https://github.com/visioncortex/vtracer/releases/download/1.0.0-alpha.4/vtracer-x86_64-pc-windows-msvc.zip'
+$vtracerExeSha256 = '185C20424A5EED31F2ED0CAF9D72B6CC7AE86480BAB05199FD5CBDE55D4B40B1'
+
+$installDir = 'C:\Program Files\VTracer'
+New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+
+$zipPath = Join-Path $env:TEMP 'vtracer-windows.zip'
+Invoke-WebRequest -Uri $vtracerUrl -OutFile $zipPath
+Expand-Archive -LiteralPath $zipPath -DestinationPath $installDir -Force
+Remove-Item $zipPath -ErrorAction SilentlyContinue
+
+# Fail closed if the executable is not the pinned build.
+$exe = Join-Path $installDir 'vtracer.exe'
+if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $vtracerExeSha256) {
+  throw "vtracer.exe hash does not match the pinned build; do not use it."
+}
+
+# Add to the Machine PATH (idempotent: appends only if missing).
+$entries = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ }
+if ($entries -notcontains $installDir) {
+  [Environment]::SetEnvironmentVariable('Path', (($entries + $installDir) -join ';'), 'Machine')
+}
+```
+
+Verify in a **new** PowerShell window:
+
+```powershell
+(Get-Command vtracer).Source      # Expected: C:\Program Files\VTracer\vtracer.exe
+vtracer --version                 # Expected: vtracer 1.0.0-alpha.4
+vtracer --help                    # Prints the option list
+```
+
+> **Flag names changed in 1.0.** This build uses hyphenated flags (`--filter-speckle`,
+> `--color-precision`, `--gradient-step`), `--clustering` in place of `--colormode`, and new
+> options (`--max-colors`, `--palette`, `--simplify`, `--optimize`). Examples written for
+> VTracer 0.6 (`--filter_speckle`, `--colormode`) do not apply. Check `vtracer --help`.
+
+Record the install in the parity journal on the host where it was installed, so the peer
+host gets the same pinned build:
+
+```powershell
+Import-Module ATAP.Utilities.SystemParityMonitor.PowerShell
+
+Add-ParityChangeEntry `
+  -Category       Files `
+  -Item           'VTracer (vtracer.exe) direct-download install' `
+  -OldValue       'not installed' `
+  -NewValue       'C:\Program Files\VTracer\vtracer.exe 1.0.0-alpha.4, SHA-256 185C20424A5EED31F2ED0CAF9D72B6CC7AE86480BAB05199FD5CBDE55D4B40B1; C:\Program Files\VTracer on Machine PATH' `
+  -PeerHostName   'utat01' `
+  -PeerActionKind Manual `
+  -PeerAction     'Install VTracer per NewComputerSetup.md "(Optional) AceVideo avatar tooling: VTracer" with the same pinned build (verify the SHA-256), confirm (Get-Command vtracer).Source and vtracer --version in a new shell, then run Confirm-ParityChangeApplied.' `
+  -Reason         'AceVideo avatar pipeline vectorize step; must resolve from the Machine PATH for BuildMaster.'
+```
+
+`Invoke-ParityAudit` does not yet inventory direct-download executables (only Chocolatey,
+pip, npm and NuGet packages). Until it does, this journal entry is the only parity record
+for VTracer.
+
+## (Optional) AceVideo lip sync tooling: Rhubarb Lip Sync
+
+Rhubarb Lip Sync turns narration audio into timed mouth-shape cues. The AceVideo training-video
+pipeline uses those cues to animate the flat vector presenter avatar. See `_Planning`
+`InformationForTheFuture/Sprint0018/AceCommander/AceVideo/ACE-001-Intro/`.
+
+- **Installed and upgraded only from its GitHub releases page:**
+  <https://github.com/DanielSWolf/rhubarb-lip-sync/releases>. There is no Chocolatey or winget
+  package in use, so nothing updates it automatically. Every install and every upgrade is a manual
+  download of the Windows zip from that page, followed by the steps below, a new pinned-build
+  table, and a new parity journal entry.
+- **Install location: `C:\Program Files\Rhubarb-Lip-Sync`, on the Machine `PATH`**, following the
+  VTracer and `bws` pattern (BuildMaster's `SvcBuildMaster` starts with `-NoProfile`, so only the
+  Machine `PATH` reaches it).
+- **Keep the whole zip together.** `rhubarb.exe` loads its speech models from the `res` folder
+  next to it (about 87 MB). Copying the exe on its own breaks it.
+- **Pinned build (installed on UTAT022 by Bill, 2026-11-11):**
+
+  | Field | Value |
+  | --- | --- |
+  | Release | GitHub `DanielSWolf/rhubarb-lip-sync`, tag `v1.14.0` (published 2025-04-03) |
+  | Zip asset | `Rhubarb-Lip-Sync-1.14.0-Windows.zip`, 87,374,842 bytes (size from the GitHub releases API) |
+  | Zip URL | `https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.14.0/Rhubarb-Lip-Sync-1.14.0-Windows.zip` |
+  | `rhubarb --version` | `Rhubarb Lip Sync version 1.14.0` |
+  | `rhubarb.exe` size | 2,703,360 bytes |
+  | `rhubarb.exe` SHA-256 | `9E289C6B5939EF6B306A61E8105EC721FD8D52B3CE950D08891EA3CC7DF5718D` |
+  | Install folder | 49 files, 163,088,370 bytes; `res` has 12 files, 86,527,212 bytes |
+
+Run from an **elevated** PowerShell 7 session:
+
+```powershell
+# Pin the build. To upgrade: take the new Windows zip URL from the GitHub releases page,
+# install it on one host, record the new exe hash here, then bump these two lines.
+$rhubarbUrl       = 'https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.14.0/Rhubarb-Lip-Sync-1.14.0-Windows.zip'
+$rhubarbExeSha256 = '9E289C6B5939EF6B306A61E8105EC721FD8D52B3CE950D08891EA3CC7DF5718D'
+
+$installDir = 'C:\Program Files\Rhubarb-Lip-Sync'
+$stage      = Join-Path $env:TEMP ('rhubarb-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $stage | Out-Null
+
+$zipPath = Join-Path $stage 'rhubarb-windows.zip'
+Invoke-WebRequest -Uri $rhubarbUrl -OutFile $zipPath
+Expand-Archive -LiteralPath $zipPath -DestinationPath $stage
+
+# Find the folder that holds rhubarb.exe. The zip's internal layout (one top-level folder or not)
+# was not inspected on 2026-11-11, so don't assume it.
+$exeFile = Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'rhubarb.exe' | Select-Object -First 1
+if (-not $exeFile) { throw 'rhubarb.exe not found in the zip.' }
+$top = $exeFile.Directory
+if ($top.FullName -eq (Get-Item $stage).FullName) { Remove-Item -LiteralPath $zipPath }   # contents are at the zip root
+$exe = $exeFile.FullName
+if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $rhubarbExeSha256) {
+  throw 'rhubarb.exe hash does not match the pinned build; do not install it.'
+}
+
+# Upgrade: replace the folder as a whole, so no old res files are left behind.
+if (Test-Path $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
+Move-Item -LiteralPath $top.FullName -Destination $installDir
+Remove-Item -LiteralPath $stage -Recurse -Force
+
+# Add to the Machine PATH once.
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+if (($machinePath -split ';') -notcontains $installDir) {
+  [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $installDir), 'Machine')
+}
+```
+
+Verify in a **new** PowerShell window (an already-open shell keeps its old `PATH`):
+
+```powershell
+(Get-Command rhubarb).Source      # Expected: C:\Program Files\Rhubarb-Lip-Sync\rhubarb.exe
+rhubarb --version                 # Expected: Rhubarb Lip Sync version 1.14.0
+
+# Smoke test in both recognisers (English pocketSphinx, and phonetic for other languages)
+$wav = Join-Path $env:TEMP 'rhubarb-smoke.wav'
+ffmpeg -y -loglevel error -f lavfi -i 'sine=frequency=220:sample_rate=16000:duration=1.5' -ac 1 $wav
+rhubarb -f json -o "$wav.json" --extendedShapes GHX $wav                        # exit 0, mouthCues present
+rhubarb -f json -o "$wav.phonetic.json" --recognizer phonetic $wav              # exit 0
+```
+
+Record the install in the parity journal on the host where it was installed:
+
+```powershell
+Import-Module ATAP.Utilities.SystemParityMonitor.PowerShell
+
+Add-ParityChangeEntry `
+  -Category       Files `
+  -Item           'Rhubarb Lip Sync (rhubarb.exe + res) direct-download install' `
+  -OldValue       'not installed' `
+  -NewValue       'C:\Program Files\Rhubarb-Lip-Sync 1.14.0, rhubarb.exe SHA-256 9E289C6B5939EF6B306A61E8105EC721FD8D52B3CE950D08891EA3CC7DF5718D; on Machine PATH' `
+  -PeerHostName   'utat01' `
+  -PeerActionKind Manual `
+  -PeerAction     'Install Rhubarb Lip Sync per NewComputerSetup.md "(Optional) AceVideo lip sync tooling: Rhubarb Lip Sync" from its GitHub releases page with the same pinned build (verify the exe SHA-256), keep res next to the exe, confirm (Get-Command rhubarb).Source and rhubarb --version in a new shell, then run Confirm-ParityChangeApplied.' `
+  -Reason         'AceVideo lip sync for the presenter avatar; installed and upgraded only from GitHub releases; must resolve from the Machine PATH for BuildMaster.'
+```
+
+As with VTracer, `Invoke-ParityAudit` does not yet inventory direct-download tools, so the journal
+entry is the only parity record for Rhubarb Lip Sync.
+
+## (Optional) AceVideo narration voices: Windows French and Spanish text-to-speech
+
+The AceVideo pipeline narrates its training videos in English, French and Spanish with **local
+Windows voices** through `System.Speech` (decision of 2026-11-11; Azure neural voices are a later
+upgrade, SC-0551). Windows ships only the English (`en-US`) voices: Microsoft David, Zira and Mark.
+**French (France) and Spanish (Mexico) must be added on every computer that renders videos.**
+
+| Language | Windows capability | Voices it adds (confirmed on UTAT022, 2026-11-11) |
+| --- | --- | --- |
+| French (France) | `Language.TextToSpeech~~~fr-FR~0.0.1.0` | Microsoft Hortense, Julie, Paul, plus Hortense Desktop |
+| Spanish (Mexico) | `Language.TextToSpeech~~~es-MX~0.0.1.0` | Microsoft Sabina, Raul, plus Sabina Desktop |
+
+The pipeline uses **Microsoft Mark** (en-US), **Microsoft Paul** (fr-FR) and **Microsoft Raul** (es-MX).
+No restart was needed on UTAT022. A script version of the install below, with a log and a JSON
+result, is `Install-AceVideoVoices.ps1` (`_Planning` `_generated/Sprint0017/TrainingVideos/ACE-001-Intro/`).
+
+**Install with PowerShell (preferred, repeatable).** From an **elevated** PowerShell 7 session:
+
+```powershell
+$voiceCapabilities = @(
+  'Language.TextToSpeech~~~fr-FR~0.0.1.0'
+  'Language.TextToSpeech~~~es-MX~0.0.1.0'
+)
+foreach ($name in $voiceCapabilities) {
+  $cap = Get-WindowsCapability -Online -Name $name
+  if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $name }
+}
+Get-WindowsCapability -Online -Name 'Language.TextToSpeech*' | Where-Object State -eq 'Installed' |
+  Select-Object Name, State
+```
+
+This downloads from Windows Update, so it needs internet access, and it can take several minutes.
+A restart or sign-out may be needed before the voices appear.
+
+**Or install through Settings:** Settings → Time & language → Speech → Manage voices → Add voices,
+then add French (France) and Spanish (Mexico). On 2026-11-11 on UTAT022, adding voices this way did
+not leave the French or Spanish capability installed, so always run the check below afterwards. The
+Settings page can also offer Narrator "natural" voices; those are separate app packages that
+`System.Speech` cannot use.
+
+**Verify** in a new, unelevated PowerShell 7 window:
+
+```powershell
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.GetInstalledVoices() | ForEach-Object { '{0} | {1}' -f $_.VoiceInfo.Name, $_.VoiceInfo.Culture }
+$s.Dispose()
+# Expected: at least one fr-FR voice and one es-MX voice, as well as the en-US voices
+```
+
+Record the change in the parity journal on the host where the voices were installed:
+
+```powershell
+Import-Module ATAP.Utilities.SystemParityMonitor.PowerShell
+
+Add-ParityChangeEntry `
+  -Category       WindowsFeatures `
+  -Item           'Windows text-to-speech voices fr-FR and es-MX (Language.TextToSpeech capabilities)' `
+  -OldValue       'en-US voices only' `
+  -NewValue       'Language.TextToSpeech~~~fr-FR~0.0.1.0 and Language.TextToSpeech~~~es-MX~0.0.1.0 Installed; voices visible to System.Speech: <list them>' `
+  -PeerHostName   'utat01' `
+  -PeerActionKind Command `
+  -PeerAction     'Run the elevated install in NewComputerSetup.md "(Optional) AceVideo narration voices", then the System.Speech check in a new shell, then Confirm-ParityChangeApplied.' `
+  -Reason         'AceVideo narration in French and Spanish with local Windows voices.'
+```
+
 ## Google Antigravity setup on a new Windows 11 computer
 
 Use the steps in this section to install Google Antigravity on a new workstation and connect it to the current sprint's local repositories.
+
+Use the [AI desktop app registration](#221-register-ai-desktop-apps-for-utat022-class-workstations)
+to select the standalone App. Add the active sprint's approved repository folders
+through the App's project controls. The configuration-file and lifecycle automation
+below describes a proposed integration that requires a verified interface for the
+installed App. [Google Antigravity project setup](https://www.antigravity.google/docs/getting-started)
 
 ### Install prerequisites
 

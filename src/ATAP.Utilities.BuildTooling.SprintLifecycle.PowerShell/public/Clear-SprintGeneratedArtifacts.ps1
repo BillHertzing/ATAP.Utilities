@@ -58,6 +58,12 @@ function Clear-SprintGeneratedArtifacts {
   .PARAMETER Force
     Bypasses the Medium-impact confirmation prompt.  Use for agent/pipeline
     invocations.
+  .PARAMETER GeneratedArtifactDisposition
+    Optional path to the disposition verified by the independent artifact guard.
+  .PARAMETER GeneratedArtifactArchive
+    Optional folder of a checked copy of the sprint's _generated folders. The
+    guard accepts cited files and folders that the copy holds unchanged, and
+    refuses while any file, cited or not, is missing from the copy or changed.
   .OUTPUTS
     [PSCustomObject] with fields:
       sprintNumber          [string]   — sprint passed in
@@ -100,6 +106,12 @@ function Clear-SprintGeneratedArtifacts {
     [Parameter(Mandatory = $false)]
     [ValidateNotNullOrEmpty()]
     [string]$PlanningRoot,
+
+    [Parameter(Mandatory = $false)]
+    [string]$GeneratedArtifactDisposition,
+
+    [Parameter(Mandatory = $false)]
+    [string]$GeneratedArtifactArchive,
 
     [Parameter(Mandatory = $false)]
     [switch]$Force
@@ -167,11 +179,13 @@ function Clear-SprintGeneratedArtifacts {
     # whole clear; nothing is removed from any worktree.
     $generatedArtifactState = $null
     if ($workTrees.Count -gt 0) {
-      $generatedArtifactState = Get-SprintGeneratedArtifactState `
-        -WorktreePaths @($workTrees.FullName) -PlanningRoot $PlanningRoot
+      $generatedParameters = @{ WorktreePaths = @($workTrees.FullName); PlanningRoot = $PlanningRoot }
+      if ($PSBoundParameters.ContainsKey('GeneratedArtifactDisposition')) { $generatedParameters.GeneratedArtifactDisposition = $GeneratedArtifactDisposition }
+      if ($PSBoundParameters.ContainsKey('GeneratedArtifactArchive')) { $generatedParameters.GeneratedArtifactArchive = $GeneratedArtifactArchive }
+      $generatedArtifactState = Get-SprintGeneratedArtifactState @generatedParameters
       if (-not $generatedArtifactState.Ok) {
         $msg = "Refusing to clear _generated/: $($generatedArtifactState.Failures -join ', ') " +
-          "($(@($generatedArtifactState.TrackedPaths).Count) tracked, $(@($generatedArtifactState.CitedPaths).Count) cited). " +
+          "($(@($generatedArtifactState.TrackedPaths).Count) tracked, $(@($generatedArtifactState.CitedPaths).Count) cited, $(@($generatedArtifactState.UnarchivedPaths).Count) not in the checked copy). " +
           'Relocate cited evidence to InformationForTheFuture (R-38) and untrack _generated files first.'
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $msg
         $errors.Add($msg)

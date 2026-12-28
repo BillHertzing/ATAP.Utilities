@@ -12,7 +12,7 @@
     RootModule           = 'ATAP.Utilities.DatabaseManagement.Powershell.psm1'
 
     # Version number of this module.
-    ModuleVersion        = '0.1.24'
+    ModuleVersion        = '0.1.30'
 
     # Supported PSEditions
     CompatiblePSEditions = 'Desktop', 'Core'
@@ -77,7 +77,7 @@
     'Get-InstalledDatabaseInformation', 'Get-InstantiationSourceModuleInventory',
     'Get-InstantiationVersionRuleGraph',
     'Initialize-SqlServiceLogin', 'Install-SqlServerInstance',
-    'Invoke-DatabasePackageRehearsal', 'Invoke-Flyway', 'Invoke-FlywayRehearsal',
+    'Invoke-DatabasePackageRehearsal', 'Invoke-DatabaseProvisioningDeploymentPrincipal', 'Invoke-Flyway', 'Invoke-FlywayRehearsal',
     'Invoke-SqlServerBackup', 'Protect-SqlServerBackupArtifact', 'Restore-SqlServerBackupArtifact',
     'Publish-SqlServerBackupArtifact', 'Install-ProductionDatabaseBackupScheduledTasks',
     'Test-DatabaseBackupHealth', 'New-CobianAppJobs', 'New-CobianSqlJobs',
@@ -91,6 +91,7 @@
     'Test-DatabaseSeedIdempotency',
     'Set-SqlDatabaseRoleMembership',
     'Set-SqlDatabasePackageDeploymentPrincipal',
+    'Set-DatabaseBackupPrincipal',
     'Test-FlywayMigrationSafety', 'Get-FlywaySchemaVersion'
 
     # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.

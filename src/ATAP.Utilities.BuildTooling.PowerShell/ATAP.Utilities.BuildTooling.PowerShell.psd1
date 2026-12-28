@@ -12,7 +12,7 @@
     RootModule           = 'ATAP.Utilities.BuildTooling.PowerShell.psm1'
 
     # Version number of this module.
-    ModuleVersion        = '0.1.13'
+    ModuleVersion        = '0.1.91'
 
     # Supported PSEditions
     CompatiblePSEditions = @('Core')
@@ -101,7 +101,7 @@
     'Get-DatabasePackageBuildContext', 'Get-DbConnectionStringSecretDescriptor',
     'Get-SprintEndContext', 'Get-SprintHistoryReconstruction',
     'Get-DeployedReleaseManifest', 'Get-IncorrectSymLinksAndJunctions',
-    'Get-JenkinsEnvSettings', 'Get-MergedPesterConfigurations',
+    'Get-JenkinsEnvSettings', 'Get-LocalGitWorktreeMetadata', 'Get-MergedPesterConfigurations',
     'Get-ModuleAsSymbolicLink', 'Get-ModuleHighestVersion',
     'Get-NumberOfFailingTestsFromTRX', 'Get-NuSpecFromManifest',
     'Get-ProjectsByActivity', 'Get-ProjectsFromSLN',
@@ -123,7 +123,7 @@
     'Invoke-SprintEndOverviewClose',
     'Invoke-SprintEndLifecycle',
     'Invoke-PairedTierPromotion',
-    'Invoke-PromotedModuleTests', 'Invoke-PromotedPackageTests',
+    'Invoke-PromotedModuleTests', 'Invoke-PromotedPackageTests', 'New-PackageAttestation',
     'Invoke-PSModulePesterTests', 'Invoke-PSModulePSScriptAnalyzer',
     'Invoke-WithFileLock', 'List-ProGetApiKeys', 'List-ProGetConnectors',
     'List-ProGetFeeds', 'Merge-PesterConfiguration',
@@ -147,7 +147,7 @@
     'Promote-DatabaseChangePackage', 'Promote-ProGetPackage',
     'Publish-DatabaseChangePackageToProGet', 'Publish-NuGetPackageToProGet',
     'Publish-PSModuleToProGet', 'Publish-PSModuleToProGetFeed',
-    'Set-PSModuleFileSignature', 'Test-PSModulePackageSignature',
+    'Set-PSModuleFileSignature', 'Test-ApplicationClassification', 'Test-PSModulePackageSignature',
     'Publish-PSPackage', 'Publish-UniversalPackageToProGet',
     'Read-SourceAndCreateRules',
     'Register-ProGetFeedSet',

@@ -75,10 +75,14 @@ Before starting L1, confirm:
   - `CSharpPackage-5Stage`
   - `PowerShellModule-5Stage`
   - `ReleaseBundle-6Stage`
-- The ProGet base URL is known. Current documentation examples use
-  `http://localhost:50000`.
-- The ProGet API key is available to the operator from the approved secret
-  source. It must be pasted only into a BuildMaster sensitive variable.
+- The ProGet base URL is known: `https://<proget-host>:50000` (on UTAT022,
+  `https://utat022:50000`). The old `http://localhost:50000` endpoint is dead.
+- The ProGet credential is supplied **only as a SecretName**: the non-secret
+  variable `ProGetApiKeySecretName` = `ProGet.BuildMaster.API.Key.<proget-host>`,
+  resolved by `Get-SecretATAP` in the stage runner. Never paste a raw ProGet
+  key into any BuildMaster variable, sensitive or not (Task 13.62, SC-0288).
+  A raw `ProGetApiKey` variable found on an application is deleted, as was done
+  for `ATAP.Utilities-CSharp` on 2026-11-19.
 
 If any precondition fails, pause L1 and update **Issues and Observations**.
 
@@ -127,8 +131,8 @@ The exact UI labels must be verified during execution. Expected flow:
 
 ### 2.3 `ATAP.Utilities-CSharp` Variables
 
-Source: `SolutionDocumentation/BuildMaster-ProGet-CSharp-Package-Pipeline.md`
-§4.1 and `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/CSharpPackage-5Stage.otter`.
+Source: `SolutionDocumentation/BuildMaster-Pipeline-Topology.md` §1.1 (the older
+`ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md` §4.1 is superseded) and `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/CSharpPackage-5Stage.otter`.
 
 **Application-scope variables** (set once, stable across package builds):
 
@@ -136,7 +140,7 @@ Source: `SolutionDocumentation/BuildMaster-ProGet-CSharp-Package-Pipeline.md`
 | -------------- | --------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------ |
 | `SourcePath`   | `C:\BuildMaster\work\ATAP.Utilities\$ReleaseNumber` | No         | Confirm actual BuildMaster worktree path during UI session.                          |
 | `Branch`       | `<active-sprint-branch>`                        | No         | Default only; the Repository Monitor supplies the triggering branch at build scope.   |
-| `ProGetUrl`    | `http://localhost:50000`                            | No         | Confirm host-specific ProGet URL.                                                    |
+| `ProGetUrl`    | `https://utat022:50000`                            | No         | Confirm host-specific ProGet URL.                                                    |
 | `ProGetApiKeySecretName` | `ProGet.BuildMaster.API.Key.<service-host>`              | No         | Non-secret name; authenticated leaf resolution only.                                  |
 
 **Build-scope variables** (supplied by the concrete C# Repository Monitor or manual build):
@@ -165,7 +169,7 @@ Execution notes (final state, verified 2026-05-14):
   | `$Configuration`   | `Release`                                                  |
   | `$MetaPackageName` | `ATAP.Utilities`                                           |
   | `$ProGetApiKeySecretName` | `ProGet.BuildMaster.API.Key.<service-host>`                        |
-  | `$ProGetUrl`       | `http://localhost:50000`                                   |
+  | `$ProGetUrl`       | `https://utat022:50000`                                   |
   | `$ProjectPath`     | `src\ATAP.Utilities.Philote\ATAP.Utilities.Philote.csproj` |
   | `$SourcePath`      | `C:\BuildMaster\work\ATAP.Utilities\$ReleaseNumber`        |
 
@@ -190,7 +194,7 @@ so no new application is required per module.
 | `ApplicationName` | `ATAP.Utilities-PowerShell`                         | No         | BuildMaster Application identity used in log/reason text.                                                     |
 | `Branch`          | `<active-sprint-branch>`                        | No         | Source branch for checkout. Update each sprint. Present in CSharp app; required here for the same reason.     |
 | `SourcePath`      | `C:\BuildMaster\work\ATAP.Utilities\$ReleaseNumber` | No         | Use the durable BuildMaster-managed path. Do NOT use a concrete Dropbox worktree path (see CSharp deviation). |
-| `ProGetUrl`       | `http://localhost:50000`                            | No         | Confirm host-specific ProGet URL.                                                                             |
+| `ProGetUrl`       | `https://utat022:50000`                            | No         | Confirm host-specific ProGet URL.                                                                             |
 | `ProGetApiKeySecretName` | `ProGet.BuildMaster.API.Key.<service-host>`              | No         | Non-secret name; authenticated leaf resolution only.                                                   |
 
 **Build-scope variables** (supplied by the poller at `New-BuildMasterBuild` call time):
@@ -220,7 +224,7 @@ Execution notes (final state, verified 2026-05-14):
   | `$ApplicationName` | `ATAP.Utilities-PowerShell`                         |
   | `$Branch`          | `<active-sprint-branch>`                        |
   | `$ProGetApiKeySecretName` | `ProGet.BuildMaster.API.Key.<service-host>`                 |
-  | `$ProGetUrl`       | `http://localhost:50000`                            |
+  | `$ProGetUrl`       | `https://utat022:50000`                            |
   | `$SourcePath`      | `C:\BuildMaster\work\ATAP.Utilities\$ReleaseNumber` |
 
 - The PowerShell plan derives the module location at runtime via `$ModulePath = $PathCombine($SourcePath, src\$ModuleName)`, so no `$ProjectPath` variable is needed on this app.
@@ -240,7 +244,7 @@ Source: `src/ATAP.Utilities.BuildTooling.BuildMaster/Plans/ReleaseBundle-6Stage.
 | `ReleaseTag`                                      | `<blank until release cut>`                           | No         | Use for release-tag builds, for example `v1.4.0`.                                                                                        |
 | `Branch`                                          | `<current release or sprint branch>`                  | No         | Branch fallback when `ReleaseTag` is blank.                                                                                              |
 | `SourcePath`                                      | `C:\BuildMaster\work\AceCommander\$ReleaseNumber`     | No         | Confirm actual product worktree path during UI session; also passed as `Get-BuildContext -ProjectPath` for the repo-root `version.json`. |
-| `ProGetUrl`                                       | `http://localhost:50000`                              | No         | Confirm host-specific ProGet URL.                                                                                                        |
+| `ProGetUrl`                                       | `https://utat022:50000`                              | No         | Confirm host-specific ProGet URL.                                                                                                        |
 | `ProGetApiKeySecretName`                          | `ProGet.BuildMaster.API.Key.<service-host>`                          | No         | Non-secret name; authenticated leaf resolution only.                                                                                     |
 | `ReleaseBundleExperimentalFeedName`               | `releasebundle-experimental`                          | No         | Universal Package feed.                                                                                                                  |
 | `ReleaseBundleDevelopmentFeedName`                | `releasebundle-development`                           | No         | Universal Package feed.                                                                                                                  |

@@ -56,6 +56,8 @@ Describe 'Remove-SprintBitwardenSecrets [public]' {
 
   AfterAll {
     Remove-Item Function:Get-BWSAccessToken -ErrorAction SilentlyContinue
+    # The release job reads secrets in this same process, so the fake must not stay behind.
+    Remove-Item Function:bws -ErrorAction SilentlyContinue
   }
 
   AfterEach {
@@ -170,6 +172,31 @@ Describe 'Remove-SprintBitwardenSecrets [public]' {
       $result.Count | Should -Be 2
       @($result | Where-Object { $_.skipped }).Count | Should -Be 2
       @($script:bwsCalls | Where-Object { $_ -like 'secret delete *' }).Count | Should -Be 0
+    }
+  }
+
+  Context 'BWS access token cleanup' -Tag 'Unit' {
+    It 'leaves no token it set, and keeps the caller token (preset: <Preset>)' -ForEach @(@{ Preset = $false }, @{ Preset = $true }) {
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', $(if ($Preset) { 'test-machine-token' } else { [NullString]::Value }), 'Process')
+
+      Remove-SprintBitwardenSecrets -DeveloperUsername 'tester' -HostList @('localhost') -Databases @('master') -Force -WhatIf | Out-Null
+
+      Test-Path Env:BWS_ACCESS_TOKEN | Should -Be $Preset
+    }
+
+    It 'leaves no token it set after <Label>' -ForEach @(@{ Label = 'an error' }, @{ Label = 'an early pipeline stop' }) {
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
+
+      if ($Label -eq 'an error') {
+        Mock Write-PSFMessage {}
+        Mock Write-PSFMessage { throw 'forced failure' } -ParameterFilter { $Message -like '*complete -*' }
+        { Remove-SprintBitwardenSecrets -DeveloperUsername 'tester' -HostList @('localhost') -Databases @('master') -Force } | Should -Throw '*forced failure*'
+      } else {
+        Remove-SprintBitwardenSecrets -DeveloperUsername 'tester' -HostList @('localhost') -Databases @('master') -Force | Select-Object -First 1 | Out-Null
+      }
+
+      Test-Path Env:BWS_ACCESS_TOKEN | Should -BeFalse
+      $script:bwsAccessTokenPurposes | Should -Contain 'ReadWrite'
     }
   }
 }

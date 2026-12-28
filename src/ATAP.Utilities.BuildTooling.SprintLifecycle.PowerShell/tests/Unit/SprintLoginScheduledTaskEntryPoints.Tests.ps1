@@ -15,7 +15,8 @@ BeforeAll {
     [CmdletBinding(SupportsShouldProcess)]
     param([string[]]$DeveloperNames, [switch]$Force)
   }
-  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param() }
+  function Clear-BuildMasterSprintVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryApplicationMap) }
+  function Set-SprintBuildMasterPathVariables { [CmdletBinding(SupportsShouldProcess)] param([hashtable]$RepositoryRoots, [string]$BuildMasterBaseUrl) [pscustomobject]@{ errors = @() } }
   function Get-DbaDatabase {
     [CmdletBinding()]
     param([string]$SqlInstance, [string]$Database, [switch]$EnableException)
@@ -24,7 +25,7 @@ BeforeAll {
   function Set-SprintBoundaryContext {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Boundary, [string]$SharedVSCodeWorktreePath, [string]$GitRoot,
-      [string[]]$WorktreePaths, [switch]$SkipLoginScheduledTasks, [string]$ProfiledRemotingPolicy)
+      [string[]]$WorktreePaths, [switch]$SkipLoginScheduledTasks, [string]$ProfiledRemotingPolicy, [string]$EvidenceRoot)
   }
   function Write-PSFMessage { param([string]$FunctionName, [string]$ModuleName, [string]$Level, [string]$Message) }
 }
@@ -64,7 +65,9 @@ Describe 'Task 15.208 public cleanup entrypoint gates' -Tag 'Unit' {
       [pscustomobject]@{ variablesCleared = @(); errors = @() }
     }
     Mock Set-SprintBoundaryContext { $script:callOrder.Add('boundary'); [pscustomobject]@{ Errors = @() } }
-    $script:invokeParameters = @{ GitRoot = $script:root; BuildMasterAdminApiKeySecretName = 'fixture'; Confirm = $false }
+    # Live Apply requires an absolute working evidence root outside every repository worktree.
+    $script:evidenceRoot = Join-Path $TestDrive 'evidence'
+    $script:invokeParameters = @{ GitRoot = $script:root; EvidenceRoot = $script:evidenceRoot; BuildMasterAdminApiKeySecretName = 'fixture'; Confirm = $false }
   }
 
   It 'checks both selected End bindings before health and all cleanup effects' {

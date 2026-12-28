@@ -19,10 +19,6 @@ namespace AService01 {
     public const string MySQLConnectionStringDefault = "ThereIsNoDefault";
     public const string SQLServerConnectionStringConfigRootKey = "SQLServerConnectionString";
     public const string SQLServerConnectionStringDefault = "ThereIsNoDefault";
-    public const string OrmLiteDialectProviderConfigRootKey = "ORMLiteDialectProvider";
-    public const string OrmLiteDialectProviderStringDefault = "SqlServerOrmLiteDialectProvider";
-    public const string OrmLiteDialectProviderGlobalConfigRootKey = "ORMLiteDialectProviderGlobal";
-    public const string OrmLiteDialectProviderGlobalStringDefault = "SqlServerOrmLiteDialectProvider";
 
     public const string DBConnectionStringConfigRootKey = "DBConnectionString";
     public const string DBConnectionStringDefault = "ConnectionStringsAreDefinedInEnvironmentVariablesAndUserSecrets"; //"@"Server=ncat016;Database=ATAPUtilities;Integrated Security=true";

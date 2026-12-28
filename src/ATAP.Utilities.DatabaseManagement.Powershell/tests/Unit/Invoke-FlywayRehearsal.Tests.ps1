@@ -108,7 +108,8 @@ Describe 'Invoke-FlywayRehearsal' -Tag 'Unit' {
 
     $result.RehearsalDb | Should -Be 'custom-rehearsal'
     Should -Invoke Invoke-DatabaseSqlNonQuery -Times 1 -Exactly -Scope It -ParameterFilter {
-      $CommandText.Contains('CREATE DATABASE [custom-rehearsal]')
+      $CommandText.Contains('CREATE DATABASE [custom-rehearsal]') -and
+      $CommandText.Contains('ALTER DATABASE [custom-rehearsal] SET AUTO_CLOSE OFF;')
     }
   }
 

@@ -29,10 +29,17 @@ function Invoke-Flyway {
   .PARAMETER DatabaseName
   The name of the database to migrate.
 
+  .PARAMETER ExpectedDatabaseName
+  Optional explicit exact catalog binding. When omitted, generic behavior is unchanged
+  and no reserved catalog placeholder is emitted. This parameter grants no authority.
+
   .PARAMETER Environment
-  The target environment: 'Development', 'Testing', 'Production', or 'Experimental'.
+  The target environment: 'Experimental', 'Development', 'Integration', 'QA', or 'Production'.
+  'Testing' is accepted as a deprecated alias with identical behaviour.
+  Integration, QA and Testing all resolve to the Flyway 'testing' environment (TEST URL prefix),
+  so flyway.toml keeps a single test environment.
   This parameter drives the value of SqlInstance:
-  - Development, Testing, Production: SqlInstance is set to match the Environment value
+  - Development, Testing, Integration, QA, Production: SqlInstance is set to match the Environment value
   - Experimental: SqlInstance is left blank (uses default instance)
 
   .PARAMETER DatabaseHost
@@ -113,6 +120,11 @@ function Invoke-Flyway {
     # region Database connection parameters
     [Parameter(Mandatory = $true, Position = 0, ValueFromPipelineByPropertyName = $true)]
     [string]$DatabaseName,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateNotNullOrEmpty()]
+    [ValidatePattern('\A[A-Za-z0-9_-]{1,64}\z')]
+    [string]$ExpectedDatabaseName,
 
     [Parameter(Mandatory = $false, ValueFromPipelineByPropertyName = $true)]
     [string]$Environment,
@@ -319,7 +331,13 @@ function Invoke-Flyway {
     }
 
     $DatabaseName = Get-PVal -ParameterName 'DatabaseName' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DatabaseName" -Settings $databasesCollection -DefaultValue $DatabaseName
-    $Environment = Get-PVal -ParameterName 'Environment' -originalPSBoundParameters $PSBoundParameters -DefaultValue $Environment -ValidValues @('Production', 'Testing', 'Development', 'Experimental') -AllowMissing
+    $hasExpectedDatabaseName = $PSBoundParameters.ContainsKey('ExpectedDatabaseName')
+    if ($hasExpectedDatabaseName -and
+      -not [string]::Equals($DatabaseName, $ExpectedDatabaseName, [StringComparison]::Ordinal)) {
+      throw 'Resolved database does not match ExpectedDatabaseName.'
+    }
+
+    $Environment = Get-PVal -ParameterName 'Environment' -originalPSBoundParameters $PSBoundParameters -DefaultValue $Environment -ValidValues @('Production', 'Testing', 'Integration', 'QA', 'Development', 'Experimental') -AllowMissing
     $DBConnectionStringSecretName = Get-PVal -ParameterName 'DBConnectionStringSecretName' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DBConnectionStringSecretName" -Settings $databasesCollection -DefaultValue $DBConnectionStringSecretName -AllowMissing
     $DBConnectionStringDBSecretName = Get-PVal -ParameterName 'DBConnectionStringDBSecretName' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.DBConnectionStringDBSecretName" -Settings $databasesCollection -DefaultValue $DBConnectionStringDBSecretName -AllowMissing
     if ([string]::IsNullOrWhiteSpace($DBConnectionStringDBSecretName)) {
@@ -360,6 +378,21 @@ function Invoke-Flyway {
     $FlywayDataPath = Get-PVal -ParameterName 'FlywayDataPath' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.FlywayDataPath" -Settings $databasesCollection -DefaultValue $FlywayDataPath
     $FlywayTomlPath = Get-PVal -ParameterName 'FlywayTomlPath' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.FlywayTomlPath" -Settings $databasesCollection -DefaultValue $FlywayTomlPath
     $FlywayAdditionalArgs = Get-PVal -ParameterName 'FlywayAdditionalArgs' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.FlywayAdditionalArgs" -Settings $databasesCollection -DefaultValue $FlywayAdditionalArgs -AllowMissing
+    if ($hasExpectedDatabaseName) {
+      foreach ($argument in $FlywayAdditionalArgs) {
+        if ([string]::IsNullOrWhiteSpace($argument) -or -not $argument.Trim().StartsWith('-')) {
+          throw 'Exact target binding requires individual Flyway option tokens.'
+        }
+        $option = ($argument.Trim().TrimStart('-') -split '=', 2)[0].Trim().ToLowerInvariant()
+        $option = $option -replace '^flyway\.', ''
+        if ($option -match '\s' -or $option -in @('url', 'configfiles', 'environment',
+            'placeholderreplacement', 'placeholderprefix', 'placeholdersuffix', 'placeholderseparator') -or
+          $option -eq 'placeholders.atap_required_catalog' -or $option -match '^environments\.') {
+          throw 'Flyway option conflicts with the explicit exact target binding.'
+        }
+      }
+    }
+
     $PackageName = Get-PVal -ParameterName 'PackageName' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.PackageName" -Settings $databasesCollection -DefaultValue $PackageName -AllowMissing
     $PackageVersion = Get-PVal -ParameterName 'PackageVersion' -originalPSBoundParameters $PSBoundParameters -dottedPath "$databaseName.$Environment.PackageVersion" -Settings $databasesCollection -DefaultValue $PackageVersion -AllowMissing
 
@@ -410,25 +443,33 @@ function Invoke-Flyway {
     }
 
 
-    # Git metadata
+    # Git metadata. Informational only: it fills the GITTAG/GITCOMMIT placeholders. A current
+    # directory that is not a git working tree (git prints nothing and exits non-zero), a missing
+    # git, or any lookup failure yields marker values and is never a run error (V6-040-EXP-01: a
+    # null .Trim() here once failed a rehearsal whose Flyway validate had succeeded).
     function Get-GitMeta {
       param([string]$StartDir)
-      $git = Get-Command git -ErrorAction SilentlyContinue
-      if (-not $git) { return @{ Tag = '(no-git)'; Commit = '(no-git)' } }
-      $tag = $null; try { $tag = (git -C $StartDir describe --tags --abbrev=0 2>$null).Trim() } catch { $null = $_ }
-      if (-not $tag) { $tag = '(untagged)' }
-      $commit = (git -C $StartDir rev-parse --short HEAD 2>$null).Trim(); if (-not $commit) { $commit = '(no-commit)' }
-      @{ Tag = $tag; Commit = $commit }
+      if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return @{ Tag = '(no-git)'; Commit = '(no-git)' } }
+      $tag = $null
+      try { $tag = [string](@(git -C $StartDir describe --tags --abbrev=0 2>$null) | Select-Object -First 1) } catch { $null = $_ }
+      $commit = $null
+      try { $commit = [string](@(git -C $StartDir rev-parse --short HEAD 2>$null) | Select-Object -First 1) } catch { $null = $_ }
+      @{
+        Tag    = $(if ([string]::IsNullOrWhiteSpace($tag)) { '(untagged)' } else { $tag.Trim() })
+        Commit = $(if ([string]::IsNullOrWhiteSpace($commit)) { '(no-commit)' } else { $commit.Trim() })
+      }
     }
 
-    try {
-      $gitMeta = Get-GitMeta -StartDir (Resolve-Path .)
-      if (-not $GitTag) { $GitTag = $gitMeta.Tag }
-      if (-not $GitCommit) { $GitCommit = $gitMeta.Commit }
-    } catch {
-      $msg = "Failed obtaining git metadata. Exception: $($_.Exception.Message)"
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Warning -Message $msg
-      $script:errors.Add($msg) | Out-Null
+    if (-not $GitTag -or -not $GitCommit) {
+      try {
+        $gitMeta = Get-GitMeta -StartDir ([string](Resolve-Path .))
+        if (-not $GitTag) { $GitTag = $gitMeta.Tag }
+        if (-not $GitCommit) { $GitCommit = $gitMeta.Commit }
+      } catch {
+        if (-not $GitTag) { $GitTag = '(unknown)' }
+        if (-not $GitCommit) { $GitCommit = '(unknown)' }
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Git metadata unavailable; using '(unknown)'. Exception: $($_.Exception.Message)"
+      }
     }
 
     # Pre-compute manifest values list (used later as env var)
@@ -486,8 +527,14 @@ function Invoke-Flyway {
       $env:FLYWAY_TRUSTSERVERCERT = 'true'
 
       # Set FLYWAY_URL from the JDBC connection string
-      $environmentKey = $Environment.ToLowerInvariant()
-      $envPrefix = switch ($Environment) {
+      # Runtime tier names Integration and QA, and the deprecated alias Testing, share one Flyway environment.
+      $flywayEnvironment = switch ($Environment) {
+        'Integration' { 'Testing' }
+        'QA' { 'Testing' }
+        default { $Environment }
+      }
+      $environmentKey = $flywayEnvironment.ToLowerInvariant()
+      $envPrefix = switch ($flywayEnvironment) {
         'Production' { 'PROD' }
         'Testing' { 'TEST' }
         'Development' { 'DEV' }
@@ -560,6 +607,9 @@ function Invoke-Flyway {
       # diagnostic output, so callers must explicitly opt in through FlywayAdditionalArgs.
       $flywayParams = @("-configFiles=$FlywayTomlPath", "-environment=$environmentKey")
       if ($FlywayAdditionalArgs) { $flywayParams += $FlywayAdditionalArgs }
+      if ($hasExpectedDatabaseName) {
+        $flywayParams += "-placeholders.atap_required_catalog=$ExpectedDatabaseName"
+      }
       $flywayParams += $FlywayCommand
 
       if ($PSCmdlet.ShouldProcess($FlywayTomlPath, "flyway $FlywayCommand [$environmentKey]")) {

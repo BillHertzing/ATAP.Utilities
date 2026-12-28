@@ -101,7 +101,7 @@ Build:
 - assign 'Prelease' or 'released" (or use a function that accepts a version and returns an enumeration value)
 - generate the module file from the individual functions
 - generate dependency information from the module file and from existing manifest (SWBOM documentation and update manifest)
-- generate Help for functions (platypus), update functions inline help, generate help files
+- generate Help for functions, update functions inline help, generate help files
 - generate API documentation (Postman)
 - generate static site documentation (FxDoc)
 - update the ReadMe and ReleaseNotes (make release notes from commit messages)

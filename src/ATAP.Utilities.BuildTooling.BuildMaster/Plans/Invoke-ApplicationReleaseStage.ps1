@@ -57,7 +57,8 @@ function Invoke-ApplicationReleaseStage {
     preceding stage evidence, and downloaded destination bytes. Never builds,
     applies a database, installs a service, or publishes external distributions.
     The product must be admitted by ApplicationReleaseAuthenticodeSigning.ps1, which also
-    supplies the referenced database pin (Task 16.78); nothing product-specific is a literal here.
+    supplies the referenced database pin (Task 16.78). The adopted AceCommander experimental
+    database dependency has one exact, Experimental-only context exception.
   .PARAMETER ContextPath
     Operator-approved nonsecret release context JSON.
   .PARAMETER ExpectedContextSha256
@@ -89,20 +90,107 @@ function Invoke-ApplicationReleaseStage {
     if ((Get-FileHash -LiteralPath $ContextPath -Algorithm SHA256).Hash -ine $ExpectedContextSha256) { throw 'Release context hash mismatch.' }
     $context = Get-Content -LiteralPath $ContextPath -Raw | ConvertFrom-Json
     $productId = [string]$context.productId
+    $contextDatabase = if ($context.PSObject.Properties['databasePackageReference']) { $context.databasePackageReference } else { $null }
+    $databaseSelector = @{ ReleaseVersion = [string]$context.version }
+    if ($null -ne $contextDatabase -and $contextDatabase.PSObject.Properties['pinnedVersion']) {
+      $databaseSelector.DatabasePackagePinnedVersion = [string]$contextDatabase.pinnedVersion
+    }
     # Evaluate the approval boundary in a child scope so its Set-StrictMode does not leak here.
     $boundaryPath = Join-Path $PSScriptRoot 'ApplicationReleaseAuthenticodeSigning.ps1'
     $databaseAdmission = & {
-      param($Path, $Product)
+      param($Path, $Product, $Selector)
       . $Path
       $null = Get-ApplicationReleaseAuthenticodeContract -ProductId $Product
-      Get-ApplicationReleaseDatabaseAdmission -ProductId $Product
-    } $boundaryPath $productId
+      Get-ApplicationReleaseDatabaseAdmission -ProductId $Product @Selector
+    } $boundaryPath $productId $databaseSelector
     # Stable SemVer only; build metadata is allowed because ProGet keys universal packages by the base version.
     $versionMatch = [regex]::Match([string]$context.version, '\A(?<base>(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z')
-    if ($context.ceilingTier -cne 'Production' -or -not $versionMatch.Success) { throw "Expected a stable $productId Production-ceiling context." }
+    # Experimental Commander dependencies cannot enter the Production route through a changed
+    # ceiling, a different database reference, or an omitted context reference.
+    $successorCommander = $productId -ceq 'AceCommander' -and $versionMatch.Groups['base'].Value -ceq '0.1.20'
+    if ($successorCommander -and ([string]$context.version -cne '0.1.20' -or
+        [string]$context.feedVersion -cne '0.1.20' -or $context.ceilingTier -cne 'Production' -or
+        [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or
+        $databaseAdmission.PinnedVersion -cne '0.1.37' -or $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+        $databaseAdmission.Feed -cne 'database-stable' -or
+        $databaseAdmission.NupkgSha256 -ine '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36')) {
+      throw 'AceCommander 0.1.20 requires the exact Production database 0.1.37 admission and Experimental origin feed.'
+    }
+    # AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 and 0.1.28 pair with database 0.1.43, retrieved from its Experimental origin feed (not on database-stable).
+    $successorCommander043 = $productId -ceq 'AceCommander' -and (
+      $versionMatch.Groups['base'].Value -cin @('0.1.23', '0.1.24', '0.1.25', '0.1.26', '0.1.27', '0.1.28') -or $databaseAdmission.PinnedVersion -ceq '0.1.43')
+    if ($successorCommander043 -and ([string]$context.version -cnotin @('0.1.23', '0.1.24', '0.1.25', '0.1.26', '0.1.27', '0.1.28') -or
+        [string]$context.feedVersion -cne [string]$context.version -or $context.ceilingTier -cne 'Production' -or
+        [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or
+        $databaseAdmission.PinnedVersion -cne '0.1.43' -or $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+        $databaseAdmission.Feed -cne 'database-experimental' -or
+        $databaseAdmission.NupkgSha256 -ine 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2')) {
+      throw 'AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 and 0.1.28 require the exact Production database 0.1.43 admission and Experimental origin feed.'
+    }
+    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37', '0.1.38', '0.1.39', '0.1.40')
+    $releaseBase = $versionMatch.Groups['base'].Value
+    $productionCommander = $productId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
+    if ($productionCommander -or $databaseAdmission.PinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46', '0.1.47', '0.1.49', '0.1.50')) {
+      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.40') { '0.1.50' } elseif ($releaseBase -ceq '0.1.39') { '0.1.49' } elseif ($releaseBase -ceq '0.1.38') { '0.1.47' } elseif ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+      if (-not $productionCommander -or [string]$context.version -cne $releaseBase -or
+          [string]$context.feedVersion -cne $releaseBase -or $context.ceilingTier -cne 'Production' -or
+          [string]$context.experimentalFeed -cne 'releasebundle-experimental' -or
+          $databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne $expectedDatabaseVersion -or
+          $databaseAdmission.CompatibleVersionRange -cne "[$expectedDatabaseVersion]" -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          ($expectedDatabaseVersion -ceq '0.1.44' -and
+            $databaseAdmission.NupkgSha256 -ine 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24')) {
+        throw "AceCommander $releaseBase requires the exact Production database $expectedDatabaseVersion admission and Experimental origin feed."
+      }
+    }
+    $commander037 = -not ($successorCommander -or $successorCommander043 -or $productionCommander) -and $productId -ceq 'AceCommander' -and (
+      $versionMatch.Groups['base'].Value -ceq '0.1.19' -or $databaseAdmission.PinnedVersion -ceq '0.1.37')
+    $experimentalCommander = $commander037 -or ($productId -ceq 'AceCommander' -and (
+      $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1' -or
+      [string]$contextDatabase.pinnedVersion -ceq '0.1.19-Sprint.1' -or $context.ceilingTier -ceq 'Experimental'))
+    if ($experimentalCommander) {
+      if ($commander037 -and ([string]$context.version -cne '0.1.19' -or
+          [string]$context.experimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.37 requires release 0.1.19 and the Experimental application feed.'
+      }
+      $expectedPin = if ($commander037) { '0.1.37' } else { '0.1.19-Sprint.1' }
+      $expectedHash = if ($commander037) {
+        '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36'
+      } else {
+        'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D'
+      }
+      if ($context.ceilingTier -cne 'Experimental' -or
+          [string]$contextDatabase.id -cne 'ATAPUtilities.Database' -or
+          [string]$contextDatabase.pinnedVersion -cne $expectedPin -or
+          [string]$contextDatabase.compatibleVersionRange -cne "[$expectedPin]" -or
+          [string]$contextDatabase.lifecycleCeiling -cne 'database-experimental' -or
+          [string]$contextDatabase.feed -cne 'database-experimental' -or
+          [string]$contextDatabase.nupkgSha256 -ine $expectedHash -or
+          $databaseAdmission.PinnedVersion -cne $expectedPin -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine $expectedHash) {
+        throw 'AceCommander experimental database requires the exact adopted context reference, feed, hash, and Experimental ceiling.'
+      }
+      if ($Stage -cne 'Experimental') { throw 'AceCommander experimental database dependency permits only the Experimental stage.' }
+    }
+    if ($productId -ceq 'AceCommander' -and -not $experimentalCommander) {
+      if ($null -eq $contextDatabase -or
+          (-not ($successorCommander -or $successorCommander043 -or $productionCommander) -and $databaseAdmission.PinnedVersion -cnotin @('0.1.20', '0.1.21')) -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z' -or
+          [string]$contextDatabase.id -cne $databaseAdmission.Id -or
+          [string]$contextDatabase.pinnedVersion -cne $databaseAdmission.PinnedVersion -or
+          [string]$contextDatabase.compatibleVersionRange -cne $databaseAdmission.CompatibleVersionRange -or
+          [string]$contextDatabase.lifecycleCeiling -cne $databaseAdmission.LifecycleCeiling -or
+          [string]$contextDatabase.feed -cne $databaseAdmission.Feed -or
+          [string]$contextDatabase.nupkgSha256 -ine $databaseAdmission.NupkgSha256) {
+        throw 'AceCommander Production requires the exact source-adopted database context reference, feed, and hash.'
+      }
+    }
+    if (-not $versionMatch.Success -or (-not $experimentalCommander -and $context.ceilingTier -cne 'Production')) { throw "Expected a stable $productId Production-ceiling context (or its exact admitted Experimental-only dependency)." }
     $feedVersion = $versionMatch.Groups['base'].Value
     if ($context.PSObject.Properties['feedVersion'] -and [string]$context.feedVersion -cne $feedVersion) { throw 'Context feedVersion disagrees with the base of its version.' }
-    $contextDatabase = if ($context.PSObject.Properties['databasePackageReference']) { $context.databasePackageReference } else { $null }
     if ($null -ne $contextDatabase -and ([string]$contextDatabase.id -cne $databaseAdmission.Id -or [string]$contextDatabase.pinnedVersion -cne $databaseAdmission.PinnedVersion -or
         ($databaseAdmission.CompatibleVersionRange -and [string]$contextDatabase.compatibleVersionRange -cne $databaseAdmission.CompatibleVersionRange) -or
         ($databaseAdmission.LifecycleCeiling -and [string]$contextDatabase.lifecycleCeiling -cne $databaseAdmission.LifecycleCeiling))) {

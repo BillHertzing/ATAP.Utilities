@@ -87,13 +87,13 @@ captured and can be safely replayed by PowerShell.
 | Field                    | Value                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------ |
 | Host                     | `utat022`                                                                            |
-| BuildMaster URL          | `http://localhost:50017`                                                             |
+| BuildMaster URL          | `https://utat022:50017`                                                              |
 | SQL Server               | `localhost\PRODUCTION`                                                               |
 | BuildMaster database     | `BuildMaster`                                                                        |
 | Windows service          | `INEDOBMSVC`                                                                         |
 | Service account          | `NetworkService` until a dedicated service account is required                       |
 | Admin API key secret     | `BuildMaster.Admin.API.Key.<service-host>` (Bitwarden Secrets Manager; read via `Get-SecretATAP`)   |
-| ProGet URL               | `http://localhost:50000`                                                             |
+| ProGet URL               | `https://utat022:50000`                                                              |
 | ProGet identity used by plans | Non-secret variable `ProGetApiKeySecretName` = `ProGet.BuildMaster.API.Key.<service-host>` |
 
 ### Target applications
@@ -104,10 +104,13 @@ captured and can be safely replayed by PowerShell.
 | `ATAP.Utilities-PowerShell`  | `global::PowerShellModule-5Stage`      | Build and promote all ATAP.Utilities PowerShell modules through one parameterized application.             |
 | `AceCommander-ReleaseBundle` | `global::ReleaseBundle-6Stage`         | Build and promote the AceCommander Release Bundle. The Distribution stage remains deferred in Sprint 0007. |
 | `ATAPUtilitiesDatabase`      | `global::DatabaseChangePackage-5Stage` | Build and promote ATAP.Utilities database change packages. See §15 for application variables.              |
-| `AceCommanderDatabase`       | `global::DatabaseChangePackage-5Stage` | Build and promote AceCommander database change packages. See §15 for application variables.                |
+| `AceCommanderDatabase`       | `global::DatabaseChangePackage-5Stage` | Planned, but **not present** in the live BuildMaster on 2026-11-19. See §15 for application variables.     |
 
-`AceCommander-CSharp` may be added later if AceCommander library packages need
-their own C# package application. It is not required for the Stream L target.
+`AceCommander-CSharp` may be added later if Ace library packages need their own
+C# package application. It is not required for the Stream L target, and it did
+not exist on 2026-11-19. The live application catalog, which includes the Ace
+build and release applications added since Sprint 0007, is in
+[BuildMaster-Pipeline-Topology.md §3](BuildMaster-Pipeline-Topology.md#3-buildmaster-application-catalog).
 
 ---
 
@@ -138,7 +141,7 @@ Expected:
 
 - `INEDOBMSVC` is `Running`.
 - The SQL query returns `BuildMaster`.
-- `http://localhost:50017` opens the BuildMaster UI.
+- `https://utat022:50017` opens the BuildMaster UI.
 
 On first login, use `Admin/Admin` only long enough to change the admin
 password.
@@ -204,7 +207,7 @@ $serviceHost = [Net.Dns]::GetHostName().ToLowerInvariant()
 $BuildMasterAdminSecretName = "BuildMaster.Admin.API.Key.$serviceHost"
 $ProGetApiKeySecretName = "ProGet.BuildMaster.API.Key.$serviceHost"
 $ProGetAdminSecretName = "ProGet.Admin.API.Key.$serviceHost"
-$BuildMasterBaseUrl = 'http://localhost:50017'
+$BuildMasterBaseUrl = 'https://utat022:50017'
 $BuildMasterApiKey = Get-SecretATAP -SecretName $BuildMasterAdminSecretName
 $RepositoryRoot = git rev-parse --show-toplevel
 $ActiveBranch = git -C $RepositoryRoot branch --show-current
@@ -348,7 +351,7 @@ Application-scope variables:
 | -------------- | --------------------------------------------------- | --------- | ----------------------------------------------- |
 | `Branch`       | `<active-sprint-branch>`                        | No        | Default only; repository monitors supply it.    |
 | `SourcePath`   | `C:\BuildMaster\work\ATAP.Utilities\$ReleaseNumber` | No        | Durable BuildMaster work path.                  |
-| `ProGetUrl`    | `http://localhost:50000`                            | No        | Host-specific ProGet URL.                       |
+| `ProGetUrl`    | `https://utat022:50000`                             | No        | Host-specific ProGet URL.                       |
 | `ProGetApiKeySecretName` | `ProGet.BuildMaster.API.Key.<service-host>`             | No        | Non-secret name; leaf resolution only.          |
 
 Build-scope variables supplied by the concrete C# Repository Monitor:
@@ -391,7 +394,7 @@ Build-scope variables supplied when creating a build:
 | `ReleaseTag`                                      | Empty until release cut                               | No        | Example: `v1.4.0`.                                                                                                              |
 | `Branch`                                          | Current release or sprint branch                      | No        | Fallback when `ReleaseTag` is empty.                                                                                            |
 | `SourcePath`                                      | `C:\BuildMaster\work\AceCommander\$ReleaseNumber`     | No        | Durable product work path; also passed as `Get-BuildContext -ProjectPath` because the bundle uses the repo-root `version.json`. |
-| `ProGetUrl`                                       | `http://localhost:50000`                              | No        | Host-specific ProGet URL.                                                                                                       |
+| `ProGetUrl`                                       | `https://utat022:50000`                               | No        | Host-specific ProGet URL.                                                                                                       |
 | `ProGetApiKeySecretName`                          | `ProGet.BuildMaster.API.Key.<service-host>`                          | No        | Non-secret name; leaf resolution only.                                                                                          |
 | `ReleaseBundleExperimentalFeedName`               | `releasebundle-experimental`                          | No        | Universal Package feed.                                                                                                         |
 | `ReleaseBundleDevelopmentFeedName`                | `releasebundle-development`                           | No        | Universal Package feed.                                                                                                         |
@@ -409,7 +412,7 @@ Set-BuildMasterApplicationVariables `
   -Variables @{
     Branch = $ActiveBranch
     SourcePath = 'C:\BuildMaster\work\ATAP.Utilities\$ReleaseNumber'
-    ProGetUrl = 'http://localhost:50000'
+    ProGetUrl = 'https://utat022:50000'
     ProGetApiKeySecretName = $ProGetApiKeySecretName
   } `
   -BuildMasterBaseUrl $BuildMasterBaseUrl `
@@ -711,7 +714,7 @@ Next implementation order:
 ## 13. Verification checklist
 
 - [ ] BuildMaster service `INEDOBMSVC` is running.
-- [ ] BuildMaster UI is reachable at `http://localhost:50017`.
+- [ ] BuildMaster UI is reachable at `https://utat022:50017`.
 - [ ] The `BuildMaster.Admin.API.Key.<service-host>` secret resolves via `Get-SecretATAP`.
 - [ ] Environments exist: Experimental, Development, Integration, QA, Production.
 - [ ] Applications exist: `ATAP.Utilities-CSharp`,
@@ -726,7 +729,7 @@ Next implementation order:
       files.
 - [ ] Placeholder/current releases are bound to the global pipelines.
 - [ ] A dry-run or test package can create a BuildMaster build through the API.
-- [ ] Database applications exist: `ATAPUtilitiesDatabase`, `AceCommanderDatabase`.
+- [ ] Database applications exist: `ATAPUtilitiesDatabase` (and `AceCommanderDatabase` once it is created; it was not present on 2026-11-19).
 - [ ] Each database application has the variables listed in section 15.
 - [ ] `DatabaseChangePackage-5Stage.otter` plan is visible in the default raft.
 - [ ] Five canonical `database-*` ProGet feeds exist (see §15 and
@@ -823,7 +826,7 @@ and calls `Start-BuildMasterPackagePipeline` when committed files under
 Start-LocalPowerShellModuleBuildMasterPoller `
   -RepoRoot $RepositoryRoot `
   -UsePreviousCommitWhenStateMissing `
-  -BuildMasterBaseUrl 'http://localhost:8622' `
+  -BuildMasterBaseUrl 'https://utat022:50017' `
   -BuildMasterAdminApiKeySecretName $BuildMasterAdminSecretName
 ```
 
@@ -849,7 +852,7 @@ authenticated leaf.
 
 ### Create monitors via BuildMaster UI (if not already present)
 
-1. Open **`http://localhost:50017`**.
+1. Open **`https://utat022:50017`**.
 2. Navigate to **Applications → ATAP.Utilities-PowerShell → Settings → Repository Monitors**.
 3. Click **Add Monitor**. For each of the two entries in `PowerShellModule-RepositoryMonitors.otter`,
    fill in: Organization = `BillHertzing`, Repository = `ATAP.Utilities`, BranchFilter, PathFilter,

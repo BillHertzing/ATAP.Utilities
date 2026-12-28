@@ -104,8 +104,6 @@ if (-not $(Test-Path -Path $GeneratedStaticSiteDocumentationDestinationPath -Pat
 # validate required tools are present
 # Pester
 if (-not $(Get-Module -ListAvailable -Name 'Pester') ) { Throw 'pester Powershell module not found' }
-# PlatyPS
-if (-not $(Get-Module -ListAvailable -Name 'PlatyPS') ) { Throw 'PlatyPS Powershell module not found' }
 # ATAP.Utilities.BuildTooling.Powershell
 if (-not $(Get-Module -ListAvailable -Name 'ATAP.Utilities.BuildTooling.Powershell') ) { Throw 'ATAP.Utilities.BuildTooling.Powershell Powershell module not found' }
 # DocFx
@@ -130,8 +128,6 @@ Task Clean {
     # Clean the generated Documentation
     Remove-Item -Path $(Join-Path $GeneratedDocumentationDestinationPath '*.*')
     Remove-Item -Path $(Join-Path $GeneratedStaticSiteDocumentationDestinationPath '*.*')
-
-    # Clean the generated PlatyPS Clixml file
 }
 
 Task Checkout {

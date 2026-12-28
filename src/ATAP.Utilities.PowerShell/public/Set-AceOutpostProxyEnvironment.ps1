@@ -26,10 +26,20 @@ function Set-AceOutpostProxyEnvironment {
   .PARAMETER ProxyPort
     AceOutpost's loopback proxy listener port. The documented default is 50055.
   .PARAMETER StateDirectory
-    Directory in which AceOutpostService publishes its public interception root.
+    Legacy explicit directory of AceOutpost-Interception-Root.pem. When enabling without
+    StateDirectory or ProxyPort, the selected AceOutpost environment supplies both.
+  .PARAMETER Environment
+    AceOutpost environment (Production, QA, Integration, Dev<User>, Exp<User>). Defaults to
+    ATAP_ACEOUTPOST_ENVIRONMENT; with neither, enabling is refused.
+  .PARAMETER EnvironmentMapPath
+    Overrides the protected environment map path (tests).
   .PARAMETER AllowPersistentCredential
     Required when enabling User or Machine scope because those scopes persist the proxy's Basic
     credential outside this PowerShell process.
+  .PARAMETER ExcludeCurrentHostFromNoProxy
+    Leaves the current host name out of NO_PROXY when enabling. By default the lowercase short
+    host name follows the loopback entries, so intranet calls to this host do not go through the
+    proxy. A fully qualified name is not added. Ignored when disabling.
   .OUTPUTS
     PSCustomObject with redacted operation metadata.
   .EXAMPLE
@@ -67,7 +77,15 @@ function Set-AceOutpostProxyEnvironment {
     [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
 
-    [switch]$AllowPersistentCredential
+    [ValidatePattern('^(Production|QA|Integration|(Dev|Exp)[A-Za-z][A-Za-z0-9]{0,31})$')]
+    [string]$Environment,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$EnvironmentMapPath,
+
+    [switch]$AllowPersistentCredential,
+
+    [switch]$ExcludeCurrentHostFromNoProxy
   )
 
   begin {
@@ -95,6 +113,19 @@ function Set-AceOutpostProxyEnvironment {
 
     try {
       if ($State -eq 'Enabled') {
+        # Environment selection (2026-11-28): without an explicit ProxyPort or StateDirectory the
+        # selected AceOutpost environment supplies both. Disabling never needs an environment.
+        if (-not $PSBoundParameters.ContainsKey('ProxyPort') -and -not $PSBoundParameters.ContainsKey('StateDirectory')) {
+          if (-not (Get-Command -Name Resolve-AceOutpostInterceptionEnvironment -ErrorAction SilentlyContinue)) {
+            . (Join-Path $PSScriptRoot 'Resolve-AceOutpostInterceptionEnvironment.ps1')
+          }
+          $resolveParameters = @{}
+          if ($PSBoundParameters.ContainsKey('Environment')) { $resolveParameters.Environment = $Environment }
+          if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $resolveParameters.MapPath = $EnvironmentMapPath }
+          $resolvedEnvironment = Resolve-AceOutpostInterceptionEnvironment @resolveParameters
+          $ProxyPort = $resolvedEnvironment.ProxyPort
+          $rootPem = $resolvedEnvironment.RootPemPath
+        }
         if (-not (Test-Path -LiteralPath $rootPem -PathType Leaf)) {
           throw "AceOutpost interception root was not found at '$rootPem'. Start AceOutpostService and confirm its proxy bootstrap completed before enabling a client."
         }
@@ -114,10 +145,16 @@ function Set-AceOutpostProxyEnvironment {
         $username = [Uri]::EscapeDataString(([string]$credential).Substring(0, $separator))
         $secret = [Uri]::EscapeDataString(([string]$credential).Substring($separator + 1))
         $proxyUrl = "http://${username}:${secret}@127.0.0.1:$ProxyPort"
+        # Lowercase because URL parsers lowercase the host, so the entry also matches in a client
+        # that compares NO_PROXY case-sensitively.
+        $noProxy = 'localhost,127.0.0.1,::1'
+        if (-not $ExcludeCurrentHostFromNoProxy) {
+          $noProxy = "$noProxy,$([Environment]::MachineName.ToLowerInvariant())"
+        }
         $values = @{
           HTTP_PROXY = $proxyUrl
           HTTPS_PROXY = $proxyUrl
-          NO_PROXY = 'localhost,127.0.0.1,::1'
+          NO_PROXY = $noProxy
           $clientSetting.TrustVariable = $rootPem
         }
 

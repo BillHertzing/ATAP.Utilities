@@ -1,5 +1,83 @@
 # Release Notes — ATAP.Utilities.SystemParityMonitor.PowerShell
 
+## 0.1.36
+
+- Inventory WinGet packages through the module-qualified Microsoft.WinGet.Client command or
+  a validated Microsoft-signed x64 WindowsApps client. Emit status, normalized newest-version
+  and distinct installed-version surfaces, with bounded native waiting and diagnostics.
+- Keep inventory output beneath the supplied generated state root and reject malformed
+  package identities, versions, escaped paths and ambiguous inventory results.
+- Refuse unsupported remediation managers before side effects. Apply explicit WinGet ownership
+  and Chocolatey exclusions; registered ownership is an opt-in using the agreed nested
+  PackageOwnership schema and ConfigRootKeys 0.1.20. Preserve existing journal key semantics.
+- Integrate legacy package-manager and administrator fixtures with deterministic WinGet and
+  ownership mocks. Retain the owned Cloud Files fixture checks in the full unit selection.
+- SQLite absolute policy, scheduled-audit activation and migration acceptance are separate
+  follow-up work. Installing this module does not repoint or register scheduled tasks.
+
+## 0.1.35
+
+- Combine the consumer-probe refresh feature and its single-module test bootstrap with the
+  approved Option A audit/compare profile-loading changes. The intermediate test-only 0.1.34
+  reservation is superseded by the approved combined 0.1.35 identity.
+- Fresh audit/compare registrations load profiles and pass `-RequireProfileSettings`. The task
+  scripts also honor `ATAP_PARITY_REQUIRE_PROFILE_SETTINGS=1` from the ProGet 0.1.28 dispatcher,
+  recording failure when either global settings table is missing or empty.
+- Isolate the two positive consumer-probe registration tests from the test agent's TEMP ACL.
+  The production trusted-directory guard and its dedicated broad-writable negative test remain
+  unchanged. The profile guard test reuses the one preloaded module and complete audit fixtures.
+- Task registration, dispatcher repoint, profile deployment and AceOutpost scheduler rollout
+  remain separately approved operational changes after module deployment.
+
+## 0.1.33 (failed Development release; superseded by 0.1.35)
+
+- BuildMaster release 10442, build 21623, execution 23009 passed 154 of 156 tests. The two
+  positive consumer-registration cases encountered the real trusted-directory guard because
+  the agent's TEMP inherited Authenticated Users Modify. The production guard correctly refused
+  those dispatcher directories. Experimental/Development publication consumed this version;
+  it was not promoted further or installed by that attempt.
+
+- Re-release of 0.1.32's consumer-probe refresh with a **test-only** fix. No product code changed.
+- **0.1.32 failed release** at its Development tier: BuildMaster release 10441, build 21622, execution 23007, 136 of 156 tests passed.
+- **Cause:** the new `tests\Unit\ParityConsumerProbeRefresh.Tests.ps1` used `Import-Module <source psd1> -Force`. The promoted-package harness had already loaded the feed package, so a second module with the same name appeared and `InModuleScope` failed in that file and in `Task15167SharedDotNetTools.Tests.ps1`, which ran after it.
+- **Fix:** the file now imports the module only when none is loaded, the guard 0.1.23 introduced. It takes script paths from the loaded module's `ModuleBase`.
+- **0.1.32 is burned:** it exists in `powershellget-experimental` and `powershellget-development` only and was never promoted further.
+
+## 0.1.32 (failed release; superseded by 0.1.33)
+
+- Add the consumer-evidence refresh tasks for the shared `dotnet-trace` check (SC-0518;
+  plan `senior3-probe-refresh-aceoutpost\Plan.md`, SHA-256 8510CC89…, phase P1).
+- New public `Register-ParityConsumerProbeTasks`. For each EvidenceFile consumer in
+  `SharedDotNetTools.v1.json` it:
+  - writes a version-independent dispatcher under `C:\Program Files\ATAP\ParityDispatchers`,
+    after checking that broad identities cannot write to that folder;
+  - registers `\ATAP\ATAP-ParityConsumerProbe-<LogicalIdentity>` as the consumer's own account,
+    with **no triggers**: S4U by default, or Password when the caller supplies a credential
+    (for hosts that refuse S4U, such as UTAT01);
+  - grants the scheduler identity (default `<host>\SvcAceOutpost`) start-only rights (`GRGX`) on
+    that task, saving the prior SDDL first.
+
+  It supports `-WhatIf` and is idempotent. CurrentProcess consumers are skipped.
+- New task script `scripts\Invoke-ParityConsumerProbeTask.ps1`:
+  - runs `Invoke-SharedDotNetToolConsumerProbe` into a temporary file;
+  - replaces the evidence only when every `--version`/`--help` check exits 0 and the version
+    matches, so a failed check never advances `CapturedAtUtc`;
+  - writes a result record under `TaskResults\`, which is not a top-level ParityState file, so
+    the ParityState surface is unchanged.
+- The consumer probe task action and its dispatcher start pwsh **with profiles loading** (no
+  `-NoProfile`), by operator decision. The existing ParityAudit and ParityCompare tasks are
+  unchanged.
+- Nothing is registered, released or installed by this source change. The AceOutpost scheduler
+  (P2) and the audit surfaces that check these tasks (P6) are separate.
+
+## 0.1.28 (source only)
+
+- Add a configuration-only update for explicit package-manager identity mappings
+  in an existing profile JSON file. It preserves profiles, minimum counts, and
+  unrelated fields without changing scheduled tasks, credentials, or dispatchers.
+  The path must be absolute and exist; `WhatIf` validates without writing. Coordinate
+  a single writer. This version is not installed, and no live comparison is claimed.
+
 ## 0.1.23
 
 - Keep Task 15.167 tests bound to the module instance selected by the promoted-package

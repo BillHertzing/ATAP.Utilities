@@ -9,7 +9,7 @@
     validates the immutable package by generating a deterministic SDK consumer
     beneath the original execution artifacts root. BuildMaster supplies an
     explicit target framework from the signed package contract. Compatibility
-    defaults are net8.0, or net8.0-windows when the package ID ends in
+    defaults are net10.0, or net10.0-windows when the package ID ends in
     `.Windows`; no explicit Windows platform baseline is introduced. The
     consumer has exactly one XML-escaped PackageReference for Name and Version.
 
@@ -51,7 +51,7 @@
     Optional exact target framework for the isolated consumer. BuildMaster
     supplies a framework declared by the signed package contract, preferring
     net10.0 or net10.0-windows. When omitted, compatibility defaults are
-    net8.0 or net8.0-windows for a package ID ending in `.Windows`.
+    net10.0 or net10.0-windows for a package ID ending in `.Windows`.
 
 .PARAMETER ProGetUrl
     ProGet base URL used to construct and verify the requested tier source.
@@ -194,9 +194,9 @@ function Invoke-PromotedPackageTests {
         $consumerTargetFramework = if (-not [string]::IsNullOrWhiteSpace($ConsumerTargetFramework)) {
             $ConsumerTargetFramework
         } elseif ($Name.EndsWith('.Windows', [StringComparison]::OrdinalIgnoreCase)) {
-            'net8.0-windows'
+            'net10.0-windows'
         } else {
-            'net8.0'
+            'net10.0'
         }
         $directPackageReferences = [ordered]@{ $Name = $Version }
         $newConsumerProjectContent = {

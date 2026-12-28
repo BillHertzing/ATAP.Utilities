@@ -12,8 +12,9 @@ build-per-tier ("buildpertier") pattern referenced in earlier sprint-0006 docs.
 **Companion docs:**
 
 - [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md) — the
-  three durable BuildMaster pipelines and the PowerShell automation surface.
-- [Release-Bundle-Pipeline.md](Release-Bundle-Pipeline.md) — the third pipeline
+  durable BuildMaster pipelines by family (its §1 is the inventory) and the
+  PowerShell automation surface.
+- [Release-Bundle-Pipeline.md](Release-Bundle-Pipeline.md) — the Release Bundle pipeline
   that bundles app + DB + installer into one Chocolatey/WinGet package.
 - [Release-Branch-and-Manifest.md](Release-Branch-and-Manifest.md) — release
   branches and the release-manifest JSON.
@@ -474,15 +475,16 @@ for that edge because S is built from source.
 
 ## 12. Related documents
 
-- [BuildMaster-ProGet-CSharp-Package-Pipeline.md](BuildMaster-ProGet-CSharp-Package-Pipeline.md)
-  — the canonical C# pipeline (now expressed as immutable build + promotion).
-- [Release-Bundle-Pipeline.md](Release-Bundle-Pipeline.md) — the new third pipeline.
+- [ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md)
+  — the older C# pipeline document, superseded by
+  [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md) §1.1 and §1.2.
+- [Release-Bundle-Pipeline.md](Release-Bundle-Pipeline.md) — the Release Bundle pipeline.
 - [Release-Branch-and-Manifest.md](Release-Branch-and-Manifest.md) — release-branch
   flow and manifest schema.
 - [Database-Change-Unit-and-Flyway-Promotion.md](Database-Change-Unit-and-Flyway-Promotion.md)
   — DB change units and Flyway promotion.
-- [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md) — three
-  pipelines, automation surface, ProGet-webhook integration.
+- [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md) — pipeline
+  families, automation surface, ProGet-polling integration.
 - [CSharp-Packages-Versioning.md](CSharp-Packages-Versioning.md) — version-label
   semantics that drive tier targeting.
 - [Production-and-Tooling-Overview.md](Production-and-Tooling-Overview.md) — index.

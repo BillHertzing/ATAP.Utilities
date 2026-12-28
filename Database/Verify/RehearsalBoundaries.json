@@ -1,0 +1,520 @@
+{
+  "$comment": "V6 rehearsal boundary contract (schemaVersion 2) for ATAPUtilities.Database. Read by Read-RehearsalBoundaryContract (DatabaseManagement). Every migration in Database/Flyway/SQL is pinned here with its Flyway description and checksum (Get-FlywayMigrationChecksum); each new migration release appends its migrations, one boundary (and verifier with its SHA-256) and, once a tier is deployed there, its admitted baseline, in the same change. Clones holding a refused lineage fingerprint are refused before any Flyway call; a full database reset is the fix. Verifier paths are relative to this folder and must stay inside it. The pre-V6 schemaVersion 1 contract is archived at Archive/Legacy-0.1.26-Pre-V6/RehearsalBoundaries.v1.json.",
+  "schemaVersion": 2,
+  "packageId": "ATAPUtilities.Database",
+  "sourceDatabaseName": "ATAPUtilities",
+  "lineage": {
+    "name": "V6",
+    "baselineCommit": "ef0cf1e69bd4f9b88c0ac18202b9b14c184f4a18",
+    "admitEmptyDatabase": true
+  },
+  "migrations": [
+    {
+      "version": "00010",
+      "script": "V00010__V6_Identity_And_Rule_Core.sql",
+      "description": "V6 Identity And Rule Core",
+      "checksum": 1773073811
+    },
+    {
+      "version": "00020",
+      "script": "V00020__V6_ExpertSystem_Workflow_And_Materialization.sql",
+      "description": "V6 ExpertSystem Workflow And Materialization",
+      "checksum": 1668672970
+    },
+    {
+      "version": "00030",
+      "script": "V00030__V6_Tags_And_Dictionary.sql",
+      "description": "V6 Tags And Dictionary",
+      "checksum": -348804069
+    },
+    {
+      "version": "00031",
+      "script": "V00031__V6_Commander_Identity.sql",
+      "description": "V6 Commander Identity",
+      "checksum": -1223118622
+    },
+    {
+      "version": "00032",
+      "script": "V00032__V6_Commander_VerifySignIn.sql",
+      "description": "V6 Commander VerifySignIn",
+      "checksum": 1478705407
+    },
+    {
+      "version": "00033",
+      "script": "V00033__V6_Commander_Procedure_Access.sql",
+      "description": "V6 Commander Procedure Access",
+      "checksum": -707619085
+    },
+    {
+      "version": "00034",
+      "script": "V00034__V6_Active_Account_Enrollment.sql",
+      "description": "V6 Active Account Enrollment",
+      "checksum": 1271854570
+    },
+    {
+      "version": "00035",
+      "script": "V00035__V6_Ace_Device_Registry.sql",
+      "description": "V6 Ace Device Registry",
+      "checksum": 2066613905
+    },
+    {
+      "version": "00036",
+      "script": "V00036__V6_Ace_Device_Gateway.sql",
+      "description": "V6 Ace Device Gateway",
+      "checksum": 393683781
+    },
+    {
+      "version": "00037",
+      "script": "V00037__V6_Ace_AISupervisor_Operational_Data.sql",
+      "description": "V6 Ace AISupervisor Operational Data",
+      "checksum": -1947173913
+    },
+    {
+      "version": "00038",
+      "script": "V00038__V6_Ace_Device_Activation.sql",
+      "description": "V6 Ace Device Activation",
+      "checksum": 1391833724
+    },
+    {
+      "version": "00039",
+      "script": "V00039__V6_Ace_Organization_Onboarding.sql",
+      "description": "V6 Ace Organization Onboarding",
+      "checksum": 1752665001
+    },
+    {
+      "version": "00040",
+      "script": "V00040__V6_Ace_Organization_Roles_And_Device_Administration.sql",
+      "description": "V6 Ace Organization Roles And Device Administration",
+      "checksum": -2109531708
+    },
+    {
+      "version": "00041",
+      "script": "V00041__V6_Ace_First_User_Bootstrap.sql",
+      "description": "V6 Ace First User Bootstrap",
+      "checksum": 1792907788
+    },
+    {
+      "version": "00042",
+      "script": "V00042__V6_Ace_Device_Command.sql",
+      "description": "V6 Ace Device Command",
+      "checksum": 304069067
+    },
+    {
+      "version": "00043",
+      "script": "V00043__V6_Ace_CommanderService_Role_Member.sql",
+      "description": "V6 Ace CommanderService Role Member",
+      "checksum": 717425336
+    },
+    {
+      "version": "00044",
+      "script": "V00044__V6_Ace_Device_Certificate_Revocation_Feed.sql",
+      "description": "V6 Ace Device Certificate Revocation Feed",
+      "checksum": 1205587842
+    },
+    {
+      "version": "00045",
+      "script": "V00045__V6_Ace_Device_Command_V1_Lifetime.sql",
+      "description": "V6 Ace Device Command V1 Lifetime",
+      "checksum": -1268629578
+    },
+    {
+      "version": "00046",
+      "script": "V00046__V6_Ace_Product_Catalog.sql",
+      "description": "V6 Ace Product Catalog",
+      "checksum": -581271841
+    },
+    {
+      "version": "00047",
+      "script": "V00047__V6_Ace_Product_Identity_Issuance.sql",
+      "description": "V6 Ace Product Identity Issuance",
+      "checksum": 1001319086
+    },
+    {
+      "version": "00048",
+      "script": "V00048__V6_Ace_Release_Sidecar_Registry.sql",
+      "description": "V6 Ace Release Sidecar Registry",
+      "checksum": -828844519
+    },
+    {
+      "version": "00049",
+      "script": "V00049__V6_Ace_Device_Claim_Reject_And_Pickup_License.sql",
+      "description": "V6 Ace Device Claim Reject And Pickup License",
+      "checksum": -470680439
+    },
+    {
+      "version": "00050",
+      "script": "V00050__V6_Ace_Organization_Creation_Completeness.sql",
+      "description": "V6 Ace Organization Creation Completeness",
+      "checksum": -542092628
+    },
+    {
+      "version": "00051",
+      "script": "V00051__V6_Ace_Organization_Tier_Safeguards.sql",
+      "description": "V6 Ace Organization Tier Safeguards",
+      "checksum": 1765097088
+    },
+    {
+      "version": "00052",
+      "script": "V00052__V6_Ace_Commander_Own_Profile.sql",
+      "description": "V6 Ace Commander Own Profile",
+      "checksum": 1552634609
+    },
+    {
+      "version": "00053",
+      "script": "V00053__V6_Ace_Claim_Code_Generation.sql",
+      "description": "V6 Ace Claim Code Generation",
+      "checksum": -428628516
+    },
+    {
+      "version": "00054",
+      "script": "V00054__V6_Ace_Confirm_License_Metadata.sql",
+      "description": "V6 Ace Confirm License Metadata",
+      "checksum": 1198266095
+    },
+    {
+      "version": "00055",
+      "script": "V00055__V6_Ace_License_Authority.sql",
+      "description": "V6 Ace License Authority",
+      "checksum": -1094406424
+    },
+    {
+      "version": "00056",
+      "script": "V00056__V6_Ace_First_Device_License.sql",
+      "description": "V6 Ace First Device License",
+      "checksum": -1385022227
+    },
+    {
+      "version": "00057",
+      "script": "V00057__V6_Ace_Suspended_Account_Roles.sql",
+      "description": "V6 Ace Suspended Account Roles",
+      "checksum": -1219236494
+    },
+    {
+      "version": "00058",
+      "script": "V00058__V6_Ace_Developer_Host_Check.sql",
+      "description": "V6 Ace Developer Host Check",
+      "checksum": 1612347141
+    },
+    {
+      "version": "00059",
+      "script": "V00059__V6_Ace_Remove_Organization_User_Directory.sql",
+      "description": "V6 Ace Remove Organization User Directory",
+      "checksum": -604757730
+    },
+    {
+      "version": "00060",
+      "script": "V00060__V6_Ace_Seed_ATAP_Organizations.sql",
+      "description": "V6 Ace Seed ATAP Organizations",
+      "checksum": -1020958465
+    }
+  ],
+  "boundaries": [
+    {
+      "version": "00034",
+      "kind": "Baseline",
+      "phaseTag": "V6B",
+      "sessionContextKey": "ATAP.V6Baseline34.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "After",
+          "path": "V6/Verify_V6_Baseline_V00034.sql",
+          "sha256": "F8DA39D8F2188BAD81008A078A74DE65CCD7094BEB8C29B9E3DE1C60C2C46275"
+        }
+      ]
+    },
+    {
+      "version": "00037",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6O37",
+      "sessionContextKey": "ATAP.V6Operational37.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OperationalData_V00037.sql",
+          "sha256": "5F3D97B62C499C7470080788B314B6AF84311954593226DC1C99EEF903114E83"
+        }
+      ]
+    },
+    {
+      "version": "00039",
+      "kind": "Plain",
+      "phaseTag": "V6A39"
+    },
+    {
+      "version": "00040",
+      "kind": "Plain",
+      "phaseTag": "V6R40"
+    },
+    {
+      "version": "00041",
+      "kind": "Plain",
+      "phaseTag": "V6F41"
+    },
+    {
+      "version": "00042",
+      "kind": "Plain",
+      "phaseTag": "V6C42"
+    },
+    {
+      "version": "00043",
+      "kind": "Plain",
+      "phaseTag": "V6M43"
+    },
+    {
+      "version": "00044",
+      "kind": "Plain",
+      "phaseTag": "V6V44"
+    },
+    {
+      "version": "00045",
+      "kind": "Plain",
+      "phaseTag": "V6L45"
+    },
+    {
+      "version": "00046",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6PC46",
+      "sessionContextKey": "ATAP.V6ProductCatalog46.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ProductCatalog_V00046.sql",
+          "sha256": "E806F85C5DA19DE0FAC5D05EF067AFDF6E710C5FC91C8C94D9F84BC69E5C2370"
+        }
+      ]
+    },
+    {
+      "version": "00047",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6PI47",
+      "sessionContextKey": "ATAP.V6ProductIssuance47.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ProductIssuance_V00047.sql",
+          "sha256": "203D33C391ED605DC9BE647801EF0110AAB3116E60915C8193CBB94C7FA076E3"
+        }
+      ]
+    },
+    {
+      "version": "00048",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6RS48",
+      "sessionContextKey": "ATAP.V6ReleaseSidecar48.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ReleaseSidecarRegistry_V00048.sql",
+          "sha256": "0217FB1A27883B2F19313E6C04CCFB11A647076197904A592506F9D6C701BA8F"
+        }
+      ]
+    },
+    {
+      "version": "00049",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6DR49",
+      "sessionContextKey": "ATAP.V6DeviceClaimRejection49.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_DeviceClaimRejection_V00049.sql",
+          "sha256": "3B524B2327B9889D7EABA1276B1B5AAD8A0413DF35E539CA88CB50E09C9BBAC9"
+        }
+      ]
+    },
+    {
+      "version": "00050",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6OC50",
+      "sessionContextKey": "ATAP.V6OrganizationCompleteness50.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OrganizationCompleteness_V00050.sql",
+          "sha256": "3CA80C59684D5B82FFE607C2AAD356C5D0C2D2332C690500F9405C419F388516"
+        }
+      ]
+    },
+    {
+      "version": "00051",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6TS51",
+      "sessionContextKey": "ATAP.V6OrganizationTierSafeguards51.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OrganizationTierSafeguards_V00051.sql",
+          "sha256": "D338C9160BC7ADC36D2EE611BFAF2BE05DA8CAEB43C08B429C21B189E334E192"
+        }
+      ]
+    },
+    {
+      "version": "00052",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6OP52",
+      "sessionContextKey": "ATAP.V6CommanderOwnProfile52.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_CommanderOwnProfile_V00052.sql",
+          "sha256": "290FB0A6462D308A3FF52485CCCD369D30EC22EEC9D27506CE82DDB3E6EEE3D4"
+        }
+      ]
+    },
+    {
+      "version": "00053",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6CG53",
+      "sessionContextKey": "ATAP.V6ClaimCodeGeneration53.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ClaimCodeGeneration_V00053.sql",
+          "sha256": "D6F4B721A516A2E8442D8C6BB5C4D44ADE54EECF3D1A32128DFFA6EA2F033CCC"
+        }
+      ]
+    },
+    {
+      "version": "00054",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6CL54",
+      "sessionContextKey": "ATAP.V6ConfirmLicenseMetadata54.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_ConfirmLicenseMetadata_V00054.sql",
+          "sha256": "795FDC66A95D967657988EF350F424CF6D23880E2351D23E2887A602743212E8"
+        }
+      ]
+    },
+    {
+      "version": "00055",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6LA55",
+      "sessionContextKey": "ATAP.V6LicenseAuthority55.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_LicenseAuthority_V00055.sql",
+          "sha256": "E3A531D69649FAE360AF354C78ED9C90BC5257BE9895D465599385B1130A0F20"
+        }
+      ]
+    },
+    {
+      "version": "00056",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6FL56",
+      "sessionContextKey": "ATAP.V6FirstDeviceLicense56.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_FirstDeviceLicense_V00056.sql",
+          "sha256": "258E75012EAF8B514638EABCD53259A0CB7099BDF4A55F4A925C010B94EFB265"
+        }
+      ]
+    },
+    {
+      "version": "00057",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6SA57",
+      "sessionContextKey": "ATAP.V6SuspendedAccountRoles57.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_SuspendedAccountRoles_V00057.sql",
+          "sha256": "BD2A10B137780455F78AE22F8747074F0C31B21EF8482D883F8DC1DE47BDC2F1"
+        }
+      ]
+    },
+    {
+      "version": "00058",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6DH58",
+      "sessionContextKey": "ATAP.V6DeveloperHostCheck58.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_DeveloperHostCheck_V00058.sql",
+          "sha256": "BC1AB08001D25BDBF70CB410AF025E6F3611F47194A08C5F88C15CA833162895"
+        }
+      ]
+    },
+    {
+      "version": "00059",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6RD59",
+      "sessionContextKey": "ATAP.V6RemoveUserDirectory59.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_RemoveUserDirectory_V00059.sql",
+          "sha256": "6FED6318FC448CC17B4CCD56904BDDB83BA931D4C7953978200646D18C6B320C"
+        }
+      ]
+    },
+    {
+      "version": "00060",
+      "kind": "BeforeAfter",
+      "phaseTag": "V6OS60",
+      "sessionContextKey": "ATAP.V6OrganizationSeed60.ExpectedCatalog",
+      "verifiers": [
+        {
+          "role": "BeforeAfter",
+          "path": "V6/Verify_V6_OrganizationSeed_V00060.sql",
+          "sha256": "7EB5422F58B557AA1686E6B25ABADDE23FA0813CD1DE31E7CBC405270F915788"
+        }
+      ]
+    }
+  ],
+  "admittedBaselines": [
+    "empty",
+    "00034",
+    "00037",
+    "00040",
+    "00041",
+    "00042",
+    "00043",
+    "00044",
+    "00045",
+    "00047",
+    "00048",
+    "00049",
+    "00051",
+    "00052",
+    "00053",
+    "00054",
+    "00055",
+    "00056",
+    "00057"
+  ],
+  "refusedLineages": [
+    {
+      "name": "ATAPUtilities-Legacy-0.1.26-Pre-V6",
+      "archive": "../Flyway/Archive/ATAPUtilities-Legacy-0.1.26-Pre-V6/SQL",
+      "fingerprints": [
+        {
+          "version": "00010",
+          "checksum": 1708932941
+        },
+        {
+          "version": "00030",
+          "checksum": -2126084359
+        }
+      ]
+    },
+    {
+      "name": "ATAPUtilities-V6-Pre-Rebaseline-0.1.30",
+      "archive": "../Flyway/Archive/ATAPUtilities-V6-Pre-Rebaseline-0.1.30/SQL",
+      "fingerprints": [
+        {
+          "version": "00031",
+          "checksum": -1902623865
+        },
+        {
+          "version": "00035",
+          "checksum": 532952976
+        }
+      ]
+    }
+  ]
+}

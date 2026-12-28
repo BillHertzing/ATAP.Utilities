@@ -34,7 +34,7 @@ BeforeAll {
   $script:composedNames = @(
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
     'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'NODE_TLS_REJECT_UNAUTHORIZED',
-    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'NODE_USE_ENV_PROXY',
     'ACEOUTPOST_METERED_INVOCATION', 'ACEOUTPOST_METERED_PARENT_INVOCATION'
   )
   $script:invocationMarkerName = 'ACEOUTPOST_METERED_INVOCATION'
@@ -65,7 +65,7 @@ BeforeAll {
   $script:stubPath = Join-Path $TestDrive 'probe-child.ps1'
   Set-Content -LiteralPath $script:stubPath -Encoding utf8 -Value @'
 param([string]$OutPath)
-$names = @('HTTP_PROXY','HTTPS_PROXY','NO_PROXY','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE','NODE_TLS_REJECT_UNAUTHORIZED','CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC','http_proxy','https_proxy','no_proxy','ACEOUTPOST_METERED_INVOCATION','ACEOUTPOST_METERED_PARENT_INVOCATION')
+$names = @('HTTP_PROXY','HTTPS_PROXY','NO_PROXY','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE','NODE_TLS_REJECT_UNAUTHORIZED','CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC','NODE_USE_ENV_PROXY','http_proxy','https_proxy','no_proxy','ACEOUTPOST_METERED_INVOCATION','ACEOUTPOST_METERED_PARENT_INVOCATION')
 $captured = [ordered]@{}
 foreach ($n in $names) { $captured[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }
 [pscustomobject]@{
@@ -93,27 +93,32 @@ foreach ($n in $names) { $captured[$n] = [Environment]::GetEnvironmentVariable($
   # (unbindable, "access forbidden"), and 50055 - the AceOutpost default - was observed in
   # use. A hard-coded test port in the ValidateRange(50000,50099) window is therefore not
   # portable across hosts, and must never collide with the real listener.
-  $script:freePorts = @()
-  for ($candidate = 50001; $candidate -le 50099 -and $script:freePorts.Count -lt 2; $candidate++) {
+  # 50000-50019 belongs to the AIProxy admission tests (agreed split, 2026-11-28); launch tests use 50020-50099.
+  # Both ports stay taken until AfterAll, so that a test run beside this one cannot use them. The dead
+  # port is bound but does not listen: connections to it fail, and nobody else can listen there.
+  $script:listener = $script:deadSocket = $null
+  for ($candidate = 50020; $candidate -le 50099 -and $null -eq $script:deadSocket; $candidate++) {
     try {
-      $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
-      $attempt.Start()
-      $attempt.Stop()
-      $script:freePorts += $candidate
+      if ($null -eq $script:listener) {
+        $attempt = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+        $attempt.Start()
+        $script:listener = $attempt
+        $script:proxyPort = $candidate
+      } else {
+        $attempt = [System.Net.Sockets.Socket]::new('InterNetwork', 'Stream', 'Tcp')
+        $attempt.ExclusiveAddressUse = $true
+        $attempt.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, $candidate))
+        $script:deadSocket = $attempt
+        $script:deadPort = $candidate
+      }
     } catch {
       # In use, or inside an OS port-exclusion range. Try the next candidate.
+      $attempt.Dispose()
     }
   }
-  if ($script:freePorts.Count -lt 2) {
-    throw 'Fewer than two bindable loopback ports in 50000-50099; this suite needs one listening and one dead.'
+  if ($null -eq $script:deadSocket) {
+    throw 'Fewer than two bindable loopback ports in 50020-50099; this suite needs one listening and one dead.'
   }
-
-  $script:proxyPort = $script:freePorts[0]
-  $script:listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $script:proxyPort)
-  $script:listener.Start()
-
-  # A port in the validated range that is deliberately NOT listening.
-  $script:deadPort = $script:freePorts[1]
 
   function Invoke-ProbeLaunch {
     param(
@@ -123,7 +128,9 @@ foreach ($n in $names) { $captured[$n] = [Environment]::GetEnvironmentVariable($
       [int]$Port = $script:proxyPort,
       [switch]$ChromiumProxyBridge,
       [string]$InvocationId,
-      [string]$ParentInvocationId
+      [string]$ParentInvocationId,
+      [string]$NoProxy,
+      [switch]$ExcludeCurrentHostFromNoProxy
     )
     $outPath = Join-Path $TestDrive ("probe-{0}.json" -f ([guid]::NewGuid().ToString('N')))
     $arguments = @('-NonInteractive', '-File', $script:stubPath, $outPath) + $ExtraArguments
@@ -132,6 +139,8 @@ foreach ($n in $names) { $captured[$n] = [Environment]::GetEnvironmentVariable($
     $markerParameters = @{}
     if ($PSBoundParameters.ContainsKey('InvocationId')) { $markerParameters['InvocationId'] = $InvocationId }
     if ($PSBoundParameters.ContainsKey('ParentInvocationId')) { $markerParameters['ParentInvocationId'] = $ParentInvocationId }
+    if ($PSBoundParameters.ContainsKey('NoProxy')) { $markerParameters['NoProxy'] = $NoProxy }
+    if ($ExcludeCurrentHostFromNoProxy) { $markerParameters['ExcludeCurrentHostFromNoProxy'] = $true }
     $result = Start-AceOutpostMeteredHarness `
       -Client $Client `
       -LaunchMode $LaunchMode `
@@ -194,7 +203,7 @@ using System.Text;
 class MarkerProbe {
   static int Main(string[] args) {
     var record = new StringBuilder();
-    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY" }) {
+    foreach (var n in new[] { "ACEOUTPOST_METERED_INVOCATION", "ACEOUTPOST_METERED_PARENT_INVOCATION", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "NODE_USE_ENV_PROXY" }) {
       var v = Environment.GetEnvironmentVariable(n);
       record.AppendLine("ENV:" + n + "=" + (v == null ? "<null>" : Convert.ToBase64String(Encoding.UTF8.GetBytes(v))));
     }
@@ -228,10 +237,21 @@ class MarkerProbe {
     }
     [pscustomobject]@{ Env = $environment; Pid = $processId }
   }
+
+  # Claude Code launches need the credential bridge and receive a --settings document, which pwsh
+  # would reject, so they use the compiled probe.
+  function Invoke-ClaudeProbeLaunch {
+    $outPath = Join-Path $TestDrive ("claude-{0}.txt" -f ([guid]::NewGuid().ToString('N')))
+    $null = Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait -CredentialBridge `
+      -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory -HarnessPath $script:adapterProbeExe `
+      -ArgumentList @('claude-probe', $outPath, '--settings', '{}') -Confirm:$false
+    ConvertFrom-MarkerProbeRecord -Path $outPath
+  }
 }
 
 AfterAll {
   if ($null -ne $script:listener) { $script:listener.Stop() }
+  if ($null -ne $script:deadSocket) { $script:deadSocket.Dispose() }
   if ($null -ne $script:testRootCertificate) { $script:testRootCertificate.Dispose() }
   if ($null -ne $script:testRootKey) { $script:testRootKey.Dispose() }
   Remove-Item -LiteralPath Function:\Get-SecretATAP -ErrorAction SilentlyContinue
@@ -258,7 +278,8 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $command = Get-Command Start-AceOutpostMeteredHarness
       $modeAttribute = $command.Parameters['LaunchMode'].Attributes |
         Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
-      $modeAttribute.ValidValues | Should -Be @('Wait', 'Detach')
+      # Interactive (0.2.18) waits on a console harness without redirection, for the credential bridge.
+      $modeAttribute.ValidValues | Should -Be @('Wait', 'Detach', 'Interactive')
       $command.Parameters.ContainsKey('WhatIf') | Should -BeTrue
     }
 
@@ -326,7 +347,7 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
 
     It 'adds a credential-free private proxy endpoint and fail-closed Chromium switches' {
       $outPath = Join-Path $TestDrive 'desktop-bridge-args.txt'
-      $result = Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait `
+      $result = Start-AceOutpostMeteredHarness -Client ClaudeDesktop -LaunchMode Wait `
         -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory `
         -HarnessPath $script:adapterProbeExe -ChromiumProxyBridge `
         -ArgumentList @('desktop-probe', $outPath) -Confirm:$false
@@ -347,6 +368,19 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       Should -Invoke Test-AceOutpostCurrentUserRootTrust -Times 1 -Exactly
     }
 
+    It 'sends Node.js processes of Codex Desktop to the private bridge' {
+      $outPath = Join-Path $TestDrive 'codex-desktop-env.txt'
+      $result = Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait `
+        -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory `
+        -HarnessPath $script:adapterProbeExe -ChromiumProxyBridge `
+        -ArgumentList @('desktop-probe', $outPath) -Confirm:$false
+      $seen = @{}
+      Get-Content -LiteralPath $outPath | Where-Object { $_ -match '^ENV:([^=]+)=(.+)$' -and $Matches[2] -ne '<null>' } |
+        ForEach-Object { $null = $_ -match '^ENV:([^=]+)=(.+)$'; $seen[$Matches[1]] = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[2])) }
+      $seen['NODE_USE_ENV_PROXY'] | Should -BeExactly '1'
+      $seen['HTTPS_PROXY'] | Should -BeExactly $result.ChromiumProxyEndpoint
+    }
+
     It 'requires Wait mode so the bridge cannot disappear while the desktop app is running' {
       {
         Invoke-ProbeLaunch -Client Codex -LaunchMode Detach -ChromiumProxyBridge
@@ -355,7 +389,7 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
 
     It 'refuses a private package bootstrap for a client other than Codex' {
       {
-        Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait `
+        Start-AceOutpostMeteredHarness -Client ClaudeDesktop -LaunchMode Wait `
           -ProxyPort $script:proxyPort -StateDirectory $script:stateDirectory `
           -HarnessPath $script:pwshPath -ChromiumProxyBridge `
           -PackagedAppUserModelId 'OpenAI.Codex_2p2nqsd0c76g0!App' `
@@ -419,6 +453,72 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
     }
   }
 
+  Context 'Current host in the NO_PROXY entry' {
+
+    BeforeAll {
+      $script:lowerHost = [Environment]::MachineName.ToLowerInvariant()
+      $script:upperHost = [Environment]::MachineName.ToUpperInvariant()
+    }
+
+    It 'appends the lowercase host to the default value by default' {
+      $launch = Invoke-ProbeLaunch
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly "localhost,127.0.0.1,::1,$($script:lowerHost)"
+    }
+
+    It 'appends the host to an explicit value and keeps its entries as supplied' {
+      $launch = Invoke-ProbeLaunch -NoProxy 'Example.TEST, .local'
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly "Example.TEST, .local,$($script:lowerHost)"
+    }
+
+    It 'leaves the default value unchanged when the switch is set' {
+      $launch = Invoke-ProbeLaunch -ExcludeCurrentHostFromNoProxy
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly 'localhost,127.0.0.1,::1'
+    }
+
+    It 'leaves an explicit value unchanged when the switch is set' {
+      $launch = Invoke-ProbeLaunch -NoProxy 'Example.TEST' -ExcludeCurrentHostFromNoProxy
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly 'Example.TEST'
+    }
+
+    It 'does not duplicate a host the value already lists in the same casing' {
+      $value = "localhost,$($script:lowerHost),::1"
+      $launch = Invoke-ProbeLaunch -NoProxy $value
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly $value
+    }
+
+    It 'does not duplicate a host listed in another casing and keeps the caller spelling' {
+      $value = "localhost,$($script:upperHost)"
+      $launch = Invoke-ProbeLaunch -NoProxy $value
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly $value
+    }
+
+    It 'does not duplicate a host entry surrounded by whitespace' {
+      $value = "localhost, $($script:upperHost) ,::1"
+      $launch = Invoke-ProbeLaunch -NoProxy $value
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly $value
+    }
+
+    It 'still appends when entries only contain the host name as part of a longer name' {
+      $value = "x$($script:lowerHost),$($script:lowerHost).example.test"
+      $launch = Invoke-ProbeLaunch -NoProxy $value
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly "$value,$($script:lowerHost)"
+    }
+
+    It 'replaces an inherited no_proxy, and a child reading the lowercase spelling sees the same value' {
+      $launch = Invoke-WithProcessEnvironment -Variables @{ no_proxy = 'inherited.example.test' } -ScriptBlock {
+        Invoke-ProbeLaunch
+      }
+      $launch.Captured.Env.no_proxy | Should -BeExactly "localhost,127.0.0.1,::1,$($script:lowerHost)"
+      $launch.Captured.Env.no_proxy | Should -BeExactly $launch.Captured.Env.NO_PROXY
+    }
+
+    It 'does not write the entry to this process' {
+      $before = [Environment]::GetEnvironmentVariable('NO_PROXY', 'Process')
+      $null = Invoke-ProbeLaunch
+      [Environment]::GetEnvironmentVariable('NO_PROXY', 'Process') | Should -BeExactly $before
+    }
+  }
+
   Context 'Environment composition (G1 - positive, child)' {
 
     It 'composes the documented proxy variables in the Codex child with the OpenSSL trust variable' {
@@ -429,14 +529,14 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $expectedUrl = "http://test-user:test-secret@127.0.0.1:$($script:proxyPort)"
       $launch.Captured.Env.HTTP_PROXY | Should -Be $expectedUrl
       $launch.Captured.Env.HTTPS_PROXY | Should -Be $expectedUrl
-      $launch.Captured.Env.NO_PROXY | Should -Be 'localhost,127.0.0.1,::1'
+      $launch.Captured.Env.NO_PROXY | Should -BeExactly "localhost,127.0.0.1,::1,$([Environment]::MachineName.ToLowerInvariant())"
       $launch.Captured.Env.SSL_CERT_FILE | Should -Be $script:rootPem
     }
 
     It 'composes the Node trust variable in the ClaudeCode child' {
-      $launch = Invoke-ProbeLaunch -Client ClaudeCode
-      $launch.Captured.Env.NODE_EXTRA_CA_CERTS | Should -Be $script:rootPem
-      $launch.Captured.Env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | Should -BeExactly '1'
+      $claude = Invoke-ClaudeProbeLaunch
+      $claude.Env.NODE_EXTRA_CA_CERTS | Should -Be $script:rootPem
+      $claude.Env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | Should -BeExactly '1'
       # Not asserted as null: an unrelated third party (Avast) publishes its own
       # NODE_EXTRA_CA_CERTS ambiently on this host per 15.190.b section 1.2, so the honest
       # assertion for the OTHER client is that OUR pem is not what the child received.
@@ -445,9 +545,22 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $codex.Captured.Env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | Should -BeNullOrEmpty
     }
 
+    It 'makes Node.js processes of Codex use the proxy, also when another value is inherited' {
+      $original = [Environment]::GetEnvironmentVariable('NODE_USE_ENV_PROXY', 'Process')
+      try {
+        [Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', '0', 'Process')
+        (Invoke-ProbeLaunch -Client Codex).Captured.Env.NODE_USE_ENV_PROXY | Should -BeExactly '1'
+        [Environment]::GetEnvironmentVariable('NODE_USE_ENV_PROXY', 'Process') | Should -BeExactly '0' -Because 'only the child may change'
+        [Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', $null, 'Process')
+        (Invoke-ClaudeProbeLaunch).Env.NODE_USE_ENV_PROXY | Should -BeNullOrEmpty -Because 'the Claude launch is unchanged'
+      } finally {
+        [Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', $original, 'Process')
+      }
+    }
+
     It 'reports the composed variable names without ever reporting their values' {
       $launch = Invoke-ProbeLaunch -Client Codex
-      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE')
+      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_USE_ENV_PROXY')
       # The returned endpoint carries no userinfo.
       $launch.Result.ProxyEndpoint | Should -Be "http://127.0.0.1:$($script:proxyPort)"
       ($launch.Result | ConvertTo-Json -Depth 6) | Should -Not -Match 'test-secret'
@@ -466,8 +579,9 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       $original = [Environment]::GetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', 'Process')
       try {
         [Environment]::SetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', '0', 'Process')
-        $launch = Invoke-ProbeLaunch -Client ClaudeCode
-        $launch.Captured.Env.NODE_TLS_REJECT_UNAUTHORIZED |
+        $claude = Invoke-ClaudeProbeLaunch
+        $claude | Should -Not -BeNullOrEmpty
+        $claude.Env.NODE_TLS_REJECT_UNAUTHORIZED |
           Should -BeNullOrEmpty -Because 'the packet forbids the core ever disabling certificate verification, by any route'
       } finally {
         [Environment]::SetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', $original, 'Process')
@@ -633,7 +747,7 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       # ComposedVariableNames is the proxy composition report; the markers are identifiers,
       # not proxy configuration, and the existing assertion on that list must keep holding.
       $launch = Invoke-ProbeLaunch -Client Codex -InvocationId 'c' -ParentInvocationId 'p'
-      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE')
+      $launch.Result.ComposedVariableNames | Should -Be @('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'NODE_USE_ENV_PROXY')
     }
 
     It 'leaves the calling process block carrying exactly the marker values it had before (G2)' {
@@ -676,7 +790,11 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
         $captured | Should -Not -BeNullOrEmpty
         $captured.Env.ACEOUTPOST_METERED_INVOCATION | Should -BeExactly $result.InvocationId
         $captured.Env.ACEOUTPOST_METERED_PARENT_INVOCATION | Should -BeNullOrEmpty -Because 'this call has no metered parent'
-        $captured.Env.HTTPS_PROXY | Should -Be "http://test-user:test-secret@127.0.0.1:$($script:proxyPort)" -Because 'the launch must have gone through the core'
+        # 0.2.19: the adapter launches through the core's credential bridge, so the child sees a
+        # credential-free bridge URL rather than the listener URL with userinfo.
+        $captured.Env.HTTPS_PROXY | Should -Match '^http://127\.0\.0\.1:\d+$' -Because 'the launch must have gone through the core and its credential bridge'
+        $captured.Env.HTTPS_PROXY | Should -Not -Match 'test-secret|test-user|@'
+        $result.CredentialBridgeUsed | Should -BeTrue
         $captured.Pid | Should -Be $result.HarnessProcessId
       }
     }
@@ -710,6 +828,13 @@ Describe 'Start-AceOutpostMeteredHarness' -Tag 'Unit' {
       # workstation: the real cmdlet is exported by a profile-loaded ATAP module and the
       # command lookup falls through to it, so the test would resolve a REAL vault secret and
       # hand it to a child process. Mocking Get-Command keeps this suite entirely offline.
+      # Source-mode helper discovery must remain available while only the vault lookup is absent.
+      . (Join-Path $PSScriptRoot '..\..\private\Test-AceOutpostProxyListener.ps1')
+      . (Join-Path $PSScriptRoot '..\..\private\Set-AceOutpostCodexProviderEnvironment.ps1')
+      Mock Get-Command -ParameterFilter { $Name -in 'Test-AceOutpostProxyListener', 'Set-AceOutpostCodexProviderEnvironment' } -MockWith {
+        [pscustomobject]@{ Name = $Name }
+      }
+      Mock Test-AceOutpostProxyListener { $true }
       Mock Get-Command -ParameterFilter { $Name -eq 'Get-SecretATAP' } -MockWith { $null }
 
       { Invoke-ProbeLaunch -Client Codex } | Should -Throw '*Get-SecretATAP is required*'

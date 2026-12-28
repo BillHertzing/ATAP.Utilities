@@ -1,4 +1,3 @@
 {
-"ORMLiteDialectProvider":"SqlServerOrmLiteDialectProvider",
 "DatabaseName":"FileSystemGraph"
 }

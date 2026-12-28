@@ -1,6 +1,35 @@
 # ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell
 
+## Working evidence and overview names (0.1.66)
+
+Live sprint start and end commands require an absolute `-EvidenceRoot` outside
+every repository worktree: `New-SprintStage1`, `New-SprintStage2`,
+`Set-SprintBoundaryContext`, `Initialize-SprintAIAdapters`,
+`Invoke-SprintAIAdapterLifecycle`, `Invoke-SprintEndLifecycle`,
+`Invoke-SprintEndRehearsal`, `New-SprintEndHandoff` and
+`Invoke-SprintEndInfrastructureCleanup`. Callers pass a directory under ATAP
+Artifacts (`ARTIFACTS_PATH` or the `ArtifactsPath` setting); the commands never
+fall back to a repository `_generated` folder. DryRun and `-WhatIf` previews do
+not need it. The sprint-start and sprint-end agents resolve this `OutputRoot`.
+
+New sprint overview output uses `Overview.SprintNNNN.code-workspace`. Discovery
+compares integer sprint numbers across the new and existing dotted names,
+validates duplicate bindings and rejects an invalid highest manifest. Existing
+files remain in place.
+
+
 Sprint lifecycle commands for SprintStart, SprintEnd, worktree teardown, checkpoint archival, and sprint-boundary validation.
+
+## BuildMaster application variables
+
+`private/Get-SprintBuildMasterApplicationMap.ps1` declares the applications and
+path variables that follow a sprint, keyed by repository folder (`ATAP.Utilities`,
+`Ace`). Sprint start sets the sprint variables and points each path variable at
+its repository's sprint worktree; a repository outside the sprint is left alone.
+SprintEnd cleanup clears the sprint variables and returns the path variables to
+the stable worktrees, and fails if a stable path does not exist. Add a new
+application or path variable to that declaration. `Branch`, `ArtifactsPath` and
+the signing inputs are not set by either boundary.
 
 Version 0.1.49 recovers a narrowly identified native cleanup failure: Git255 with
 the exact permission-denied message for a pre-captured, now-empty administrative
@@ -258,3 +287,12 @@ handoff; UTAT01 remains separately scoped under Task16.64.
 Version 0.1.48 bounds retries of transient atomic receipt-replacement failures
 without repeating worktree removal. Persistent denial preserves the prior receipt
 and fails closed after six attempts; no permission or attribute changes are made.
+
+## Stream progress page
+
+The source command surface now includes `Initialize-SprintStreamProgress`,
+`Import-SprintChatActivity` and `Update-SprintStreamProgress`. See
+[Stream progress commands](Documentation/StreamProgress.md) for the pinned-input
+contracts, review-only import, manual publication and deferred orchestrator
+adapter. The new commands are source/manual verified; immutable package release
+and AllUsers installation are separate deployment steps.

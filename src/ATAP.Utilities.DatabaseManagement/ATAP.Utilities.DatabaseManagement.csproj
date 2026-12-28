@@ -18,18 +18,12 @@
 
   <!--
     This prototype targets the legacy SQL CLR surface and cannot be compiled for
-    the repository's net8.0/net9.0/net10.0 targets. It is retained as historical
+    the repository's net10.0 target. It is retained as historical
     source but is not part of the modern DatabaseManagement assembly.
   -->
   <ItemGroup>
     <Compile Remove="udfGetTableNamesFromBCPFilesInDirectory.cs" />
   </ItemGroup>
 
-<!--
-  <ItemGroup>
-    <PackageReference Include="ServiceStack.OrmLite"/>
-    <PackageReference Include="ServiceStack.OrmLite.SqlServer.Data"/>
-  </ItemGroup>
--->
   <!-- Packages and projects to implement IL Weaving using Fody during the build process -->
 </Project>

@@ -106,4 +106,45 @@ Describe 'ContentSummary isolated package surface' -Tag 'Package','Task15.60.c-f
     $result.PrivateFunctionCount | Should -Be $privateFunctionNames.Count
     [IO.Path]::GetFullPath($result.ModuleBase).StartsWith([IO.Path]::GetFullPath($script:expandedRoot), [StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
   }
+
+  It 'builds and queries a keyword dictionary from only the expanded package, using its shipped vocabulary' {
+    $packageRoot = Split-Path $script:packageManifest -Parent
+    Join-Path $packageRoot 'Resources\KeywordDictionary\Keywords.json' | Should -Exist
+
+    $repoRoot = Join-Path $script:artifactRoot 'kwd-repo'
+    $dictionaryRoot = Join-Path $script:artifactRoot 'kwd-dictionary'
+    [void](New-Item -ItemType Directory -Path $repoRoot, $dictionaryRoot -Force)
+    [IO.File]::WriteAllText((Join-Path $repoRoot 'Design.md'), "# Design`n`n## Build`n`nBuildMaster promotes the Flyway migration.", [Text.UTF8Encoding]::new($false))
+    $childPath = Join-Path $script:artifactRoot 'Invoke-KeywordDictionaryPackageGate.ps1'
+    $childScript = @'
+param([string] $ManifestPath, [string] $RepoRoot, [string] $DictionaryRoot)
+$ErrorActionPreference = 'Stop'
+Import-Module -Name $ManifestPath -Force
+$module = Get-Module -Name 'ATAP.Utilities.BuildTooling.ContentSummary.PowerShell'
+$build = Invoke-KeywordDictionaryBuild -DictionaryPath $DictionaryRoot -RepositoryRoot ([ordered]@{ 'Repo' = $RepoRoot }) -Confirm:$false
+$entry = Get-KeywordDictionaryEntry -Keyword 'BuildMaster' -IncludeSections -DictionaryPath $DictionaryRoot
+[ordered]@{
+  ModuleBase    = $module.ModuleBase
+  KeywordsPath  = $build.KeywordsPath
+  Keywords      = $build.Keywords
+  Documents     = $build.Documents
+  DocumentCount = $entry.DocumentCount
+  FirstHeading  = $entry.Documents[0].Sections[0].Heading
+  Facets        = @(Get-KeywordDictionaryFacet).Count
+} | ConvertTo-Json -Compress
+'@
+    [IO.File]::WriteAllText($childPath, $childScript, [Text.UTF8Encoding]::new($false))
+    $childOutput = @(& pwsh -NonInteractive -File $childPath -ManifestPath $script:packageManifest -RepoRoot $repoRoot -DictionaryRoot $dictionaryRoot 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+      throw "Keyword dictionary package child failed: $($childOutput -join [Environment]::NewLine)"
+    }
+    $result = ($childOutput | Where-Object { $_ -is [string] -and $_.StartsWith('{') } | Select-Object -Last 1) | ConvertFrom-Json
+    [IO.Path]::GetFullPath($result.ModuleBase).StartsWith([IO.Path]::GetFullPath($script:expandedRoot), [StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
+    [IO.Path]::GetFullPath($result.KeywordsPath) | Should -Be ([IO.Path]::GetFullPath((Join-Path $packageRoot 'Resources\KeywordDictionary\Keywords.json')))
+    $result.Keywords | Should -BeGreaterOrEqual 82
+    $result.Documents | Should -Be 1
+    $result.DocumentCount | Should -Be 1
+    $result.FirstHeading | Should -Be 'Build'
+    $result.Facets | Should -Be 9
+  }
 }

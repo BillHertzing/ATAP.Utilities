@@ -12,7 +12,7 @@
     RootModule           = 'ATAP.Utilities.Powershell.psm1'
 
     # Version number of this module.
-    ModuleVersion        = '0.1.11'
+    ModuleVersion        = '0.2.27'
 
     # Supported PSEditions
     CompatiblePSEditions = 'Desktop', 'Core'
@@ -93,7 +93,7 @@
     'New-SymbolicLink',
     'PracticeKeyboardSkills', 'Register-ProfiledRemotingEndpoint',
     'Register-StartupScheduledTask',
-    'Resolve-ParameterValueToList', 'Search-Registry',
+    'Resolve-AceOutpostInterceptionEnvironment', 'Resolve-ParameterValueToList', 'Search-Registry',
     'Search-WindowsIndexs', 'Set-AceOutpostProxyEnvironment', 'Set-EnvVarsFromBitWarden',
     'Set-GroupEnvironmentVariables', 'Set-InedoServicesDependency',
     'Set-PerceivedTypeInRegistryForPreviewPane',
@@ -101,7 +101,7 @@
     'Set-ServiceLogonAccount',
     'Start-AceOutpostMeteredHarness',
     'Test-ProfiledRemotingEndpoint', 'Test-StartupScheduledTaskPresence', 'Test-WinRM',
-    'Unregister-ProfiledRemotingEndpoint', 'Unregister-StartupScheduledTask', 'Watch-ETWEvents'
+    'Unregister-ProfiledRemotingEndpoint', 'Unregister-StartupScheduledTask', 'Update-PowerShellCore', 'Watch-ETWEvents'
 
     # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
     CmdletsToExport      = '*'

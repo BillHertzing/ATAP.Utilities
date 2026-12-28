@@ -59,7 +59,6 @@ namespace FileSystemToObjectGraphService {
     string PickAndSaveEdgeFileRelativePath { get; set; }
     string[] PickAndSaveFilePaths { get; set; }
     string DBConnectionString { get; }
-    string OrmLiteDialectProviderStringDefault { get; }
   }
 
   interface IFileSystemToObjectGraphResults {
@@ -92,7 +91,6 @@ namespace FileSystemToObjectGraphService {
     public string PickAndSaveNodeFileRelativePath { get; set; }
     public string[] PickAndSaveFilePaths { get; set; }
     public string DBConnectionString { get; set; }
-    public string OrmLiteDialectProviderStringDefault { get; set; }
     public bool Success { get; set; }
 
     public FileSystemToObjectGraphServiceData(IEnumerable<string> choices, StringBuilder stdInHandlerState, StringBuilder mesg) {

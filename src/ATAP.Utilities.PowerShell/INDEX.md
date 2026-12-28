@@ -221,12 +221,25 @@ This ensures the generated `.psd1` remains in sync with actual code-level alias 
 [Start-AceOutpostMeteredHarness.ps1](public/Start-AceOutpostMeteredHarness.ps1) is the
 metered launch CORE; [Invoke-AceOutpostMeteredPrompt.ps1](public/Invoke-AceOutpostMeteredPrompt.ps1)
 is its terminal adapter. A child marker overwrites the inherited marker and records
-its parent marker. The launch and prompt contracts are covered by
+its parent marker. The core appends the current host name to the child's `NO_PROXY`
+entry unless `-ExcludeCurrentHostFromNoProxy` is set; the adapter forwards that switch.
+The launch and prompt contracts are covered by
 [Start-AceOutpostMeteredHarness.Tests.ps1](tests/Unit/Start-AceOutpostMeteredHarness.Tests.ps1)
 and [Invoke-AceOutpostMeteredPrompt.Tests.ps1](tests/Unit/Invoke-AceOutpostMeteredPrompt.Tests.ps1).
 For Claude Code, the prompt adapter automatically supplies invocation-scoped Node CA
 settings derived from the same public PEM path the core preflights, rejects conflicting
-caller `--settings` options, and keeps TLS verification enabled. `version.json` records
+caller `--settings` options, and keeps TLS verification enabled. A Claude user or project
+settings file can replace inherited proxy variables, so the core also adds the bridge address,
+`NO_PROXY`, an empty `ANTHROPIC_BASE_URL` and empty provider switches to that document
+([Add-AceOutpostClaudeRouteSettings.ps1](private/Add-AceOutpostClaudeRouteSettings.ps1)). It
+passes on only known inherited Claude names, because some others make Claude Code ignore that
+document ([Remove-AceOutpostClaudeInheritedName.ps1](private/Remove-AceOutpostClaudeInheritedName.ps1)). It
+refuses a Claude Code launch without the credential bridge, or when managed settings set any of
+those names or use a policy helper ([Assert-AceOutpostClaudeManagedRoute.ps1](private/Assert-AceOutpostClaudeManagedRoute.ps1)).
+Both use one name list, [Get-AceOutpostClaudeRouteName.ps1](private/Get-AceOutpostClaudeRouteName.ps1).
+`MeteredTrafficObserved` is false when a run made no connection through the bridge; such a run
+is not metered, and true does not prove that all traffic was. Tests: [Start-AceOutpostMeteredHarness.ClaudeRoute.Tests.ps1](tests/Unit/Start-AceOutpostMeteredHarness.ClaudeRoute.Tests.ps1).
+`version.json` records
 module version `0.2.9`. Claude Code children also receive the documented
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` aggregate switch only in their child
 process environment; it is never written to the parent, User, or Machine environment.

@@ -92,11 +92,6 @@
     <!-- ServiceStack serializers and dump utility -->
     <PackageReference Include="ServiceStack.Text.EnumMemberSerializer" />
     <PackageReference Include="ServiceStack.Text" />
-    <!-- ServiceStack ORMLite and SQLServer -->
-    <PackageReference Include="ServiceStack.OrmLite.Core" />
-    <PackageReference Include="ServiceStack.OrmLite.SqlServer.Data.Core" />
-    <PackageReference Include="ServiceStack.OrmLite.MySql.Core" />
-    <PackageReference Include="ServiceStack.OrmLite.Sqlite.Core" />
   </ItemGroup>
 
   <!-- Loader interfaces and classes for any Assembly that may be loaded by the dynamic Loader, only works for TargetFramework NetCore -->

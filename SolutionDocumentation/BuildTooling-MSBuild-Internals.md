@@ -60,7 +60,7 @@ Lets each project own its `Properties/AssemblyInfo.cs` — the source of truth f
 <Configurations>Debug;Release;ReleaseWithTrace</Configurations>
 ```
 
-Individual `.csproj` can override. The BuildTooling project itself clears `<TargetFramework></TargetFramework>` then sets `<TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>` to multi-target — the documented escape hatch.
+Individual `.csproj` can override. The BuildTooling project itself clears `<TargetFramework></TargetFramework>` then sets `<TargetFrameworks>net10.0</TargetFrameworks>`. Since Sprint 0017 that is also the repository default (`net8.0` and `net9.0` were dropped); listing several frameworks here remains the documented escape hatch for a project that must multi-target.
 
 ### 3. Solution root and build-tools directory
 
@@ -160,7 +160,7 @@ A standard C# class library that produces a DLL loadable by MSBuild as a custom 
 ```xml
 <!-- Clear the Directory.Build.props default so multi-targeting takes effect -->
 <TargetFramework></TargetFramework>
-<TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+<TargetFrameworks>net10.0</TargetFrameworks>
 
 <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
 <IsPackable>true</IsPackable>

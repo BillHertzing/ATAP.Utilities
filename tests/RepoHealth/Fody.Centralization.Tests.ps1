@@ -23,8 +23,10 @@ Describe 'Task 15.180.j canonical Fody configuration' -Tag 'RepoHealth', 'Fody' 
 
   It 'preserves the verified canonical payload' {
     Test-Path -LiteralPath $script:rootXml -PathType Leaf | Should -BeTrue
+    # The expected value is the raw UTF-8 BOM and LF bytes that .gitattributes (eol=lf) checks out.
+    # A CRLF copy on disk is a working-tree defect to repair, not something this gate tolerates.
     (Get-FileHash -LiteralPath $script:rootXml -Algorithm SHA256).Hash |
-      Should -BeExactly '8AEDAB44B3C5897ACD9D8B8F6210E007CF1B1F9BC0DD6ACA457F99BEED647267'
+      Should -BeExactly 'F901A6AD89D8E5E2695B47088C5BBF7D772FDE431049B685127FBE9BA111D084'
     { [xml] (Get-Content -LiteralPath $script:rootXml -Raw) } | Should -Not -Throw
   }
 

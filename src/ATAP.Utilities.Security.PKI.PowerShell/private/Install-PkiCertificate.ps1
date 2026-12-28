@@ -7,7 +7,7 @@ function Install-PkiCertificate {
     [string] $Path,
 
     [Parameter(Mandatory)]
-    [ValidatePattern('^Cert:\\(CurrentUser|LocalMachine)\\(Root|My|TrustedPeople|TrustedPublisher)$')]
+    [ValidatePattern('^Cert:\\(CurrentUser|LocalMachine)\\(Root|CA|My|TrustedPeople|TrustedPublisher)$')]
     [string] $CertStoreLocation,
 
     [string] $ExpectedEkuOid,
@@ -57,12 +57,14 @@ function Install-PkiCertificate {
         }
       }
 
-      $storeMatch = [regex]::Match($CertStoreLocation, '^Cert:\\(?<Location>CurrentUser|LocalMachine)\\(?<Store>Root|My|TrustedPeople|TrustedPublisher)$')
+      $storeMatch = [regex]::Match($CertStoreLocation, '^Cert:\\(?<Location>CurrentUser|LocalMachine)\\(?<Store>Root|CA|My|TrustedPeople|TrustedPublisher)$')
       if (-not $storeMatch.Success) {
         throw "Unsupported certificate-store location '$CertStoreLocation'."
       }
       $storeLocation = [Security.Cryptography.X509Certificates.StoreLocation]::$($storeMatch.Groups['Location'].Value)
-      $storeName = [Security.Cryptography.X509Certificates.StoreName]::$($storeMatch.Groups['Store'].Value)
+      # The Windows intermediate store is named 'CA'; .NET calls it CertificateAuthority.
+      $storeNameText = if ($storeMatch.Groups['Store'].Value -eq 'CA') { 'CertificateAuthority' } else { $storeMatch.Groups['Store'].Value }
+      $storeName = [Security.Cryptography.X509Certificates.StoreName]::$storeNameText
       $store = [Security.Cryptography.X509Certificates.X509Store]::new($storeName, $storeLocation)
       $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
       $existing = $store.Certificates.Find(

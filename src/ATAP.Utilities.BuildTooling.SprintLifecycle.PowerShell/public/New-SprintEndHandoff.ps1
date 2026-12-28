@@ -10,6 +10,10 @@ function New-SprintEndHandoff {
   and self-removal. Bitwarden secret deletion and SQL-instance removal are
   deliberately absent.
 
+  .PARAMETER EvidenceRoot
+  Caller-bound absolute working root outside repository worktrees. Required before
+  adapter reset or handoff generation; the generated boundary command retains it.
+
   .PARAMETER GitRoot
   Parent directory containing stable repositories and sprint worktrees.
 
@@ -36,8 +40,15 @@ function New-SprintEndHandoff {
   .OUTPUTS
   FileInfo for the generated handoff, or a planned result under WhatIf.
 
+  .PARAMETER RetainedGeneratedArtifacts
+  Writes a handoff that removes no sprint worktree or branch and runs the final
+  check with the retained _generated folders. Requires -GeneratedArtifactArchive.
+
+  .PARAMETER GeneratedArtifactArchive
+  Folder of the checked copy of the sprint _generated folders.
+
   .EXAMPLE
-  New-SprintEndHandoff -GitRoot C:\Repos -WorktreePaths $paths
+  New-SprintEndHandoff -GitRoot C:\Repos -WorktreePaths $paths -EvidenceRoot $OutputRoot
 
   .NOTES
   AI assisted using Powershell.instructions.md as guidelines.
@@ -45,6 +56,9 @@ function New-SprintEndHandoff {
   [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
   [OutputType([PSCustomObject])]
   param(
+    [Parameter()]
+    [string]$EvidenceRoot,
+
     [Parameter(Mandatory)]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$GitRoot,
@@ -66,6 +80,12 @@ function New-SprintEndHandoff {
     [string]$ProfiledRemotingPolicy = 'Auto',
 
     [Parameter()]
+    [switch]$RetainedGeneratedArtifacts,
+
+    [Parameter()]
+    [string]$GeneratedArtifactArchive,
+
+    [Parameter()]
     [AllowNull()]
     [AllowEmptyCollection()]
     [object[]]$DatabaseCleanupTargets,
@@ -76,6 +96,17 @@ function New-SprintEndHandoff {
   )
 
   begin {
+    if (-not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'New-SprintEndHandoff requires an explicit absolute EvidenceRoot before requested effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -105,6 +136,9 @@ function New-SprintEndHandoff {
     # null, empty, and blank entries all fail immediately without host input.
     if (@($WorktreePaths).Count -eq 0) {
       throw 'New-SprintEndHandoff requires at least one WorktreePaths entry.'
+    }
+    if ($RetainedGeneratedArtifacts -and [string]::IsNullOrWhiteSpace($GeneratedArtifactArchive)) {
+      throw '-RetainedGeneratedArtifacts requires -GeneratedArtifactArchive.'
     }
     if (@($WorktreePaths | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
       throw 'New-SprintEndHandoff WorktreePaths entries must not be null, empty, or whitespace.'
@@ -205,6 +239,7 @@ function New-SprintEndHandoff {
     $lines.Add('# stable repository path for a sprint worktree.')
     $lines.Add('$boundaryParams = @{')
     $lines.Add("  Boundary = 'End'")
+    $lines.Add("  EvidenceRoot = $(ConvertTo-SprintEndHandoffSingleQuotedLiteral -Value $EvidenceRoot)")
     $lines.Add("  SharedVSCodeWorktreePath = Join-Path $gitRootLiteral 'SharedVSCode'")
     $lines.Add("  ProfiledRemotingPolicy = '$ProfiledRemotingPolicy'")
     $lines.Add('  WorktreePaths = @(')
@@ -222,7 +257,13 @@ function New-SprintEndHandoff {
     $lines.Add('}')
     $lines.Add('')
 
-    foreach ($worktreePath in $orderedWorktrees) {
+    if ($RetainedGeneratedArtifacts) {
+      $lines.Add('# The sprint worktrees and their branches are kept: their _generated folders are')
+      $lines.Add('# retained. Do not remove them until the operator says so. Only the local')
+      $lines.Add('# branches are kept: the merge deletes the sprint branches on GitHub.')
+      $lines.Add('')
+    }
+    foreach ($worktreePath in @($RetainedGeneratedArtifacts ? @() : $orderedWorktrees)) {
       $full = [IO.Path]::GetFullPath($worktreePath)
       $leaf = Split-Path -Path $full -Leaf
       $stableName = $leaf -replace '-wt-\d+-Sprint-\d{4}-work-items$', ''
@@ -250,6 +291,7 @@ function New-SprintEndHandoff {
     $lines.Add('# Infrastructure cleanup: databases only; never SQL instances or Bitwarden secrets.')
     $lines.Add('$cleanupParams = @{')
     $lines.Add("  GitRoot = $gitRootLiteral")
+    $lines.Add("  EvidenceRoot = $(ConvertTo-SprintEndHandoffSingleQuotedLiteral -Value $EvidenceRoot)")
     $lines.Add('  DeveloperNames = @($env:USERNAME)')
     $lines.Add('  Apply = $true')
     $lines.Add('  Confirm = $false')
@@ -269,6 +311,13 @@ function New-SprintEndHandoff {
     $lines.Add('  TestFreshShell = $true')
     $lines.Add('  ThrowOnFailure = $true')
     $lines.Add('}')
+    if ($RetainedGeneratedArtifacts) {
+      $archiveLiteral = ConvertTo-SprintEndHandoffSingleQuotedLiteral -Value ([IO.Path]::GetFullPath($GeneratedArtifactArchive))
+      $retainedLiterals = @($orderedWorktrees | ForEach-Object { ConvertTo-SprintEndHandoffSingleQuotedLiteral -Value ([IO.Path]::GetFullPath($_)) })
+      $lines.Add('$boundaryTestParams.RetainedGeneratedArtifacts = $true')
+      $lines.Add("`$boundaryTestParams.GeneratedArtifactArchive = $archiveLiteral")
+      $lines.Add("`$boundaryTestParams.WorktreePaths = @($($retainedLiterals -join ', '))")
+    }
     $lines.Add('Test-SprintEndBoundaryState @boundaryTestParams @hostDispositionParameters')
     $lines.Add('')
     $lines.Add('# Remove this handoff only after every command above succeeds.')

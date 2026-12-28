@@ -817,7 +817,9 @@ TBD: document the exact `LoginScript.ps1` entry and file-ACL hardening steps.
 
 ##### Step 7 — Verify the installation
 
-1. Open a browser to **http://localhost:50000**
+1. Open a browser to **https://<hostname>:50000** (for example `https://utat022:50000`).
+   ProGet serves only HTTPS; plain `http://` is refused, and `https://localhost` fails
+   certificate validation because the certificate names the host.
 2. You should see the ProGet login page
 3. Default admin credentials (first run): Username `Admin`, Password `Admin`
 4. **Immediately change the admin password** via Admin → My Profile → Change Password
@@ -864,8 +866,8 @@ the ProGet UI, but every PowerShell `Register-*` call fails silently with this e
 
 1. Log in to ProGet → **Administration** → **Advanced Settings**
 2. Search for `Web.BaseUrl`
-3. Set the value to `http://<hostname>:<port>` — scheme + hostname + port only, no trailing
-   path. Example: `http://utat022:50000`
+3. Set the value to `https://<hostname>:<port>` — scheme + hostname + port only, no trailing
+   path. Example: `https://utat022:50000`
 4. Click **Save**
 
 The port to use is stored in the global settings:

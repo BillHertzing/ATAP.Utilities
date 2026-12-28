@@ -200,10 +200,26 @@ Describe 'Task 15.180 empty lifecycle branch safeguard' -Tag 'Integration', '5Ti
 
 Describe 'Task 15.180 exact VersionOverride fixture allowlist' -Tag 'Unit', 'CPM' -Skip:(-not $script:repositoryContractTestsAvailable) {
   It 'contains exactly the four ratified conditional local enables' {
-    $actual = @(Get-ChildItem -LiteralPath $script:repoRoot -Recurse -Filter *.csproj -File |
-        Where-Object {
-          $_.FullName.Substring($script:repoRoot.Length + 1) -notmatch '(^|[\\/])(bin|obj|_generated|OpenHardwareMonitorLib)([\\/]|$)'
-        } |
+    # Prune excluded directories while walking, so protected or stale content under
+    # _generated (or bin/obj) is never enumerated by the service account.
+    $excludedNames = @('bin', 'obj', '_generated', 'OpenHardwareMonitorLib', '.git')
+    $pending = [System.Collections.Generic.Stack[string]]::new()
+    $pending.Push($script:repoRoot)
+    $projectFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+    while ($pending.Count -gt 0) {
+      $directory = $pending.Pop()
+      foreach ($file in [System.IO.Directory]::GetFiles($directory, '*.csproj')) {
+        $projectFiles.Add([System.IO.FileInfo]::new($file))
+      }
+      foreach ($child in [System.IO.Directory]::GetDirectories($directory)) {
+        # Match Get-ChildItem -Recurse: do not follow junctions or directory symlinks.
+        # Test LinkTarget, not the ReparsePoint attribute: Dropbox cloud-file
+        # placeholders carry ReparsePoint but are ordinary directories.
+        $isLink = $null -ne [System.IO.DirectoryInfo]::new($child).LinkTarget
+        if (-not $isLink -and $excludedNames -notcontains [System.IO.Path]::GetFileName($child)) { $pending.Push($child) }
+      }
+    }
+    $actual = @($projectFiles |
         ForEach-Object {
           [xml] $project = Get-Content -LiteralPath $_.FullName -Raw
           $enabled = @($project.SelectNodes('//CentralPackageVersionOverrideEnabled') | Where-Object {
@@ -256,17 +272,17 @@ Describe 'Task 15.181 production and verification solution-filter contract' -Tag
       $sha256.Dispose()
     }
 
-    $productionHash | Should -BeExactly '471dfd7ff0243573f1b4638d1464994613fc4df946992c6f18c80fe4af9d7994'
-    $verificationHash | Should -BeExactly '214e3d14151ebae0b145d9f96bf1a6712dc5f4808618c29408321ea2f8a75230'
+    $productionHash | Should -BeExactly '1c80a5dc3b8c9a4a12d0856d8a95f6ef8cbe2a1209b12d069121a5fdcf3e165d'
+    $verificationHash | Should -BeExactly '9ffcce3a54d5743b970daeb086c2449915af09ddc471e144f57dc2855eb35aad'
   }
 
-  It 'keeps all 145 shipping projects and zero tests in production' {
-    $script:productionPaths.Count | Should -Be 145
+  It 'keeps all 144 shipping projects and zero tests in production' {
+    $script:productionPaths.Count | Should -Be 144
     @($script:productionPaths | Where-Object { $_ -match '(?i)^tests/' }).Count | Should -Be 0
   }
 
   It 'contains every production path plus exactly the 32 current tests in verification' {
-    $script:verificationPaths.Count | Should -Be 177
+    $script:verificationPaths.Count | Should -Be 176
     @($script:productionPaths | Where-Object { $_ -cnotin $script:verificationPaths }).Count | Should -Be 0
     $script:verificationOnlyPaths.Count | Should -Be 32
     @($script:verificationOnlyPaths | Where-Object { $_ -notmatch '(?i)^tests/' }).Count | Should -Be 0

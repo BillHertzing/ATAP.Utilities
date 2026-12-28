@@ -23,7 +23,8 @@ function Invoke-SprintAIAdapterLifecycle {
   .PARAMETER CheckpointConfirmed
     Confirms a checkpoint completed before live user/global replacement.
   .PARAMETER EvidenceRoot
-    Optional _generated evidence and backup directory.
+    Explicit caller-bound task/worktree directory under configured ATAP Artifacts,
+    outside repository worktrees. Holds working evidence, backups and intent ledgers.
   .PARAMETER OmitSprintWorktrees
     For SprintEnd shared-settings renders, resolves sprint-worktree placeholders
     to their stable/closed-state form. This is a render-only recovery path: it
@@ -34,7 +35,8 @@ function Invoke-SprintAIAdapterLifecycle {
   .EXAMPLE
     Invoke-SprintAIAdapterLifecycle -Boundary Start `
       -TargetRoot $worktreePath `
-      -SharedVSCodeWorktreePath $sharedVSCodeSprintPath
+      -SharedVSCodeWorktreePath $sharedVSCodeSprintPath `
+      -EvidenceRoot (Join-Path $OutputRoot 'AIAdapterLifecycle')
   .LINK
     Initialize-SprintAIAdapters
   .LINK
@@ -72,6 +74,19 @@ function Invoke-SprintAIAdapterLifecycle {
 
     $TargetRoot = [IO.Path]::GetFullPath($TargetRoot)
     $SharedVSCodeWorktreePath = [IO.Path]::GetFullPath($SharedVSCodeWorktreePath)
+    if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
+      if (-not $WhatIfPreference) {
+        throw 'Invoke-SprintAIAdapterLifecycle requires an explicit absolute EvidenceRoot in the assigned ATAP Artifacts OutputRoot.'
+      }
+    } else {
+      if (-not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) { throw 'EvidenceRoot must be an absolute path.' }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
     if ($OmitSprintWorktrees -and $AllowUserGlobalWrite -and -not $FixtureMode -and -not $CheckpointConfirmed) {
       throw 'Live user/global stable-only adapter replacement requires -CheckpointConfirmed after a successful sprint checkpoint.'
     }
@@ -95,9 +110,7 @@ function Invoke-SprintAIAdapterLifecycle {
         CheckpointConfirmed = $CheckpointConfirmed
         Confirm = $false
       }
-      if (-not [string]::IsNullOrWhiteSpace($EvidenceRoot)) {
-        $parameters.EvidenceRoot = $EvidenceRoot
-      }
+      $parameters.EvidenceRoot = $EvidenceRoot
 
       if ($OmitSprintWorktrees) {
         if ($Boundary -eq 'Start') {
@@ -118,14 +131,13 @@ function Invoke-SprintAIAdapterLifecycle {
             'settings',
             'permissions',
             'hooks',
-            'toolsets'
+            'toolsets',
+            # SprintStart renders MCP too. Without it here, .mcp.json keeps the
+            # sprint worktree paths after the close.
+            'mcp'
           )
           $callerOrder = @('AntigravityCli', 'AntigravityApp', 'Codex', 'ClaudeCode', 'Copilot')
-          $effectiveEvidenceRoot = if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
-            Join-Path $TargetRoot '_generated/AIAdapterLifecycle'
-          } else {
-            [IO.Path]::GetFullPath($EvidenceRoot)
-          }
+          $effectiveEvidenceRoot = $EvidenceRoot
           $renderParameters = @{
             RegistryPath = $registryPath
             Domain = $lifecycleDomains
@@ -245,7 +257,75 @@ function Invoke-SprintAIAdapterLifecycle {
       }
 
       $lifecycleCommand = Get-Command -Name Invoke-AIAdapterLifecycle -CommandType Function -ErrorAction Stop
-      return Invoke-AIAdapterLifecycle @parameters -WhatIf:$WhatIfPreference
+      $lifecycleResult = Invoke-AIAdapterLifecycle @parameters -WhatIf:$WhatIfPreference
+      if ($Boundary -eq 'Start') {
+        # The delegate may already have changed targets. Validate its declared
+        # renderer evidence before accepting its optimistic DriftClean flag.
+        $resultProblems = [Collections.Generic.List[string]]::new()
+        $rawRenderResult = $null
+        if ($null -eq $lifecycleResult -or $lifecycleResult -is [array]) {
+          $resultProblems.Add('Expected one non-null lifecycle result.')
+        } else {
+          $cleanProperty = $lifecycleResult.PSObject.Properties['DriftClean']
+          if ($null -eq $cleanProperty -or $cleanProperty.Value -isnot [bool] -or -not $cleanProperty.Value) {
+            $resultProblems.Add('Lifecycle DriftClean must explicitly be Boolean true.')
+          }
+          $renderProperty = $lifecycleResult.PSObject.Properties['RenderResult']
+          if ($null -eq $renderProperty -or $null -eq $renderProperty.Value -or $renderProperty.Value -is [array]) {
+            $resultProblems.Add('Expected one non-null RenderResult.')
+          } else {
+            $rawRenderResult = $renderProperty.Value
+            foreach ($countName in @('ErrorCount', 'ChangedCount')) {
+              $countProperty = $rawRenderResult.PSObject.Properties[$countName]
+              $countIsInteger = $null -ne $countProperty -and (
+                $countProperty.Value -is [byte] -or $countProperty.Value -is [sbyte] -or
+                $countProperty.Value -is [int16] -or $countProperty.Value -is [uint16] -or
+                $countProperty.Value -is [int32] -or $countProperty.Value -is [uint32] -or
+                $countProperty.Value -is [int64] -or $countProperty.Value -is [uint64])
+              if (-not $countIsInteger -or $countProperty.Value -lt 0) {
+                $resultProblems.Add("RenderResult.$countName must explicitly be a nonnegative integer.")
+              } elseif ($countName -eq 'ErrorCount' -and $countProperty.Value -ne 0) {
+                $resultProblems.Add('RenderResult reports one or more errors.')
+              }
+            }
+            $nextPassProperty = $rawRenderResult.PSObject.Properties['SecondRunWouldBeClean']
+            if ($null -eq $nextPassProperty -or $nextPassProperty.Value -isnot [bool] -or -not $nextPassProperty.Value) {
+              $resultProblems.Add('RenderResult.SecondRunWouldBeClean must explicitly be Boolean true.')
+            }
+            $rowsProperty = $rawRenderResult.PSObject.Properties['Results']
+            if ($null -eq $rowsProperty -or $rowsProperty.Value -isnot [array]) {
+              $resultProblems.Add('RenderResult.Results must explicitly be an array, including when empty.')
+            } else {
+              foreach ($row in $rowsProperty.Value) {
+                $actionProperty = if ($null -ne $row) { $row.PSObject.Properties['Action'] } else { $null }
+                if ($null -eq $actionProperty -or $actionProperty.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($actionProperty.Value)) {
+                  $resultProblems.Add('A renderer result row has no valid Action.')
+                } elseif ($actionProperty.Value -eq 'error') {
+                  $resultProblems.Add('A renderer result row reports an error.')
+                }
+              }
+            }
+          }
+        }
+        if ($resultProblems.Count -gt 0) {
+          $failure = [pscustomobject]@{
+            Status = 'HELD_RECOVERY'
+            Boundary = $Boundary
+            Reasons = $resultProblems.ToArray()
+            RawLifecycleResult = $lifecycleResult
+            RawRenderResult = $rawRenderResult
+            ObservedEffects = 'The delegate was invoked; retain its raw results. Target effects may already have occurred and are not rolled back here.'
+            RollbackAttempted = $false
+          }
+          $errorRecord = [Management.Automation.ErrorRecord]::new(
+            [InvalidOperationException]::new('Normal Start adapter result is not verified clean; retain the reported effects for recovery.'),
+            'SprintAIAdapterStartResultUnverified',
+            [Management.Automation.ErrorCategory]::InvalidResult,
+            $failure)
+          $PSCmdlet.ThrowTerminatingError($errorRecord)
+        }
+      }
+      return $lifecycleResult
     }
   }
 

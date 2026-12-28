@@ -1,5 +1,11 @@
 # Production Release Notes in Chronological order
 
+# 0.1.91
+
+- `Invoke-PromotedPackageTests`: the isolated consumer now defaults to `net10.0` (`net10.0-windows` for a package ID ending in `.Windows`) instead of `net8.0`. ATAP.Utilities is net10.0-only from Sprint 0017, so a net8.0 consumer could no longer restore the promoted package. An explicit `-ConsumerTargetFramework` is unchanged. Source only: build, promotion and installation are separate gates.
+- `New-CommanderReleaseBundle`: AceCommander 0.1.33 and later state .NET runtime 10.0.16 as the lowest allowed version (GHSA-rqwp-67g9-2w53). Earlier releases and other products keep 10.0.0.
+- The source manifest now lists `Get-LocalGitWorktreeMetadata` and `Test-ApplicationClassification`. The packaged module already exported both.
+
 # 0.1.74
 
 - `Invoke-PromotedModuleTests`: restore the promoted package with PowerShellGet's

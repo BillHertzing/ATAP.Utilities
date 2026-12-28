@@ -236,6 +236,24 @@ function Invoke-GeneratedFolderRemediation {
       $result
     }
 
+    # "git diff" rewrites the index when only file timestamps changed, even with --no-optional-locks.
+    # Run it against a copy (the copy keeps the index's write time) so the real index is not touched.
+    $diffGit = {
+      param([string]$Root, [string[]]$ArgumentList)
+      $index = @((& $checkedGit @('-C', $Root, 'rev-parse', '--path-format=absolute', '--git-path', 'index')).Output)[0]
+      $copy = Join-Path ([IO.Path]::GetTempPath()) ('atap-remediation-index-' + [guid]::NewGuid().ToString('N'))
+      $previous = $env:GIT_INDEX_FILE
+      try {
+        if ([IO.File]::Exists($index)) { [IO.File]::Copy($index, $copy) }
+        $env:GIT_INDEX_FILE = $copy
+        & $checkedGit (@('-C', $Root, 'diff') + $ArgumentList)
+      }
+      finally {
+        $env:GIT_INDEX_FILE = $previous
+        [IO.File]::Delete($copy)
+      }
+    }
+
     # Reject redirecting links in every ancestor. Dropbox cloud placeholders may
     # carry ReparsePoint without a link target; their bytes must still hash fully.
     $safeStablePath = {
@@ -509,7 +527,7 @@ function Invoke-GeneratedFolderRemediation {
               MainPaths = (& $checkedGit @('-C', $wtPath, 'ls-tree', '-r', '-z', '--name-only', $StableBranch, '--', '_generated')).Output
               Index = (& $checkedGit @('-C', $wtPath, 'ls-files', '--stage', '-z', '--', '_generated')).Output
               Tracked = (& $checkedGit @('-C', $wtPath, 'ls-files', '-z', '--', '_generated')).Output
-              Modified = (& $checkedGit @('-C', $wtPath, 'diff', '--name-only', '-z', 'HEAD', '--', '_generated')).Output
+              Modified = (& $diffGit $wtPath @('--name-only', '-z', 'HEAD', '--', '_generated')).Output
             }
           }
           try { $selectionState = & $getCarryoverState }

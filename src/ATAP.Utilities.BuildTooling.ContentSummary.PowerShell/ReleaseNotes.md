@@ -1,5 +1,20 @@
 # Release notes
 
+## 0.1.11
+
+- Add the documentation keyword dictionary lookups: `Get-KeywordDictionaryEntry`,
+  `Find-KeywordDictionaryKeyword` and `Get-KeywordDictionaryFacet`.
+- Move the dictionary build into the module as `Invoke-KeywordDictionaryBuild`, replacing the
+  standalone `_Planning` script `Build-KeywordDictionary.ps1` (KWD-01). For the same inputs it
+  writes byte-identical `KeywordDictionary.json`, `InvertedIndex.csv` and
+  `CandidateKeywords.csv`; `Facets.md` names the new builder.
+- Ship the vocabulary as `Resources/KeywordDictionary/Keywords.json`, adding the
+  `ContentSummary`, `KeywordDictionary` and `BoltOns` keywords (83 keywords in 9 facets).
+  `BoltOns` also matches the canonical `data\BoltOns` path.
+- Resolve the dictionary folder, vocabulary and repository roots through `Get-PVal` from the
+  nested `KeywordDictionary` settings (`Path`, `KeywordsPath`, `RepositoryRoots`), failing
+  closed with `KWD-CONFIG-001` when a required location is missing.
+
 ## 0.1.10
 
 - Preserve `` for the unused safe summary payload instead of converting it to an

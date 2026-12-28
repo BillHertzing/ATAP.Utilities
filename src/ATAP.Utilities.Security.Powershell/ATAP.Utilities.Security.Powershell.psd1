@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.Security.Powershell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.1'
+ModuleVersion = '0.1.6'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -54,9 +54,10 @@ PowerShellVersion = '7.0'
 # The umbrella re-exports the six Bitwarden functions and their three aliases from the Secrets
 # child (Sprint 0012 Task 12.55.b), so the child must be present. 0.1.1 is the first version whose
 # aliases actually survive the module build -- 0.1.0 declared three that nothing defined (SC-0254).
+# Both children are pinned to an exact version; module.preamble.ps1 imports the same versions.
 RequiredModules = @(
-    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; ModuleVersion = '0.1.1' }
-    @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; ModuleVersion = '0.1.1' }
+    @{ ModuleName = 'ATAP.Utilities.Security.PKI.PowerShell'; RequiredVersion = '0.1.7' }
+    @{ ModuleName = 'ATAP.Utilities.Security.Secrets.PowerShell'; RequiredVersion = '0.1.5' }
   )
 
 # Assemblies that must be loaded prior to importing this module
@@ -89,10 +90,29 @@ FunctionsToExport = 'Get-BitWardenCredential',
                'New-EncryptedPrivateKey', 'New-RandomEncryptionKeyToFile', 
                'New-RandomPassPhraseToFile', 'New-SignedCertificate', 
                'New-SSLCertificateRequest', 'Open-UsersSecretVault',
-               'SecTesting', 'Set-BitWardenSecret',
+               'Set-BitWardenSecret',
                'Sync-BitWardenDedicatedSecrets',
                'Unlock-UsersSecretVault', 'Update-KeySecurestringFile',
-               'Update-MasterPasswordSecureStringFile'
+               'Update-MasterPasswordSecureStringFile',
+               'Install-PkiTrustCertificate', 'New-PkiCertificatePfx',
+               'New-PkiWindowsCodeSigningCertificate',
+               'Clear-PkiCrlCache',
+               'Get-PkiCrlHealth',
+               'Get-PkiDistributionUrl',
+               'Invoke-PkiCrlPublisher',
+               'New-PkiCaConfiguration',
+               'New-PkiCertificateRevocationList',
+               'New-PkiIssuingCARequest',
+               'New-PkiSubordinateCACertificate',
+               'Publish-PkiCertificateRevocationList',
+               'Register-PkiCrlHealthTask',
+               'Register-PkiCrlPublisher',
+               'Register-PkiCrlServer',
+               'Revoke-PkiCertificate',
+               'Start-PkiCrlServer',
+               'Test-PkiCertificateRevocationList',
+               'Uninstall-PkiTrustCertificate',
+               'Unregister-PkiCrlServer'
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @()

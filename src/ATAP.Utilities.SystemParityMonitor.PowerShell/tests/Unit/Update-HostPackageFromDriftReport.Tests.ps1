@@ -61,6 +61,7 @@ Describe 'Parity non-elevated import contract' -Tag Unit {
 Describe 'Update-HostPackageFromDriftReport administrator entry contract' -Tag Unit {
   BeforeAll {
     . $adminPath
+    . (Join-Path $parityRoot 'private/Get-ParityManagerOwnership.ps1')
     . $updaterPath
   }
   BeforeEach {
@@ -69,6 +70,9 @@ Describe 'Update-HostPackageFromDriftReport administrator entry contract' -Tag U
     . $adminPath
     Mock Write-PSFMessage { }
     Mock Test-ParityAdministrator { $false }
+    Mock Get-ParityManagerOwnership {
+      [pscustomobject]@{ WinGet = @('SQLite.SQLite', 'PDQ.PDQInventory'); ChocolateyExcluded = @('^sqlite$', '^pdq-inventory$'); ExclusionPatterns = @([regex]::new('^sqlite$'), [regex]::new('^pdq-inventory$')) }
+    }
     Mock Test-Path { throw 'Unexpected report access' }
     Mock Get-Content { throw 'Unexpected report read' }
     Mock Get-SecretATAP { throw 'Unexpected credential lookup' }

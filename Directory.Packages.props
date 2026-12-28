@@ -12,19 +12,26 @@
     <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
   </PropertyGroup>
   <ItemGroup Label="Security Patches (Critical - Addresses Known Vulnerabilities)">
-    <!-- HTTP library (4.3.0 has a vulnerability) -->
-    <PackageVersion Include="System.Net.HTTP" Version="4.8.1" />
-    <!-- URI library (4.3.0 has a vulnerability) -->
-    <PackageVersion Include="System.Private.URI" Version="4.3.4" />
+    <!-- HTTP library (4.3.0 has a vulnerability). 4.3.4 is the last and patched release;
+         the former 4.8.1 was never published, so the pin could not resolve. -->
+    <PackageVersion Include="System.Net.HTTP" Version="4.3.4" />
+    <!-- URI library (4.3.0 has a vulnerability). 4.3.2 is the last and patched release;
+         the former 4.3.4 was never published. -->
+    <PackageVersion Include="System.Private.URI" Version="4.3.2" />
     <PackageVersion Include="System.Runtime.Handles" Version="4.3.0" />
     <!-- Required to prevent error NU1605 -->
     <PackageVersion Include="System.Runtime.InteropServices" Version="4.3.0" />
-    <!-- Regex library (4.3.0 has a vulnerability) -->
-    <PackageVersion Include="System.Text.RegularExpressions" Version="5.0.0" />
+    <!-- Regex library (4.3.0 has a vulnerability). 4.3.1 is the last and patched release;
+         the former 5.0.0 was never published. -->
+    <PackageVersion Include="System.Text.RegularExpressions" Version="4.3.1" />
     <!-- System.Drawing.Common (4.7.0 has critical vulnerability GHSA-rxg9-xrhp-64gj, upgrade to 8.0.2+) -->
     <PackageVersion Include="System.Drawing.Common" Version="8.0.2" />
     <!-- System.Security.Cryptography.Xml (4.7.0 has moderate vulnerability GHSA-vh55-786g-wjwj, 8.0.1 has high severity GHSA-37gx-xxp4-5rgx and GHSA-w3x6-4m5h-cxqf) -->
-    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.10" />
+    <!-- 10.0.10 has high severity GHSA-7hqp-7c5m-4vq6, GHSA-c399-9853-6jmj, GHSA-r955-8q5j-3h83 (fixed 10.0.13) -->
+    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.15" />
+    <!-- System.Security.Cryptography.Pkcs: transitive pin (Cryptography.Xml, Microsoft.Data.SqlClient 6.1.2).
+         8.0.1, 9.0.4 and 10.0.10 have high severity GHSA-846f-f764-76mx and moderate GHSA-2fmv-rv2c-59x7 (fixed 10.0.13) -->
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="9.0.4" />
     <PackageVersion Include="System.IO.FileSystem.AccessControl" Version="5.0.0" />
   </ItemGroup>
@@ -38,7 +45,7 @@
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <!-- Stateless lightweight StateMachine library -->
     <PackageVersion Include="Stateless" Version="5.1.2" />
-    <PackageVersion Include="System.Collections.Immutable" Version="9.0.0" />
+    <PackageVersion Include="System.Collections.Immutable" Version="10.0.8" />
     <!-- Reactive Extensions -->
     <PackageVersion Include="System.Reactive" Version="5.0.0" />
     <!-- Text-To-Speech (TTS) packages -->
@@ -49,17 +56,7 @@
   <ItemGroup Label="ServiceStack Suite">
     <PackageVersion Include="ServiceStack" Version="8.10.0" />
     <PackageVersion Include="ServiceStack.HttpClient" Version="8.10.0" />
-    <!-- ServiceStack OrmLite 8.10 retains the Data and Data.Core SQL Server providers required by this target matrix. -->
-    <PackageVersion Include="ServiceStack.OrmLite" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.Core" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.MySQL" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.MySQL.Core" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.Sqlite" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.Sqlite.Core" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.SqlServer.Data" Version="8.10.0" />
-    <PackageVersion Include="ServiceStack.OrmLite.SqlServer.Data.Core" Version="8.10.0" />
-
-
+    <!-- ServiceStack.OrmLite retired (SC-0586); the RepoHealth package-security gate bans its return. -->
     <PackageVersion Include="ServiceStack.Text" Version="8.10.0" />
     <!-- ServiceStack serializers and dump utility -->
     <PackageVersion Include="ServiceStack.Text.EnumMemberSerializer" Version="3.0.0.50044" />
@@ -67,14 +64,6 @@
   <ItemGroup Label="Time and Date Libraries">
     <!-- Library of rich time and interval manipulation routines -->
     <PackageVersion Include="TimePeriodLibrary.NET" Version="2.1.5" />
-  </ItemGroup>
-  <ItemGroup Label="ATAP.Utilities.Configuration Family">
-    <PackageVersion Include="ATAP.Utilities.Configuration" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Extensions" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets.Shim.Bitwarden" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets.Shims" Version="0.1.0-Sprint.6" />
-    <PackageVersion Include="ATAP.Utilities.Configuration.Secrets.Shims.Interfaces" Version="0.1.0-Sprint.6" />
   </ItemGroup>
   <ItemGroup Label="ATAP.Utilities.StronglyTypedId Family (promoted-package test SUTs; VersionOverride wins per-restore)">
     <!-- Placeholder versions satisfy CPM (NU1008) so test projects can declare conditional
@@ -98,20 +87,20 @@
   <ItemGroup Label="Microsoft.Extensions.* (Configuration, Hosting, DI, Logging)">
     <!-- Packages necessary to run the Net Core Generic Host and web server hosts -->
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="9.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="9.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.CommandLine" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="9.0.0" />
     <!-- Standalone reference to Microsoft.Extensions.DependencyInjection used by unitTest projects -->
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.2" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.2" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Localization" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="9.0.0" />
     <PackageVersion Include="Microsoft.SemanticKernel" Version="1.71.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="9.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.2" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup Label="Dependency Injection Alternatives">
     <!-- Alternate DI container used in UnitTest projects -->
@@ -145,10 +134,6 @@
     <!-- Task Parallel (TPL) Library -->
     <PackageVersion Include="System.Threading.Tasks.Dataflow" Version="9.0.0" />
   </ItemGroup>
-  <ItemGroup Label="Object Mapping">
-    <!-- The Automapper Package (13.0.1 had high severity vulnerability GHSA-rvv3-g6hj-g44x) -->
-    <PackageVersion Include="AutoMapper" Version="13.0.2" />
-  </ItemGroup>
   <ItemGroup Label="MSBuild Custom Tasks">
     <!-- Packages used for custom build tasks -->
     <PackageVersion Include="docfx.console" Version="2.48.1" />
@@ -158,8 +143,9 @@
     <PackageVersion Include="Nerdbank.GitVersioning" Version="3.9.50" />
   </ItemGroup>
   <ItemGroup Label="Source Link">
-    <!-- Microsoft Source Link -->
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="8.0.0" />
+    <!-- Microsoft Source Link. 10.0.404 pulls Microsoft.Build.Tasks.Git 10.0.404, outside every
+         range of GHSA-23fw-v26w-5fgq (8.0.0 has no patch; NU1902 failed restore). -->
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.404" />
   </ItemGroup>
   <ItemGroup Label="Serilog Logging Suite">
     <!-- Seq Extensions for Microsoft.Extensions.Logging -->
@@ -232,5 +218,38 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="3.3.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.VisualBasic.Workspaces" Version="3.3.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="3.3.1" />
+  </ItemGroup>
+  <!-- AI Proxy BoltOn: exact pins, equal to the frozen Production 0.1.2 build inputs (AIProxyImport-20261128)
+       except BoltOnFoundation.Interfaces, which is 0.1.3 from AI Proxy 0.1.24 (0.1.2 from 0.1.7, BC-8; 0.1.1 from 0.1.5, Core 0.1.27;
+       S0017-AIProxyStage2, approved by package-pins 2026-11-29). Scoped to that project so the exact ATAP.Utilities.Secrets.*,
+       ETW and Plugin pins do not reach projects that build those libraries from source.
+       The direct references are BoltOnFoundation.Interfaces, Secrets.BitwardenSecretsManager.Windows
+       and ATAP.ThirdParty.Titanium.Web.Proxy; the rest are transitive pins. Every version is
+       published on all five ProGet tiers (verified 2026-11-28). The group also covers the
+       AIProxy unit-test project, which references the product and compiles linked product
+       sources, so it must see the same exact pins. -->
+  <ItemGroup Label="AI Proxy" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy.UnitTests'">
+    <PackageVersion Include="ATAP.Utilities.BoltOnFoundation.Interfaces" Version="[0.1.3]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows" Version="[0.1.6]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.BitwardenSecretsManager" Version="[0.1.6]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.Interfaces" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.Model" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.Enumerations" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.Secrets.StringConstants" Version="[0.1.4]" />
+    <PackageVersion Include="ATAP.Utilities.ETW" Version="[0.1.5]" />
+    <PackageVersion Include="ATAP.Utilities.Plugin.Interfaces" Version="[0.1.4]" />
+    <!-- ATAP-rebuilt Titanium.Web.Proxy; the upstream Titanium.Web.Proxy package is not used. -->
+    <PackageVersion Include="ATAP.ThirdParty.Titanium.Web.Proxy" Version="[8.0.0.1]" />
+  </ItemGroup>
+  <ItemGroup Label="AI Proxy K-01" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy'">
+    <PackageVersion Include="ATAP.Utilities.Sqlite.MigrationContract" Version="[0.1.0]" />
+    <PackageVersion Include="SQLitePCLRaw.core" Version="[3.0.2]" />
+  </ItemGroup>
+  <!-- SQLite engine: the same Microsoft.Data.Sqlite.Core and SQLite3MC bundle that AceOutpost (Core 0.1.26) ships, for
+       the AIProxy capture store and schema tests and for ATAP.Utilities.Sqlite.MigrationContract (K-01) and its tests.
+       Do not add Microsoft.Data.Sqlite here: it brings SQLitePCLRaw.bundle_e_sqlite3, a second native provider. -->
+  <ItemGroup Label="SQLite engine" Condition="'$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.BoltOns.AIProxy.UnitTests' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.Sqlite.MigrationContract' Or '$(MSBuildProjectName)' == 'ATAP.Utilities.Sqlite.MigrationContract.UnitTests'">
+    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageVersion Include="SQLite3MC.PCLRaw.bundle" Version="2.4.0" />
   </ItemGroup>
 </Project>

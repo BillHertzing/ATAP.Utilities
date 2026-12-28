@@ -288,14 +288,16 @@ Describe 'Settings lifecycle entrypoint integration Task16.11' {
     Mock New-SprintEndHandoff { [PSCustomObject]@{ Ok = $true } }
     Mock Invoke-SprintEndGitHubClose { [PSCustomObject]@{ Ok = $true } }
     Mock Test-SprintEndBoundaryState { [PSCustomObject]@{ Ok = $true } }
+    # Lifecycle working evidence must lie outside every repository worktree; TestDrive does.
+    $script:lifecycleEvidenceRoot = Join-Path $TestDrive 'LifecycleEvidence'
     $script:boundaryParameters = @{
       GitRoot = $script:fixture; SharedVSCodeWorktreePath = $script:sprint
       SkipProfileSymlinks = $true; SkipLoginScheduledTasks = $true; SkipServiceAccountGitTrust = $true
-      SkipAIAdapterLifecycle = $true; Confirm = $false
+      SkipAIAdapterLifecycle = $true; EvidenceRoot = $script:lifecycleEvidenceRoot; Confirm = $false
     }
     $script:endParameters = @{
       GitRoot = $script:fixture; PlanningRoot = $script:planning; SharedVSCodeWorktreePath = $script:sprint
-      WorktreePaths = @($script:sprint); VerifyCheckpoints = $true; Confirm = $false
+      WorktreePaths = @($script:sprint); VerifyCheckpoints = $true; EvidenceRoot = $script:lifecycleEvidenceRoot; Confirm = $false
     }
   }
   It 'Stage2 links the actual invocation Shared root and reports verified success' {

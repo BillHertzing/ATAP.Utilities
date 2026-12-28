@@ -19,10 +19,11 @@ Describe 'PlanningSession public contracts' -Tag 'Unit' {
     Remove-Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell -Force -ErrorAction SilentlyContinue
   }
 
-  It 'exports exactly the three frozen commands without changing compatibility-parent load state' {
+  It 'exports exactly the five commands without changing compatibility-parent load state' {
     @(Get-Command -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell).Name |
       Sort-Object | Should -Be @(
-        'Add-ScopeCreepIdea', 'Complete-PlanningSession', 'Start-PlanningSession'
+        'Add-ScopeCreepIdea', 'Close-ScopeCreepIdea', 'Complete-PlanningSession', 'Start-PlanningSession',
+        'Update-ScopeCreepIdea'
       )
     [bool](Get-Module ATAP.Utilities.BuildTooling.PowerShell) | Should -Be $script:ParentWasLoaded
   }
@@ -41,13 +42,24 @@ Describe 'PlanningSession public contracts' -Tag 'Unit' {
     }
   }
 
+  It 'gives Update-ScopeCreepIdea its contract parameters and none for protected fields' {
+    $command = Get-Command Update-ScopeCreepIdea -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell
+    foreach ($name in @('Id', 'AmendedBy', 'AddText', 'ReplaceText', 'NewText', 'RemoveText', 'PlanningRoot', 'GitCommit', 'WhatIf')) {
+      $command.Parameters.Keys | Should -Contain $name
+    }
+    foreach ($name in @('SuggestedBy', 'SuggestedDate', 'Status')) {
+      $command.Parameters.Keys | Should -Not -Contain $name
+    }
+    @($command.Parameters.Values | Where-Object { $_.Attributes.Mandatory -contains $true }).Count | Should -Be 0
+  }
+
   It 'preserves the planning-session lifecycle parameters' {
     $start = Get-Command Start-PlanningSession -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell
     $complete = Get-Command Complete-PlanningSession -Module ATAP.Utilities.BuildTooling.PlanningSession.PowerShell
-    foreach ($name in @('IncludeDeferred', 'SessionDate', 'SkipGitHub', 'SkipVSCode')) {
+    foreach ($name in @('IncludeDeferred', 'SessionDate', 'SkipGitHub', 'SkipVSCode', 'PlanningRoot')) {
       $start.Parameters.Keys | Should -Contain $name
     }
-    foreach ($name in @('SessionFile', 'SkipGitHub', 'SkipWorktreeRemove', 'SkipLockFileGuard')) {
+    foreach ($name in @('SessionFile', 'SkipGitHub', 'SkipWorktreeRemove', 'SkipLockFileGuard', 'PlanningRoot')) {
       $complete.Parameters.Keys | Should -Contain $name
     }
   }

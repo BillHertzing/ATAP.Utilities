@@ -1,0 +1,30 @@
+{
+  "Name": "DeveloperInstaller-Publish",
+  "Description": "Publish an already signed, verified Developer Installer package to releasebundle-experimental. No build or signing.",
+  "Stages": [
+    {
+      "Name": "Publish",
+      "Description": "Check the signing build's verified evidence, signatures and exact bytes, then place those bytes on the Experimental feed and read them back.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-Publish.otter",
+          "EnvironmentName": "Experimental",
+          "ServerNames": [ "localhost" ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": { "Issues": { "Statuses": [] } },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    }
+  ],
+  "TemplateVariables": [],
+  "EventListeners": []
+}

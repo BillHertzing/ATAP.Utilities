@@ -21,7 +21,9 @@ BeforeAll {
   }
 
   # Preserve any globals the surrounding session may already hold.
-  $script:savedConfigRootKeys = $global:configRootKeys
+  $savedVariable = Get-Variable -Name configRootKeys -Scope Global -ErrorAction SilentlyContinue
+  $script:savedConfigRootKeysPresent = $null -ne $savedVariable
+  $script:savedConfigRootKeys = if ($script:savedConfigRootKeysPresent) { $savedVariable.Value } else { $null }
 
   # Dot-source ONLY the orchestrator. The section functions must be resolved by the
   # orchestrator's in-module sibling-resolution block, not pre-loaded here.
@@ -29,7 +31,11 @@ BeforeAll {
 }
 
 AfterAll {
-  $global:configRootKeys = $script:savedConfigRootKeys
+  if ($script:savedConfigRootKeysPresent) {
+    $global:configRootKeys = $script:savedConfigRootKeys
+  } else {
+    Remove-Variable -Name configRootKeys -Scope Global -ErrorAction SilentlyContinue
+  }
   if ($script:createdWritePSFMessageStub) {
     Remove-Item -LiteralPath 'Function:\Write-PSFMessage' -ErrorAction SilentlyContinue
   }
@@ -45,6 +51,7 @@ Describe 'Set-GlobalConfigRootKeys population' -Tag 'Unit' {
 
     $global:configRootKeys | Should -BeOfType ([hashtable])
     $global:configRootKeys.Count | Should -BeGreaterThan 100
+    $global:configRootKeys['OrchestrationMaxRequestBytesConfigRootKey'] | Should -BeExactly 'OrchestrationMaxRequestBytes'
 
     # one representative key from each section function
     $global:configRootKeys.ContainsKey('SYSTEMDRIVEConfigRootKey') | Should -BeTrue                       # Set-CoreConfigRootKeys
@@ -70,9 +77,14 @@ Describe 'Set-GlobalConfigRootKeys population' -Tag 'Unit' {
     $global:configRootKeys['SystemParityMonitorPackageManagerProfilesConfigRootKey'] | Should -BeExactly 'PackageManagerProfiles'
     $global:configRootKeys['SystemParityMonitorSharedDotNetToolPolicyConfigRootKey'] | Should -BeExactly 'SharedDotNetToolPolicy'
     $global:configRootKeys['SystemParityMonitorExpectedSurfaceMinimumCountsConfigRootKey'] | Should -BeExactly 'ExpectedSurfaceMinimumCounts'
+    $global:configRootKeys['PackageOwnershipConfigRootKey'] | Should -BeExactly 'PackageOwnership'                       # Set-PackageOwnershipConfigRootKeys
+    $global:configRootKeys['PackageOwnershipSchemaVersionConfigRootKey'] | Should -BeExactly 'SchemaVersion'
+    $global:configRootKeys['PackageOwnershipManagerOwnershipConfigRootKey'] | Should -BeExactly 'ManagerOwnership'
+    $global:configRootKeys.ContainsKey('PackageOwnershipDotNetBaselineConfigRootKey') | Should -BeFalse                  # deferred (WinGet Plan r21 R19.4)
     $global:configRootKeys.ContainsKey('BuildMasterBaseUrlConfigRootKey') | Should -BeTrue                # Set-BuildMasterConfigRootKeys
     $global:configRootKeys.ContainsKey('BuildMasterApplicationByModuleConfigRootKey') | Should -BeTrue    # Set-BuildMasterConfigRootKeys (module->application map)
     $global:configRootKeys.ContainsKey('RulesManagementDatabaseHostConfigRootKey') | Should -BeTrue       # Set-RulesManagementConfigRootKeys
+    $global:configRootKeys['KeywordDictionaryConfigRootKey'] | Should -BeExactly 'KeywordDictionary'       # Set-ContentSummaryConfigRootKeys
     $global:configRootKeys.ContainsKey('ProGetFeedNuGetExperimentalFeedNameConfigRootKey') | Should -BeTrue # Add-PackageRepositoriesConfigRootKeys
     $global:configRootKeys['ProGetAdminApiKeySecretNameConfigRootKey'] | Should -BeExactly 'ProGetAdminApiKeySecretName'
     $global:configRootKeys['ProGetBuildMasterApiKeySecretNameConfigRootKey'] | Should -BeExactly 'ProGetBuildMasterApiKeySecretName'
@@ -117,6 +129,72 @@ Describe 'Set-GlobalConfigRootKeys population' -Tag 'Unit' {
     $parityIndex | Should -BeGreaterThan $sqlIndex
     $buildMasterIndex | Should -BeGreaterThan $parityIndex
   }
+
+  It 'registers the exact PKI section contract' {
+    Set-GlobalConfigRootKeys -Confirm:$false
+
+    $expected = [ordered]@{
+      PkiConfigRootKey                            = 'Pki'
+      PkiSchemaVersionConfigRootKey               = 'SchemaVersion'
+      PkiCrlDeliveryHostConfigRootKey             = 'CrlDeliveryHost'
+      PkiCrlDeliveryAddressConfigRootKey          = 'CrlDeliveryAddress'
+      PkiCrlAliasConfigRootKey                    = 'CrlAlias'
+      PkiCrlServerPortConfigRootKey               = 'CrlServerPort'
+      PkiCrlPublishPathConfigRootKey              = 'CrlPublishPath'
+      PkiIssuingHostConfigRootKey                 = 'IssuingHost'
+      PkiCaBasePathConfigRootKey                  = 'CaBasePath'
+      PkiIssuingCrlValidityDaysConfigRootKey      = 'IssuingCrlValidityDays'
+      PkiRootCrlValidityDaysConfigRootKey         = 'RootCrlValidityDays'
+      PkiInterceptionCrlValidityDaysConfigRootKey = 'InterceptionCrlValidityDays'
+      PkiCrlCadenceConfigRootKey                  = 'CrlCadence'
+      PkiCrlResignIntervalDaysConfigRootKey       = 'CrlResignIntervalDays'
+      PkiCrlWarningDaysConfigRootKey              = 'CrlWarningDays'
+      PkiCrlCriticalDaysConfigRootKey             = 'CrlCriticalDays'
+      PkiCrlFlushHostsConfigRootKey               = 'CrlFlushHosts'
+      PkiOrganizationsConfigRootKey               = 'Organizations'
+      PkiStoreCasConfigRootKey                    = 'StoreCas'
+    }
+    foreach ($name in $expected.Keys) {
+      $global:configRootKeys[$name] | Should -BeExactly $expected[$name] -Because $name
+    }
+    @($global:configRootKeys.Keys | Where-Object { $_ -like 'Pki*ConfigRootKey' }).Count | Should -Be $expected.Count
+  }
+
+  It 'registers the PKI section last, after PackageRepositories' {
+    $source = Get-Content -LiteralPath (Join-Path $script:publicDir 'Set-GlobalConfigRootKeys.ps1') -Raw
+    $repositoriesIndex = $source.IndexOf("'Add-PackageRepositoriesConfigRootKeys'", [StringComparison]::Ordinal)
+    $pkiIndex = $source.IndexOf("'Set-PkiConfigRootKeys'", [StringComparison]::Ordinal)
+
+    $repositoriesIndex | Should -BeGreaterThan -1
+    $pkiIndex | Should -BeGreaterThan $repositoriesIndex
+  }
+
+  It 'keeps the PackageOwnership section after SystemParityMonitor and before BuildMaster' {
+    $source = Get-Content -LiteralPath (Join-Path $script:publicDir 'Set-GlobalConfigRootKeys.ps1') -Raw
+    $parityIndex = $source.IndexOf("'Set-SystemParityMonitorConfigRootKeys'", [StringComparison]::Ordinal)
+    $ownershipIndex = $source.IndexOf("'Set-PackageOwnershipConfigRootKeys'", [StringComparison]::Ordinal)
+    $buildMasterIndex = $source.IndexOf("'Set-BuildMasterConfigRootKeys'", [StringComparison]::Ordinal)
+
+    $ownershipIndex | Should -BeGreaterThan $parityIndex
+    $buildMasterIndex | Should -BeGreaterThan $ownershipIndex
+  }
+
+  It 'repopulates the same exact PackageOwnership contract on repeated global initialization' {
+    Set-GlobalConfigRootKeys -Confirm:$false
+    $first = @(
+      $global:configRootKeys['PackageOwnershipConfigRootKey']
+      $global:configRootKeys['PackageOwnershipSchemaVersionConfigRootKey']
+      $global:configRootKeys['PackageOwnershipManagerOwnershipConfigRootKey']
+    )
+
+    { Set-GlobalConfigRootKeys -Confirm:$false } | Should -Not -Throw
+
+    @(
+      $global:configRootKeys['PackageOwnershipConfigRootKey']
+      $global:configRootKeys['PackageOwnershipSchemaVersionConfigRootKey']
+      $global:configRootKeys['PackageOwnershipManagerOwnershipConfigRootKey']
+    ) | Should -Be $first
+  }
 }
 
 Describe 'Set-GlobalConfigRootKeys in-module sibling resolution' -Tag 'Unit' {
@@ -144,15 +222,18 @@ Describe 'Set-GlobalConfigRootKeys in-module sibling resolution' -Tag 'Unit' {
 
   It 'throws an actionable error when a section function has neither a co-located source nor a loaded definition' {
     $global:configRootKeys = $null
-    $emptyDir = Join-Path ([System.IO.Path]::GetTempPath()) ('crk-empty-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $emptyDir -Force | Out-Null
+    $fixtureRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $script:moduleRoot)) '_generated/Sprint0017/Task17.19.a/RegistrationTests951'
+    $emptyDir = Join-Path $fixtureRoot ('crk-empty-' + [guid]::NewGuid().ToString('N'))
     $stagedFunctions = @(
       'Set-CoreConfigRootKeys'
+      'Set-OrchestrationConfigRootKeys'
       'Add-DatabasesConfigRootKeys'
       'Set-SqlInstanceTopologyConfigRootKeys'
       'Set-SystemParityMonitorConfigRootKeys'
+      'Set-PackageOwnershipConfigRootKeys'
       'Set-BuildMasterConfigRootKeys'
       'Set-RulesManagementConfigRootKeys'
+      'Set-ContentSummaryConfigRootKeys'
       'Add-PackageRepositoriesConfigRootKeys'
     )
     Mock Get-Command {
@@ -163,10 +244,18 @@ Describe 'Set-GlobalConfigRootKeys in-module sibling resolution' -Tag 'Unit' {
       Microsoft.PowerShell.Core\Get-Command -Name $Name -CommandType $CommandType -ErrorAction $ErrorAction
     }
     try {
+      $null = New-Item -ItemType Directory -Path $emptyDir -Force
       { Set-GlobalConfigRootKeys -Path $emptyDir -Confirm:$false } |
         Should -Throw -ExpectedMessage '*is not defined and its source file was not found*'
     } finally {
-      Remove-Item -LiteralPath $emptyDir -Recurse -Force -ErrorAction SilentlyContinue
+      if (Test-Path -LiteralPath $emptyDir) {
+        $resolvedFixture = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $emptyDir -ErrorAction Stop).ProviderPath)
+        $allowedPrefix = [IO.Path]::GetFullPath($fixtureRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        if (-not $resolvedFixture.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+          throw 'Unsafe empty-fixture cleanup path'
+        }
+        Remove-Item -LiteralPath $resolvedFixture -Recurse -Force
+      }
     }
   }
 }
@@ -177,6 +266,9 @@ Describe 'ConfigRootKeys section functions precondition guard' -Tag 'Unit' {
     . (Join-Path $script:publicDir 'Add-DatabasesConfigRootKeys.ps1')
     . (Join-Path $script:publicDir 'Set-SqlInstanceTopologyConfigRootKeys.ps1')
     . (Join-Path $script:publicDir 'Set-SystemParityMonitorConfigRootKeys.ps1')
+    . (Join-Path $script:publicDir 'Set-PackageOwnershipConfigRootKeys.ps1')
+    . (Join-Path $script:publicDir 'Set-ContentSummaryConfigRootKeys.ps1')
+    . (Join-Path $script:publicDir 'Set-PkiConfigRootKeys.ps1')
   }
 
   It 'Set-BuildMasterConfigRootKeys throws when $global:configRootKeys is null' {
@@ -197,5 +289,74 @@ Describe 'ConfigRootKeys section functions precondition guard' -Tag 'Unit' {
   It 'Set-SystemParityMonitorConfigRootKeys throws when $global:configRootKeys is null' {
     $global:configRootKeys = $null
     { Set-SystemParityMonitorConfigRootKeys -Confirm:$false } | Should -Throw -ExpectedMessage '*not initialized*'
+  }
+
+  It 'Set-PackageOwnershipConfigRootKeys throws when $global:configRootKeys is null' {
+    $global:configRootKeys = $null
+    { Set-PackageOwnershipConfigRootKeys -Confirm:$false } | Should -Throw -ExpectedMessage '*not initialized*'
+  }
+
+  It 'Set-ContentSummaryConfigRootKeys throws when $global:configRootKeys is null' {
+    $global:configRootKeys = $null
+    { Set-ContentSummaryConfigRootKeys -Confirm:$false } | Should -Throw -ExpectedMessage '*not initialized*'
+  }
+
+  It 'Set-ContentSummaryConfigRootKeys adds nothing under -WhatIf' {
+    $global:configRootKeys = @{}
+    Set-ContentSummaryConfigRootKeys -WhatIf
+    $global:configRootKeys.Count | Should -Be 0
+  }
+
+  It 'Set-PackageOwnershipConfigRootKeys adds nothing under -WhatIf' {
+    $global:configRootKeys = @{}
+    Set-PackageOwnershipConfigRootKeys -WhatIf
+    $global:configRootKeys.Count | Should -Be 0
+  }
+
+  It 'Set-PkiConfigRootKeys adds nothing under -WhatIf' {
+    $global:configRootKeys = @{}
+    Set-PkiConfigRootKeys -WhatIf
+    $global:configRootKeys.Count | Should -Be 0
+  }
+
+  It 'Set-PkiConfigRootKeys refuses to run before the hashtable exists' {
+    $global:configRootKeys = $null
+    { Set-PkiConfigRootKeys -Confirm:$false } | Should -Throw '*not initialized*'
+  }
+}
+
+Describe 'Orchestration section source integration' -Tag 'Unit' {
+  It 'orders Orchestration immediately after Core while preserving the other sections' {
+    $source = Get-Content -LiteralPath (Join-Path $script:publicDir 'Set-GlobalConfigRootKeys.ps1') -Raw
+    $block = [regex]::Match($source, '(?s)\$configRootKeySectionFunctions\s*=\s*@\((.*?)\)').Groups[1].Value
+    $sections = @([regex]::Matches($block, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+    $sections | Should -Be @(
+      'Set-CoreConfigRootKeys'
+      'Set-OrchestrationConfigRootKeys'
+      'Add-DatabasesConfigRootKeys'
+      'Set-SqlInstanceTopologyConfigRootKeys'
+      'Set-SystemParityMonitorConfigRootKeys'
+      'Set-PackageOwnershipConfigRootKeys'
+      'Set-BuildMasterConfigRootKeys'
+      'Set-RulesManagementConfigRootKeys'
+      'Set-ContentSummaryConfigRootKeys'
+      'Add-PackageRepositoriesConfigRootKeys'
+      'Set-PkiConfigRootKeys'
+    )
+  }
+
+  It 'reinitializes all twenty exact orchestration names on repeated global initialization' {
+    Set-GlobalConfigRootKeys -Confirm:$false
+    $first = @{}
+    foreach ($entry in $global:configRootKeys.GetEnumerator()) {
+      if ($entry.Key -clike 'Orchestration*ConfigRootKey') { $first.Add($entry.Key, $entry.Value) }
+    }
+
+    Set-GlobalConfigRootKeys -Confirm:$false
+
+    $first.Count | Should -Be 20
+    foreach ($entry in $first.GetEnumerator()) {
+      $global:configRootKeys[$entry.Key] | Should -BeExactly $entry.Value
+    }
   }
 }

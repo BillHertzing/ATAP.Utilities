@@ -93,6 +93,10 @@ function New-SprintStage2 {
     branches, worktrees, junctions, SharedVSCode context, SQL Server database
     resets, BuildMaster variables, or claude-settings links. (Sprint start never
     creates or deletes secrets — SC-0172.)
+  .PARAMETER EvidenceRoot
+    Caller-bound task/worktree directory under configured ATAP Artifacts, outside
+    repository worktrees. Required before Stage 2 effects and passed to adapter
+    callers; DryRun/WhatIf previews do not choose a guessed working directory.
   .PARAMETER AllowUserGlobalWrite
     Permit this stage to update user-global settings files such as
     ~/.claude/settings.json.
@@ -102,11 +106,12 @@ function New-SprintStage2 {
   .OUTPUTS
     PSCustomObject — contains repoResults, infrastructure, and error fields.
   .EXAMPLE
-    $stage2 = New-SprintStage2 -Stage1Result $stage1
+    $stage2 = New-SprintStage2 -Stage1Result $stage1 -EvidenceRoot $OutputRoot
     $stage2 | ConvertTo-Json -Depth 4
   .EXAMPLE
     $stage2 = New-SprintStage2 -Stage1Result $stage1 `
-      -TasksFilePath 'C:\Dropbox\whertzing\GitHub\_Planning-wt-12-sprint-0006-work-items\TASKS.md'
+      -TasksFilePath 'C:\Dropbox\whertzing\GitHub\_Planning-wt-12-sprint-0006-work-items\TASKS.md' `
+      -EvidenceRoot $OutputRoot
   .NOTES
     AI assisted using Powershell.instructions.md as guidelines
   .LINK
@@ -148,7 +153,9 @@ function New-SprintStage2 {
 
     [switch]$CheckpointConfirmed,
 
-    [switch]$DryRun
+    [switch]$DryRun,
+
+    [string]$EvidenceRoot
   )
 
   begin {
@@ -163,6 +170,18 @@ function New-SprintStage2 {
     if ($DryRun) {
       $WhatIfPreference = $true
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message 'DryRun enabled — no external side effects will be performed.'
+    }
+
+    if (-not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'New-SprintStage2 requires an explicit absolute EvidenceRoot before startup effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
     }
 
     # --- Resolve configuration via Get-PVal (FSS-03): param > env > settings >
@@ -523,6 +542,7 @@ function New-SprintStage2 {
             -Profile "sprint-$sprintNum" `
             -JunctionFolderNames $JunctionFolderNames `
             -GitRoot $GitRoot `
+            -EvidenceRoot $EvidenceRoot `
             -SkipSharedVSCodeSettings `
             -SkipProfileSymlinks `
             -SkipLoginScheduledTasks `
@@ -572,7 +592,7 @@ function New-SprintStage2 {
 
     # ===================================================================
     # 5c. Generate and verify the sprint Overview workspace (Task 10.14.a)
-    # Overview.Sprint.NNNN.code-workspace is the manifest every later step uses to
+    # Overview.SprintNNNN.code-workspace is the manifest every later step uses to
     # discover the sprint (Build-CLAUDEPerRepository / CLAUDE.md propagation in
     # Task 10.3 and other cross-repo tooling). Earlier sprints created it only via
     # a documentation-only agent step (SprintStartAgent Step 3a), so a live run
@@ -585,7 +605,7 @@ function New-SprintStage2 {
     $overviewWorkspacePath = $null
     $overviewWorkspaceVerified = $false
     $overviewWorkspaceError = $null
-    $expectedOverviewPath = Join-Path $GitRoot ('Overview.Sprint.{0}.code-workspace' -f $sprintNum)
+    $expectedOverviewPath = Join-Path $GitRoot ('Overview.Sprint{0}.code-workspace' -f $sprintNum)
 
     try {
       if ($PSCmdlet.ShouldProcess($expectedOverviewPath, 'Generate and verify Overview sprint workspace')) {
@@ -691,6 +711,7 @@ function New-SprintStage2 {
           -Boundary Start `
           -TargetRoot $svWorktreePath `
           -SharedVSCodeWorktreePath $svWorktreePath `
+          -EvidenceRoot (Join-Path $EvidenceRoot 'SharedUserGlobalAdapters') `
           -AllowUserGlobalWrite:$AllowUserGlobalWrite `
           -CheckpointConfirmed:$CheckpointConfirmed `
           -Confirm:$false | Out-Null
@@ -818,9 +839,11 @@ function New-SprintStage2 {
 
     # ===================================================================
     # 7. Set BuildMaster sprint application variables (Area 7.2-1)
-    # Sets SprintNumber, UserName, SprintBranchName for each application.
-    # These are consumed by the 5-Stage OtterScript plans and are cleared
-    # at sprint-end by Clear-BuildMasterSprintVariables.
+    # Sets SprintNumber, UserName, SprintBranchName for each application, then
+    # points each path variable at its repository's sprint worktree.
+    # These are consumed by the 5-Stage OtterScript plans. At sprint-end the
+    # sprint variables are cleared and the path variables return to the stable
+    # worktrees. Get-SprintBuildMasterApplicationMap declares both sets.
     # NOTE: ProGet feed creation (formerly Step 7) has been removed.
     # All ProGet feeds are permanent and ecosystem-wide. (Area 5 — reverted scheme)
     # ===================================================================
@@ -843,13 +866,31 @@ function New-SprintStage2 {
       }
 
       if ($PSCmdlet.ShouldProcess($BuildMasterBaseUrl, 'Set BuildMaster sprint variables')) {
+        foreach ($helperName in 'Get-SprintBuildMasterApplicationMap', 'Set-SprintBuildMasterPathVariables') {
+          if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+            . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+          }
+        }
+        # SourcePath is not passed here: it is one of the declared path variables.
         $buildMasterResult = Set-BuildMasterSprintVariables `
           -SprintNumber $sprintNum `
           -Username $env:USERNAME `
           -SprintBranchNames $sprintBranchNameMap `
-          -SourcePaths $sprintSourcePathMap `
+          -Applications @($sprintSourcePathMap.Keys) `
+          -RepositoryApplicationMap (Get-SprintBuildMasterApplicationMap).RepositoryApplicationMap `
           -BuildMasterBaseUrl $BuildMasterBaseUrl `
           -WhatIf:$WhatIfPreference
+
+        $pathResult = Set-SprintBuildMasterPathVariables `
+          -RepositoryRoots $sprintSourcePathMap `
+          -BuildMasterBaseUrl $BuildMasterBaseUrl `
+          -WhatIf:$WhatIfPreference `
+          -Confirm:$false
+        $buildMasterResult = [PSCustomObject]@{
+          variablesSet        = @($buildMasterResult.variablesSet) + @($pathResult.variablesSet) | Where-Object { $_ }
+          skippedRepositories = @($buildMasterResult.skippedRepositories) | Where-Object { $_ }
+          errors              = @($buildMasterResult.errors) + @($pathResult.errors) | Where-Object { $_ }
+        }
       }
     } catch {
       $buildMasterError = "Failed to set BuildMaster sprint variables. Exception: $($_.Exception.Message)"

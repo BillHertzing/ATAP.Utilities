@@ -1,5 +1,87 @@
 # Release Notes for ATAP.Utilities.PowerShell
 
+## [Unreleased]
+
+## [0.2.27] — 2026-12-25
+
+### Changed
+
+- `-ApiCredits` accepts the tested Codex 0.180.0-alpha.5.1 program instead of 0.179.0.
+- The launcher sets the first model in `allowedModels` as the model of an API-credit session. Codex's own
+  default may not be allowed. `-m` still names another one. The gateway refuses every model that is not in
+  the list, also one chosen later with `/model`.
+- `-ApiCredits` also refuses the Codex options `--approvals-reviewer`, `--web-search`, `--service-tier` and
+  `--cyber-access-program`, and turns off the feature switches that OpenAI sets remotely.
+- `keyId` in the binding file may be null or missing. `keySha256` still decides which key is accepted.
+
+### Fixed
+
+- The request counts of an API-credit session are read after the gateway has closed, also when the session
+  fails, so that a request that was still running is counted.
+
+### Known limits
+
+- Codex functions that choose another model themselves, such as memories, fail when that model is not
+  allowed. Nothing is paid for them.
+
+## [0.2.26] — 2026-12-25
+
+### Added
+
+- `Start-AceOutpostMeteredHarness -ApiCredits` pays for a Codex session with OpenAI API credits. Codex
+  sends its model requests to a private gateway in the launcher's process, which adds the key; Codex
+  never receives it. It is off until an administrator creates
+  `C:\ProgramData\ATAP\AceOutpost\Public\CodexApiBinding.json` with the project, key and monthly limit:
+  without that file it refuses before it reads a secret or starts a process. It also needs
+  PowerShell 7.6, `-CredentialBridge`, an AceOutpost environment and the tested Codex 0.179.0 program.
+  It never falls back to the subscription.
+- `-CodexApiBindingPath` names another binding file. Only with `-ApiCredits`.
+- The gateway refuses models, service tiers and paid tools that the binding file does not list. The
+  result has a `CodexApi` property, and the error of a failed session carries the request counts.
+
+### Changed
+
+- `Start-AceOutpostMeteredHarness` sets `NODE_USE_ENV_PROXY=1` for Codex (Desktop, CLI and API-credit
+  sessions), only in the started process. Codex Desktop opens its long-lived cloud connection from a
+  Node.js process that otherwise goes around the proxy. Until AIProxy allows
+  `codex-cloud-backend.chatgpt.com`, that connection is refused.
+
+### Removed
+
+- `Start-AceOutpostMeteredHarness -ProviderApiKeySecretName` and
+  `Invoke-AceOutpostMeteredPrompt -AuthMode ApiKey` are refused. They put the OpenAI key in the
+  environment of Codex, where the programs that Codex starts could read it.
+
+### Known limits
+
+- The gateway cannot enforce the monthly limit; the limit must also be set in the OpenAI console.
+- A Codex version other than 0.179.0 is refused for `-ApiCredits`. Subscription sessions accept any.
+
+## [0.2.11 to 0.2.25] — not recorded per version
+
+### Changed
+
+- `Resolve-AceOutpostInterceptionEnvironment` accepts a PEM trust bundle: the pinned self-signed
+  root first, optionally followed by CA certificates issued under it (such as the interception CA).
+  It rejects another self-signed certificate, a foreign or expired CA, a leaf, a repeated certificate
+  and any non-certificate PEM block, and reports `IntermediateCertificateSha256` (0.2.21).
+- `Start-AceOutpostMeteredHarness` now appends the lowercase short host name to the child's
+  `NO_PROXY` entry by default, unless `-NoProxy` already lists it in any casing, so a child's
+  intranet calls to this host do not go through the metered proxy. Use
+  `-ExcludeCurrentHostFromNoProxy` to keep the entry exactly as `-NoProxy` supplies it.
+- `Invoke-AceOutpostMeteredPrompt` forwards `-ExcludeCurrentHostFromNoProxy` when it is set.
+- `Set-AceOutpostProxyEnvironment` applies the same default when enabling and accepts the same
+  switch. A `User` or `Machine` scope enable now persists the host name in `NO_PROXY`.
+
+### Known limits
+
+- Chromium traffic on the `-ChromiumProxyBridge` path follows its own proxy switches, not
+  `NO_PROXY`, so calls to this host from that traffic still use the proxy.
+- A packaged app started through `-PackagedAppUserModelId` without
+  `-PackagedAppBootstrapExecutablePath`, such as metered Claude Desktop, receives no environment
+  block from the harness, so this `NO_PROXY` entry does not reach it or its children.
+- Only the short host name is added, so a call to a fully qualified name still uses the proxy.
+
 ## [0.2.10] — 2026-09-13
 
 ### Fixed

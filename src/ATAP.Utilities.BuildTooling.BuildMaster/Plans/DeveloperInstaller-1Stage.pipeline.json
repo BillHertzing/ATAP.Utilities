@@ -1,0 +1,28 @@
+{
+  "Name": "DeveloperInstaller-1Stage",
+  "Description": "Build, test, sign and verify the AceOutpost Developer Installer package on UTAT022. Publication is separate.",
+  "Stages": [
+    {
+      "Name": "Build",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-1Stage.otter",
+          "EnvironmentName": "Experimental",
+          "ServerNames": [ "localhost" ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": { "Issues": { "Statuses": [] } },
+        "AutomaticApprovals": []
+      },
+      "AllowMultipleActiveBuilds": false
+    }
+  ],
+  "TemplateVariables": [],
+  "EventListeners": []
+}

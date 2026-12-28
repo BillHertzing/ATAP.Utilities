@@ -314,4 +314,6 @@ Success criteria for the rehearsal:
 - The Service02 path correction is reported as a pre-existing defect found, not
   as a regression fixed.
 
-Write the build output to `_generated/` per SC-0033.
+Write working build output and evidence to the assigned `OutputRoot` under
+configured ATAP Artifacts, outside Dropbox. Publish only completed, closed copies
+needed across hosts to repository Dropbox `_generated/`; preserve existing files.

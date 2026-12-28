@@ -30,6 +30,13 @@ function Set-SprintBoundaryContext {
       - SharedVSCode settings ................. Invoke-SprintAIAdapterLifecycle + Set-UserSettingsSymlink (once)
       - downstream contexts ................... Initialize-DownstreamSprintFromSharedVSCode (Start)
                                                 / Reset-DownstreamToSharedVSCodeMain (End) (per worktree)
+                                                At End, the SharedVSCode worktree is the source, not a
+                                                consumer: the reset is skipped and its workspace
+                                                templateRef, profile and repoRoot are set to their main
+                                                values. It is recognized by the Git directory it shares
+                                                with the stable SharedVSCode repository, not by name.
+                                                These edits are not committed here (see CommitRequired
+                                                in PerWorktree); commit them before the PR merges.
       - canonical AI adapters ................. Invoke-SprintAIAdapterLifecycle (per worktree)
       - PowerShell 7 profile + HostSettings ... Set-PowerShell7ProfileSymlink (once)
       - ConfigRootKeys ........................ in-process bootstrap, no symlink
@@ -94,6 +101,10 @@ function Set-SprintBoundaryContext {
   .PARAMETER SkipAIAdapterLifecycle
     Skip project-scope AI adapter materialization/audit. Intended only for
     narrowly scoped repair or diagnostic calls.
+  .PARAMETER EvidenceRoot
+    Caller-bound working root under configured ATAP Artifacts. Each adapter
+    target receives its own subdirectory. Required before requested adapter or
+    shared-settings effects; skip and WhatIf do not invent a fallback.
   .PARAMETER ATAPUtilitiesRoot
     Repository or worktree root that owns the profile.ps1 symlink target. Defaults
     to the ATAP.Utilities sprint worktree (from WorktreePaths) on Start and the
@@ -258,12 +269,27 @@ function Set-SprintBoundaryContext {
     [Alias('SkipAISettingsLifecycle')]
     [switch]$SkipAIAdapterLifecycle,
 
+    [string]$EvidenceRoot,
+
     [Parameter()]
     [AllowNull()]
     [object]$HostDisposition
   )
 
   begin {
+    $adapterEffectsRequested = (-not $SkipAIAdapterLifecycle -and $WorktreePaths.Count -gt 0) -or -not $SkipSharedVSCodeSettings
+    if ($adapterEffectsRequested -and -not $WhatIfPreference) {
+      if ([string]::IsNullOrWhiteSpace($EvidenceRoot) -or -not [IO.Path]::IsPathFullyQualified($EvidenceRoot)) {
+        throw 'Set-SprintBoundaryContext requires an explicit absolute EvidenceRoot before adapter or shared-settings effects.'
+      }
+      $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+      for ($ancestor = [IO.DirectoryInfo]::new($EvidenceRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $ancestor.FullName '.git')) {
+          throw "Working EvidenceRoot must be outside repository worktrees: $EvidenceRoot"
+        }
+      }
+    }
+
     # An invocation-scoped operator disposition is validated before effects.
     # No policy preserves the existing strict task/environment contract.
     $hostDispositionParameters = @{}
@@ -318,6 +344,68 @@ function Set-SprintBoundaryContext {
       $TemplateRef = Split-Path $SharedVSCodeWorktreePath -Leaf
     }
 
+    function Get-GitCommonDirectory {
+      # Returns the shared .git directory of a checkout, or $null when Path is not one.
+      param([string]$Path)
+      if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $null }
+      $gitResult = Invoke-SprintEndNativeCommand -FilePath 'git' -AllowNonZeroExitCode `
+        -ArgumentList @('-C', $Path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+      if (-not $gitResult.Succeeded -or $gitResult.Output.Count -eq 0) { return $null }
+      return [IO.Path]::GetFullPath($gitResult.Output[-1].Trim()).TrimEnd('\', '/')
+    }
+
+    function Set-SourceWorkspaceToMain {
+      # Compares one SharedVSCode workspace file with its main values. Writes only with -Apply.
+      param([string]$WorkspaceFile, [string]$StableRoot, [switch]$Apply)
+      $expected = [ordered]@{
+        'atap.sharedVSCode.templateRef' = 'main'
+        'atap.sharedVSCode.profile'     = 'default'
+        'atap.sharedVSCode.repoRoot'    = $StableRoot
+      }
+      $text = [IO.File]::ReadAllText($WorkspaceFile)
+      $json = $text | ConvertFrom-Json
+      if (-not $json.PSObject.Properties['settings'] -or $null -eq $json.settings) {
+        $json | Add-Member -MemberType NoteProperty -Name settings -Value ([PSCustomObject]@{}) -Force
+      }
+      $before = [ordered]@{}
+      $changeNeeded = $false
+      foreach ($name in $expected.Keys) {
+        $property = $json.settings.PSObject.Properties[$name]
+        $before[$name] = if ($property) { $property.Value } else { $null }
+        if ($before[$name] -cne $expected[$name]) { $changeNeeded = $true }
+        # Assign in place: Add-Member -Force would move the setting to the end of the file.
+        if ($property) { $property.Value = $expected[$name] }
+        else { $json.settings | Add-Member -MemberType NoteProperty -Name $name -Value $expected[$name] }
+      }
+      if ($Apply -and $changeNeeded) {
+        $newLine = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $newText = (($json | ConvertTo-Json -Depth 20) -replace '\r?\n', $newLine) + $newLine
+        [IO.File]::WriteAllText($WorkspaceFile, $newText, [Text.UTF8Encoding]::new($false))
+      }
+      if ($Apply) {
+        # Assert-MainBranchTemplateRef checks templateRef only, so verify every setting here.
+        $written = ([IO.File]::ReadAllText($WorkspaceFile) | ConvertFrom-Json).settings
+        foreach ($property in @($written.PSObject.Properties | Where-Object Name -Like 'atap.sharedVSCode.*')) {
+          $isWrong = $expected.Contains($property.Name) -and $property.Value -cne $expected[$property.Name]
+          if ($isWrong -or [string]$property.Value -match '(?i)-wt-\d+-sprint-\d+') {
+            throw "'$WorkspaceFile' still holds '$($property.Value)' in $($property.Name) after the reset to main."
+          }
+        }
+      }
+      return [PSCustomObject]@{
+        WorkspaceFile = $WorkspaceFile
+        Before        = [PSCustomObject]$before
+        After         = [PSCustomObject]$expected
+        ChangeNeeded  = $changeNeeded
+        Applied       = [bool]($Apply -and $changeNeeded)
+      }
+    }
+
+    $sharedVSCodeStableRoot = Join-Path $GitRoot $SharedVSCodeRepoName
+    $sharedVSCodeCommonDirectory = if ($Boundary -eq 'End' -and $WorktreePaths.Count -gt 0) {
+      Get-GitCommonDirectory -Path $sharedVSCodeStableRoot
+    }
+
     $concerns = [System.Collections.Generic.List[object]]::new()
     $perWorktree = [System.Collections.Generic.List[object]]::new()
     $errors = [System.Collections.Generic.List[string]]::new()
@@ -342,6 +430,11 @@ function Set-SprintBoundaryContext {
         StableRepoPath      = $null
         JunctionsRetargeted  = $false
         ContextRetargeted    = $false
+        # End boundary, SharedVSCode source worktree only.
+        ContextResetSkipped  = $false
+        ContextResetSkipReason = $null
+        SourceWorkspaceSettings = @()
+        CommitRequired       = $false
         AISettingsProcessed  = $false
         AISettingsDriftClean = $null
         StableAdaptersRegenerated = $false
@@ -422,6 +515,7 @@ function Set-SprintBoundaryContext {
               -Boundary End `
               -TargetRoot $worktreePath `
               -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
+              -EvidenceRoot (Join-Path $EvidenceRoot ((Split-Path $worktreePath -Leaf) + '-EndAudit')) `
               -Confirm:$false
             $wtEntry.AISettingsProcessed = $true
             $wtEntry.AISettingsDriftClean = $adapterLifecycleResult.DriftClean
@@ -434,6 +528,7 @@ function Set-SprintBoundaryContext {
               -TargetRoot $worktreePath `
               -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
               -OmitSprintWorktrees `
+              -EvidenceRoot (Join-Path $EvidenceRoot ((Split-Path $worktreePath -Leaf) + '-StableProjection')) `
               -Confirm:$false
             if (-not $stableRenderResult.PSObject.Properties['Idempotent'] -or -not $stableRenderResult.Idempotent) {
               throw "Stable-only AI adapter projection did not converge for '$worktreePath'."
@@ -550,6 +645,18 @@ function Set-SprintBoundaryContext {
         if ($workspaceFiles.Count -eq 0) {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
             -Message "No .code-workspace files found in '$worktreePath'; skipping downstream context"
+        } elseif ($sharedVSCodeCommonDirectory -and
+          [StringComparer]::OrdinalIgnoreCase.Equals($sharedVSCodeCommonDirectory, (Get-GitCommonDirectory -Path $worktreePath))) {
+          $wtEntry.ContextResetSkipped = $true
+          $wtEntry.ContextResetSkipReason = 'SharedVSCodeSourceRepository'
+          $applySettings = $PSCmdlet.ShouldProcess($worktreePath, 'Skip downstream reset; set SharedVSCode workspace templateRef, profile and repoRoot to main values')
+          $wtEntry.SourceWorkspaceSettings = @(foreach ($workspaceFile in $workspaceFiles) {
+              Set-SourceWorkspaceToMain -WorkspaceFile $workspaceFile -StableRoot $sharedVSCodeStableRoot -Apply:$applySettings
+            })
+          $wtEntry.ContextRetargeted = $applySettings
+          $wtEntry.CommitRequired = @($wtEntry.SourceWorkspaceSettings | Where-Object Applied).Count -gt 0
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+            -Message "Downstream reset skipped for SharedVSCode source worktree '$worktreePath'. Workspace settings applied: $applySettings. Commit required before merge: $($wtEntry.CommitRequired)."
         } elseif ($PSCmdlet.ShouldProcess($worktreePath, "Retarget downstream context ($Boundary)")) {
           if ($Boundary -eq 'Start') {
             Initialize-DownstreamSprintFromSharedVSCode `
@@ -587,6 +694,7 @@ function Set-SprintBoundaryContext {
               -Boundary Start `
               -TargetRoot $worktreePath `
               -SharedVSCodeWorktreePath $SharedVSCodeWorktreePath `
+              -EvidenceRoot (Join-Path $EvidenceRoot ((Split-Path $worktreePath -Leaf) + '-Start')) `
               -Confirm:$false
             $wtEntry.AISettingsProcessed = $true
             $wtEntry.AISettingsDriftClean = $adapterLifecycleResult.DriftClean
@@ -614,7 +722,8 @@ function Set-SprintBoundaryContext {
         })
       $concerns.Add([PSCustomObject]@{
           Concern        = 'DownstreamContexts'
-          Action         = ($Boundary -eq 'Start' ? 'Initialize-DownstreamSprintFromSharedVSCode' : 'Reset-DownstreamToSharedVSCodeMain')
+          Action         = ($Boundary -eq 'Start' ? 'Initialize-DownstreamSprintFromSharedVSCode' : 'Reset-DownstreamToSharedVSCodeMain') +
+            (@($perWorktree | Where-Object ContextResetSkipped).Count -gt 0 ? '; SharedVSCode source: reset skipped, workspace settings set to main' : '')
           StableByDesign = $false
           Succeeded      = $contextOk
           Error          = $null
@@ -776,6 +885,7 @@ function Set-SprintBoundaryContext {
             Boundary = 'Start'; TargetRoot = $settingsRoot; SharedVSCodeWorktreePath = $settingsRoot
             Confirm = $false; WhatIf = $WhatIfPreference; AllowUserGlobalWrite = $AllowUserGlobalWrite
             CheckpointConfirmed = $CheckpointConfirmed
+            EvidenceRoot = Join-Path $EvidenceRoot ((Split-Path $settingsRoot -Leaf) + '-SharedSettings')
           }
           if ($Boundary -eq 'End') { $sharedSettingsRenderParameters.OmitSprintWorktrees = $true }
           Invoke-SprintAIAdapterLifecycle @sharedSettingsRenderParameters | Out-Null

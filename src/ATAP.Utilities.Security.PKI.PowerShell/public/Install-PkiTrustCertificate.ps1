@@ -1,7 +1,7 @@
 function Install-PkiTrustCertificate {
   <#
   .SYNOPSIS
-  Idempotently distributes a public root CA or TrustedPublisher certificate to Windows hosts.
+  Idempotently distributes a public root CA, intermediate CA or TrustedPublisher certificate to Windows hosts.
   .DESCRIPTION
   Validates a public certificate and optional SHA-256 fingerprint before transferring only its
   public DER bytes to each target. Local and PowerShell-remoting installations use the same
@@ -9,8 +9,9 @@ function Install-PkiTrustCertificate {
   .PARAMETER Path
   Public DER or PEM certificate path.
   .PARAMETER CertificateRole
-  RootCA installs into LocalMachine Root; TrustedPublisher installs into LocalMachine
-  TrustedPublisher and requires Code Signing EKU.
+  RootCA installs into LocalMachine Root. IntermediateCA installs into LocalMachine CA and requires
+  a CA certificate that is not self-signed (an issuing or interception CA). TrustedPublisher installs
+  into LocalMachine TrustedPublisher and requires Code Signing EKU.
   .PARAMETER ComputerName
   One or more local or PowerShell-remoting target computer names.
   .PARAMETER ExpectedSha256
@@ -37,7 +38,7 @@ function Install-PkiTrustCertificate {
     [string] $Path,
 
     [Parameter(Mandatory)]
-    [ValidateSet('RootCA', 'TrustedPublisher')]
+    [ValidateSet('RootCA', 'IntermediateCA', 'TrustedPublisher')]
     [string] $CertificateRole,
 
     [Parameter(Mandatory)]
@@ -70,14 +71,17 @@ function Install-PkiTrustCertificate {
       throw "Certificate SHA-256 fingerprint does not match ExpectedSha256 for '$resolvedPath'."
     }
 
-    if ($CertificateRole -eq 'RootCA') {
+    if ($CertificateRole -in @('RootCA', 'IntermediateCA')) {
       $basicConstraints = $certificate.Extensions |
         Where-Object { $_.Oid.Value -eq '2.5.29.19' } |
         Select-Object -First 1
       if ($null -eq $basicConstraints -or -not $basicConstraints.CertificateAuthority) {
         throw "Certificate '$resolvedPath' is not a certificate authority certificate."
       }
-      $storeName = 'Root'
+      if ($CertificateRole -eq 'IntermediateCA' -and $certificate.Subject -eq $certificate.Issuer) {
+        throw "Certificate '$resolvedPath' is self-signed; install a root with -CertificateRole RootCA."
+      }
+      $storeName = if ($CertificateRole -eq 'RootCA') { 'Root' } else { 'CA' }
     } else {
       $ekuOids = @($certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object {
           $_.EnhancedKeyUsages | ForEach-Object Value
@@ -107,6 +111,8 @@ function Install-PkiTrustCertificate {
       if ($isLocal) {
         $installResult = if ($CertificateRole -eq 'RootCA') {
           Install-CACertificate -Path $resolvedPath -CertStoreLocation 'Cert:\LocalMachine\Root' -Confirm:$false
+        } elseif ($CertificateRole -eq 'IntermediateCA') {
+          Install-PkiCertificate -Path $resolvedPath -CertStoreLocation 'Cert:\LocalMachine\CA' -Confirm:$false
         } else {
           Install-TrustedPublisherCertificate -Path $resolvedPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' -Confirm:$false
         }
@@ -138,14 +144,21 @@ function Install-PkiTrustCertificate {
             throw 'Transferred certificate SHA-256 fingerprint mismatch.'
           }
 
-          if ($CertificateRole -eq 'RootCA') {
+          if ($CertificateRole -in @('RootCA', 'IntermediateCA')) {
             $basicConstraints = $certificate.Extensions |
               Where-Object { $_.Oid.Value -eq '2.5.29.19' } |
               Select-Object -First 1
             if ($null -eq $basicConstraints -or -not $basicConstraints.CertificateAuthority) {
               throw 'Transferred certificate is not a certificate authority certificate.'
             }
-            $storeName = [System.Security.Cryptography.X509Certificates.StoreName]::Root
+            if ($CertificateRole -eq 'IntermediateCA' -and $certificate.Subject -eq $certificate.Issuer) {
+              throw 'Transferred certificate is self-signed; it is not an intermediate CA.'
+            }
+            $storeName = if ($CertificateRole -eq 'RootCA') {
+              [System.Security.Cryptography.X509Certificates.StoreName]::Root
+            } else {
+              [System.Security.Cryptography.X509Certificates.StoreName]::CertificateAuthority
+            }
           } else {
             $ekuOids = @($certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object {
                 $_.EnhancedKeyUsages | ForEach-Object Value

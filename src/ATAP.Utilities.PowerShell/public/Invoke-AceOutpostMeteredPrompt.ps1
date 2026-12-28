@@ -23,7 +23,8 @@ function Invoke-AceOutpostMeteredPrompt {
     never builds a proxy URL, and never carries a credential value; only a SecretName moves, and it
     is passed to the core untouched. For Claude Code only, the adapter also supplies an
     invocation-scoped --settings document that points Node at the same public interception-root
-    PEM already preflighted by the core and explicitly keeps TLS verification enabled. This is
+    PEM already preflighted by the core and explicitly keeps TLS verification enabled. The core adds
+    the proxy route to the same document, so a Claude settings file cannot replace it. This is
     child configuration, not an ambient or durable environment mutation.
 
     NESTED INVOCATIONS. A skill running inside a metered harness can launch another metered
@@ -37,12 +38,13 @@ function Invoke-AceOutpostMeteredPrompt {
     call's HarnessProcessId within the two calls' StartedAt/EndedAt windows.
 
     METERING CLAIM, PER CLIENT. The claim this function can honestly make differs by harness and is
-    reported in the MeteringClaim property rather than left to the caller to infer:
+    reported in the MeteringClaim property rather than left to the caller to infer. It describes
+    what was seen: traffic on the proxy does not prove that all of the run's traffic was metered.
 
-      Codex      - the harness's own provider traffic is metered. Its tool shells are not: Codex's
+      Codex      - the harness's own provider traffic is routed to the proxy. Its tool shells are not: Codex's
                    shell_environment_policy inherit = "core" strips every proxy and CA variable
                    from the shells it spawns (Task 15.190.f section 2.5). Harness traffic only.
-      ClaudeCode - the harness's own provider traffic is metered. The adapter supplies the proven
+      ClaudeCode - the harness's own provider traffic is routed to the proxy. The adapter supplies the proven
                    invocation-scoped Node CA settings automatically. Claude tool shells inherit
                    the harness block, so commands launched as tools may also route through the
                    listener (Task 15.190.f section 4); child-tool isolation is not claimed.
@@ -64,12 +66,26 @@ function Invoke-AceOutpostMeteredPrompt {
     Passed through to the core when bound. Otherwise the core's own default applies.
   .PARAMETER NoProxy
     Passed through to the core when bound. Otherwise the core's own default applies.
+  .PARAMETER ExcludeCurrentHostFromNoProxy
+    Passed through to the core when bound. Otherwise the core appends the current host name to
+    the child's NO_PROXY entry.
   .PARAMETER CredentialSecretName
     SecretName passed through to the core when bound, untouched. This function never resolves it.
+  .PARAMETER AuthMode
+    Subscription (the default) runs Codex on its existing ChatGPT sign-in. ApiKey is refused: it
+    put the OpenAI API key in the environment of Codex, where the programs that Codex starts could
+    read it. API credits return with the private Codex API gateway (Sprint 0017 Task 17.84).
+  .PARAMETER ProviderApiKeySecretName
+    Has no effect while ApiKey mode is refused. Binding it is refused in Subscription mode too.
   .PARAMETER StateDirectory
-    AceOutpost state directory containing the public interception-root PEM. Defaults to the same
-    ProgramData path as the core and is always passed through so Claude's settings use the exact
-    PEM path that the core preflights.
+    Legacy explicit directory of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
+    ProxyPort is bound, the selected AceOutpost environment supplies the port and PEM instead, and
+    Claude's settings name that environment's PEM.
+  .PARAMETER Environment
+    AceOutpost environment (Production, QA, Integration, Dev<User>, Exp<User>). Defaults to
+    ATAP_ACEOUTPOST_ENVIRONMENT; with neither, the prompt is refused.
+  .PARAMETER EnvironmentMapPath
+    Overrides the protected environment map path (tests).
   .PARAMETER WorkingDirectory
     Passed through to the core when bound. Otherwise the core's own default applies.
   .PARAMETER HarnessPath
@@ -79,7 +95,12 @@ function Invoke-AceOutpostMeteredPrompt {
     the invocation identifiers (InvocationId, ParentInvocationId, IsNested, NestingEvidence,
     AncestorHarnessProcessId, AncestorHarnessName, CallerProcessId, HarnessProcessId), the
     composed argument vector shape (HarnessFlag, ArgumentCount), StartedAt/EndedAt, MeteringClaim,
-    and ChildMarkerDelivered. No property ever carries a credential value.
+    ChildMarkerDelivered, CredentialBridgeUsed (true when the core's private bridge kept the
+    proxy credential out of the harness's environment), and ClaudeRoutePinned (true when the core
+    pinned the proxy route in Claude Code's --settings document). ClaudeRemovedVariableNames lists
+    inherited Claude names the core did not pass on. MeteredTrafficObserved is false,
+    and MeteringClaim says so, when the harness made no connection through the bridge. When nothing
+    was started, MeteringClaim makes no claim. No property ever carries a credential value.
   .EXAMPLE
     $result = Invoke-AceOutpostMeteredPrompt -Client Codex -Prompt 'Summarize this repository'
     $result.ExitCode; $result.StdOut
@@ -127,11 +148,25 @@ function Invoke-AceOutpostMeteredPrompt {
     [ValidateNotNullOrEmpty()]
     [string]$NoProxy,
 
+    [switch]$ExcludeCurrentHostFromNoProxy,
+
     [ValidateNotNullOrEmpty()]
     [string]$CredentialSecretName,
 
+    [ValidateSet('Subscription', 'ApiKey')]
+    [string]$AuthMode = 'Subscription',
+
+    [ValidateNotNullOrEmpty()]
+    [string]$ProviderApiKeySecretName = 'OpenAI.Codex.API.Key',
+
     [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
+
+    [ValidatePattern('^(Production|QA|Integration|(Dev|Exp)[A-Za-z][A-Za-z0-9]{0,31})$')]
+    [string]$Environment,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$EnvironmentMapPath,
 
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$WorkingDirectory,
@@ -146,6 +181,11 @@ function Invoke-AceOutpostMeteredPrompt {
     $fn = 'Invoke-AceOutpostMeteredPrompt'
     $mn = 'ATAP.Utilities.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
+
+    # Refused before anything else, so that no environment, secret or process is touched.
+    if ($AuthMode -eq 'ApiKey') {
+      throw 'AuthMode ApiKey is turned off: it would put the OpenAI API key in the environment of Codex, where the programs that Codex starts could read it. Leave out -AuthMode to use the ChatGPT subscription. API credits return with the private Codex API gateway (Sprint 0017 Task 17.84).'
+    }
 
     # Helper-load fallback for running this file from source without the module imported.
     if (-not (Get-Command -Name 'Start-AceOutpostMeteredHarness' -ErrorAction SilentlyContinue)) {
@@ -162,16 +202,54 @@ function Invoke-AceOutpostMeteredPrompt {
         ClientId      = 'claude-code'
         Executable    = 'claude'
         HarnessFlag   = @('-p')
-        MeteringClaim = 'Harness traffic is metered: Claude Code receives the proven invocation-scoped Node CA settings automatically. Claude tool shells inherit the harness block, so child-tool isolation is not claimed and their traffic may also route through the listener (15.190.f section 4).'
+        MeteringClaim = 'Claude Code receives the proven invocation-scoped Node CA settings automatically. Claude tool shells inherit the harness block, so child-tool isolation is not claimed and their traffic may also route through the listener (15.190.f section 4).'
       }
       Codex      = @{
         ClientId      = 'codex'
         Executable    = 'codex'
         HarnessFlag   = @('exec')
-        MeteringClaim = 'Harness traffic only: codex.exe provider traffic is metered; its tool shells are not, because shell_environment_policy inherit = "core" strips every proxy and CA variable (15.190.f section 2.5).'
+        MeteringClaim = 'Harness traffic only: codex.exe tool shells are not metered, because shell_environment_policy inherit = "core" strips every proxy and CA variable (15.190.f section 2.5).'
       }
     }
     $clientSetting = $clientSettings[$Client]
+
+    # Codex API-key mode. Opt-in only: the default stays the subscription so existing callers are
+    # unchanged, and every way of asking for an ambiguous mix is refused rather than guessed.
+    $apiKeyProfileName = 'apikey'
+    if ($AuthMode -eq 'ApiKey') {
+      if ($Client -ne 'Codex') {
+        throw "AuthMode ApiKey is supported only for the Codex client, not '$Client'."
+      }
+      # Refuse every form that could pick another profile or provider and so move billing off the
+      # API key: -p X, -pX, --profile X, --profile=X, and config overrides (-c/--config, separate,
+      # attached or with '=') whose value sets profile, model_provider or model_providers.*.
+      $overrideKeyPattern = '^\s*(profile|model_provider|model_providers)\b'
+      $conflictingProfileArgument = $null
+      $callerArguments = @($ArgumentList)
+      for ($index = 0; $index -lt $callerArguments.Count -and $null -eq $conflictingProfileArgument; $index++) {
+        $argument = [string]$callerArguments[$index]
+        if ($argument -ceq '-p' -or $argument -cmatch '^-p.' -or $argument -ieq '--profile' -or $argument -like '--profile=*') {
+          $conflictingProfileArgument = $argument
+          continue
+        }
+        $overrideValue = $null
+        if ($argument -ceq '-c' -or $argument -ieq '--config') {
+          if ($index + 1 -lt $callerArguments.Count) { $overrideValue = [string]$callerArguments[$index + 1] }
+        } elseif ($argument -cmatch '^-c(.+)$') {
+          $overrideValue = $Matches[1]
+        } elseif ($argument -imatch '^--config=(.*)$') {
+          $overrideValue = $Matches[1]
+        }
+        if ($null -ne $overrideValue -and $overrideValue -imatch $overrideKeyPattern) {
+          $conflictingProfileArgument = "$argument $overrideValue".Trim()
+        }
+      }
+      if ($null -ne $conflictingProfileArgument) {
+        throw "AuthMode ApiKey selects the '$apiKeyProfileName' Codex profile itself; remove '$conflictingProfileArgument' from ArgumentList."
+      }
+    } elseif ($PSBoundParameters.ContainsKey('ProviderApiKeySecretName')) {
+      throw 'ProviderApiKeySecretName is turned off, as is -AuthMode ApiKey. Leave it out to use the ChatGPT subscription.'
+    }
 
     $invocationMarkerName = 'ACEOUTPOST_METERED_INVOCATION'
     $parentMarkerName = 'ACEOUTPOST_METERED_PARENT_INVOCATION'
@@ -211,6 +289,20 @@ function Invoke-AceOutpostMeteredPrompt {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Process ancestry walk stopped early: $($_.Exception.Message)"
     }
 
+    # Environment selection (2026-11-28): unless the caller pins ProxyPort or StateDirectory, the
+    # AceOutpost environment chooses the port and the interception-root PEM. It is resolved here so
+    # Claude's settings name the same PEM the core preflights; the core resolves it again.
+    $resolvedEnvironment = $null
+    if (-not $PSBoundParameters.ContainsKey('ProxyPort') -and -not $PSBoundParameters.ContainsKey('StateDirectory')) {
+      if (-not (Get-Command -Name Resolve-AceOutpostInterceptionEnvironment -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'Resolve-AceOutpostInterceptionEnvironment.ps1')
+      }
+      $resolveParameters = @{}
+      if ($PSBoundParameters.ContainsKey('Environment')) { $resolveParameters.Environment = $Environment }
+      if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $resolveParameters.MapPath = $EnvironmentMapPath }
+      $resolvedEnvironment = Resolve-AceOutpostInterceptionEnvironment @resolveParameters
+    }
+
     $nestingEvidence = @()
     if ($null -ne $parentInvocationId) { $nestingEvidence += 'EnvironmentMarker' }
     if ($null -ne $ancestorHarnessProcessId) { $nestingEvidence += 'ProcessAncestry' }
@@ -228,7 +320,7 @@ function Invoke-AceOutpostMeteredPrompt {
         throw 'ClaudeCode ArgumentList must not contain --settings or --settings=; the metered adapter reserves that option for its invocation-scoped CA trust document.'
       }
 
-      $rootPem = Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem'
+      $rootPem = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.RootPemPath } else { Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem' }
       $claudeTrustSettings = [ordered]@{
         env = [ordered]@{
           NODE_EXTRA_CA_CERTS          = $rootPem
@@ -244,6 +336,10 @@ function Invoke-AceOutpostMeteredPrompt {
     # prompt. Nothing is joined or re-quoted; only the reserved Claude settings option is inspected.
     $childArguments = [System.Collections.Generic.List[string]]::new()
     foreach ($flag in $clientSetting.HarnessFlag) { $childArguments.Add($flag) }
+    if ($AuthMode -eq 'ApiKey') {
+      $childArguments.Add('--profile')
+      $childArguments.Add($apiKeyProfileName)
+    }
     foreach ($argument in $ArgumentList) { $childArguments.Add($argument) }
     foreach ($argument in $automaticClientArguments) { $childArguments.Add($argument) }
     if (-not $OmitEndOfOptionsMarker) { $childArguments.Add('--') }
@@ -254,10 +350,15 @@ function Invoke-AceOutpostMeteredPrompt {
       Client         = $Client
       LaunchMode     = 'Wait'
       ArgumentList   = $childArguments.ToArray()
-      StateDirectory = $StateDirectory
       Confirm        = $false
     }
-    foreach ($name in @('ProxyPort', 'NoProxy', 'CredentialSecretName', 'WorkingDirectory', 'HarnessPath')) {
+    if ($null -ne $resolvedEnvironment) {
+      $coreParameters['Environment'] = $resolvedEnvironment.Environment
+      if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $coreParameters['EnvironmentMapPath'] = $EnvironmentMapPath }
+    } else {
+      $coreParameters['StateDirectory'] = $StateDirectory
+    }
+    foreach ($name in @('ProxyPort', 'NoProxy', 'ExcludeCurrentHostFromNoProxy', 'CredentialSecretName', 'WorkingDirectory', 'HarnessPath')) {
       if ($PSBoundParameters.ContainsKey($name)) { $coreParameters[$name] = $PSBoundParameters[$name] }
     }
 
@@ -271,6 +372,24 @@ function Invoke-AceOutpostMeteredPrompt {
         $coreParameters['ParentInvocationId'] = $parentInvocationId
       }
       $childMarkerDelivered = $true
+    }
+
+    # Credential bridge (0.2.18 core): the harness and its tool shells get a credential-free proxy
+    # URL; the core's private bridge injects the credential for this process tree only. Requested
+    # whenever the core supports it, so an older core still runs (with the credential in its block).
+    $credentialBridgeUsed = $false
+    if ($coreCommand.Parameters.ContainsKey('CredentialBridge')) {
+      $coreParameters['CredentialBridge'] = $true
+      $credentialBridgeUsed = $true
+    }
+
+    # API-key mode needs a core that can place the key in the child's block. An older core would
+    # start Codex with the apikey profile and no key, so refuse instead of failing inside Codex.
+    if ($AuthMode -eq 'ApiKey') {
+      if (-not $coreCommand.Parameters.ContainsKey('ProviderApiKeySecretName')) {
+        throw 'AuthMode ApiKey requires Start-AceOutpostMeteredHarness with ProviderApiKeySecretName (ATAP.Utilities.PowerShell 0.2.22 or later).'
+      }
+      $coreParameters['ProviderApiKeySecretName'] = $ProviderApiKeySecretName
     }
 
     if ($Client -eq 'ClaudeCode') {
@@ -289,6 +408,20 @@ function Invoke-AceOutpostMeteredPrompt {
     }
     $endedAt = [DateTimeOffset]::UtcNow
 
+    # The claim says no more than was seen. One relayed connection, from the harness or a program it
+    # started, does not prove that all traffic was metered; none at all means nothing was.
+    $meteredTrafficObserved = if ($started) { $launch.MeteredTrafficObserved } else { $null }
+    if (-not $started) {
+      $meteringClaim = 'No metering claim: the harness was not started.'
+    } elseif ($meteredTrafficObserved -eq $true) {
+      $meteringClaim = "Traffic was seen on the proxy; this does not prove that all of it was metered. $($clientSetting.MeteringClaim)"
+    } elseif ($null -eq $meteredTrafficObserved) {
+      $meteringClaim = 'Not confirmed: the launch core did not report whether traffic went through the AceOutpost proxy. Do not report this run as metered.'
+    } else {
+      $meteringClaim = 'Not metered: the harness made no connection through the AceOutpost proxy bridge. Do not report this run as metered.'
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Invocation $invocationId ($Client) made no connection through the proxy bridge and must not be reported as metered."
+    }
+
     $result = [PSCustomObject]@{
       InvocationId             = $invocationId
       ParentInvocationId       = $parentInvocationId
@@ -299,11 +432,15 @@ function Invoke-AceOutpostMeteredPrompt {
       ProcessAncestry          = @($ancestry)
       CallerProcessId          = $PID
       ChildMarkerDelivered     = $childMarkerDelivered
+      CredentialBridgeUsed     = $credentialBridgeUsed
+      ClaudeRoutePinned        = [bool]($null -ne $launch -and $launch.ClaudeRoutePinned)
+      ClaudeRemovedVariableNames = @($launch.ClaudeRemovedVariableNames | Where-Object { $_ })
       InvocationMarkerName     = $invocationMarkerName
       ParentMarkerName         = $parentMarkerName
       Client                   = $Client
       ClientId                 = $clientSetting.ClientId
-      MeteringClaim            = $clientSetting.MeteringClaim
+      MeteringClaim            = $meteringClaim
+      MeteredTrafficObserved   = $meteredTrafficObserved
       HarnessFlag              = @($clientSetting.HarnessFlag)
       EndOfOptionsMarker       = -not $OmitEndOfOptionsMarker
       ArgumentCount            = $childArguments.Count
@@ -315,6 +452,8 @@ function Invoke-AceOutpostMeteredPrompt {
       ProxyEndpoint            = if ($null -ne $launch) { $launch.ProxyEndpoint } else { $null }
       TrustVariable            = if ($null -ne $launch) { $launch.TrustVariable } else { $null }
       CredentialSecretName     = if ($null -ne $launch) { $launch.CredentialSecretName } else { $null }
+      AuthMode                 = $AuthMode
+      ProviderApiKeySecretName = if ($AuthMode -eq 'ApiKey') { $ProviderApiKeySecretName } else { $null }
       StartedAt                = $startedAt
       EndedAt                  = $endedAt
       ExitCode                 = if ($null -ne $launch) { $launch.ExitCode } else { $null }

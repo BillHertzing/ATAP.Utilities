@@ -108,12 +108,6 @@
     <PackageReference Include="ServiceStack.Text" />
   </ItemGroup>
 
-  <!-- ServiceStack ORMLite (database) utilities -->
-  <ItemGroup>
-    <PackageReference Include="ServiceStack.ORMLite" />
-    <PackageReference Include="ServiceStack.OrmLite.SqlServer.Data" />
-  </ItemGroup>
-
   <!-- Packages necessary to run the ASP.Net Core Generic Host and web server hosts Server -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Configuration" />

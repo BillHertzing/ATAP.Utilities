@@ -77,7 +77,8 @@ function Test-SprintEndWorktreeState {
       } else {
         [IO.Path]::GetFullPath((Join-Path $resolved $gitDirText))
       }
-      $inProgress = @('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply') |
+      # 'sequencer' is all that Git leaves when a multi-commit cherry-pick stops at a merge commit.
+      $inProgress = @('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer') |
         Where-Object { Test-Path -LiteralPath (Join-Path $gitDir $_) }
       $branchResult = Invoke-SprintEndNativeCommand -FilePath 'git' `
         -ArgumentList @('-C', $resolved, 'branch', '--show-current') -AllowNonZeroExitCode

@@ -75,6 +75,7 @@ Describe 'SprintEnd Task 12 fixes' -Tag 'Unit' {
             break
           }
           'pr checks 50' { @('[]'); break }
+          'rev-parse HEAD' { @('abc123'); break }
           default { @('ok'); break }
         }
         [PSCustomObject]@{
@@ -90,7 +91,7 @@ Describe 'SprintEnd Task 12 fixes' -Tag 'Unit' {
       $result.Ok | Should -BeTrue
       $result.Actions | Should -Contain 'Marked PR ready for review.'
       $readyIndex = $script:nativeCalls.IndexOf('pr ready 50 --repo BillHertzing/ATAP.Utilities')
-      $mergeIndex = $script:nativeCalls.IndexOf('pr merge 50 --repo BillHertzing/ATAP.Utilities --squash --delete-branch')
+      $mergeIndex = $script:nativeCalls.IndexOf('pr merge 50 --repo BillHertzing/ATAP.Utilities --squash --delete-branch --match-head-commit abc123')
       $readyIndex | Should -BeGreaterOrEqual 0
       $mergeIndex | Should -BeGreaterThan $readyIndex
     }

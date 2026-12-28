@@ -69,7 +69,8 @@ Describe 'Elevation broker artifacts' {
   It 'registers the scheduled task with highest privileges and a drain-and-exit action' {
     $xml = [xml](Get-Content -LiteralPath $script:TaskXml -Raw)
     $xml.Task.Principals.Principal.RunLevel | Should -Be 'HighestAvailable'
-    $xml.Task.Triggers.BootTrigger.Enabled | Should -Be 'true'
+    # The shipped task deliberately disables its boot trigger (see Documentation\ElevationBroker.md).
+    $xml.Task.Triggers.BootTrigger.Enabled | Should -Be 'false'
     $xml.Task.Actions.Exec.Command | Should -Be 'pwsh.exe'
     # -Once matters: without it an elevated process would sit resident indefinitely.
     $xml.Task.Actions.Exec.Arguments | Should -Match '-Once'
@@ -321,6 +322,16 @@ Describe 'Elevation broker artifacts' {
       $script:InstallerText | Should -Not -Match ([regex]::Escape("`"& '`$(`$scriptPath -replace `"'`", `"''`")' `$quotedArguments`""))
     }
 
+    It 'loads profiles in the parity process but keeps the task action canonical (Option A, 2026-11-15)' {
+      # The inner launch drops -NoProfile so the parity script runs with the machine and
+      # SvcParityAudit profiles. The task action is left byte-identical, so live tasks still match
+      # the canonical dispatcher action and a repoint never needs the run-as password.
+      $script:InstallerText | Should -Match ([regex]::Escape("' -NonInteractive -ExecutionPolicy Bypass -File '`$(`$scriptPath -replace"))
+      $script:InstallerText | Should -Not -Match ([regex]::Escape("' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '`$(`$scriptPath -replace"))
+      $script:InstallerText | Should -Match ([regex]::Escape('$expectedArguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$dispatcherPath`""'))
+      $script:InstallerText | Should -Match ([regex]::Escape("ATAP_PARITY_REQUIRE_PROFILE_SETTINGS = '1'"))
+    }
+
     It 'still guards every targetable parity script with the dual-purpose pattern' {
       # The guard first shipped in SystemParityMonitor 0.1.9. Versions below that are not
       # repoint targets, so only 0.1.9+ is asserted here; the boundary is recorded so a
@@ -471,8 +482,9 @@ Describe 'Get-BrokerConfig' {
     $p = Join-Path $TestDrive 'good.json'
     Copy-Item -LiteralPath $script:ConfigTemplate -Destination $p
     $config = Get-BrokerConfig -Path $p
-    @($config.installers).Count | Should -Be 3
+    @($config.installers).Count | Should -Be 4
     @($config.installers.id) | Should -Contain 'install-atap-module-allusers'
+    @($config.installers.id) | Should -Contain 'install-coord-resident-launcher'
     @($config.installers.id) | Should -Contain 'seal-gather-call-record-segment'
   }
 

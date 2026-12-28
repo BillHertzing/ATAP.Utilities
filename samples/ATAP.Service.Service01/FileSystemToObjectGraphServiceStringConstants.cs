@@ -35,8 +35,6 @@ namespace FileSystemToObjectGraphService {
     public const string PickAndSaveNodeFileRelativePathDefault = "ArchiveFiles.txt";
     public const string DBConnectionStringConfigRootKey = "DBConnectionString";
     public const string DBConnectionStringDefault = @"Server=ncat016;Database=ATAPUtilities;Integrated Security=true";
-    public const string OrmLiteDialectProviderConfigRootKey = "ORMLiteDialectProvider";
-    public const string OrmLiteDialectProviderStringDefault = "SqlServerOrmLiteDialectProvider";
     #endregion
 
   }

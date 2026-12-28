@@ -4,6 +4,9 @@
     <OutputType>Library</OutputType>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <IsPackable>true</IsPackable>
+    <!-- StandardConfigurationBuilder carries [ETWLogAttribute]; weaving is opt-in since Task 15.180.j,
+         and without it the aspect base type is unreferenced (CS0012). -->
+    <ATAPEnableFody>true</ATAPEnableFody>
     <Description>Extension methods and helpers for ASP.NET Core Generic Host configuration, environment variables, JSON, command-line, localization, and logging setup.</Description>
   </PropertyGroup>
   <!-- Packages necessary to run the ASP.Net Core Generic Host and web server hosts Server -->

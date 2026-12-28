@@ -16,8 +16,9 @@ BeforeAll {
 
 Describe 'Set-SprintBoundaryContext [public]' {
   BeforeAll {
-    $script:gitRoot = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../../_generated/Sprint0016/StartupRecovery/GitSafeDirectory/EndCaller/Task-16.55.d/fixtures'))) "sbc_test_$([guid]::NewGuid().ToString('N'))"
+    $script:gitRoot = Join-Path ([IO.Path]::GetTempPath()) "sbc_test_$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $script:gitRoot -Force | Out-Null
+    $script:evidenceRoot = Join-Path $script:gitRoot 'AdapterEvidence'
     $script:previousGitConfigGlobal = $env:GIT_CONFIG_GLOBAL
     $env:GIT_CONFIG_GLOBAL = Join-Path $script:gitRoot 'isolated-global.gitconfig'
     Set-Content -LiteralPath $env:GIT_CONFIG_GLOBAL -Value ''
@@ -40,7 +41,10 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   AfterAll {
     $env:GIT_CONFIG_GLOBAL = $script:previousGitConfigGlobal
-    # Retain generated fixtures as verification evidence.
+    # The fixture lives in the system temporary directory, not in a repository, so remove it.
+    if ($script:gitRoot -and (Test-Path -LiteralPath $script:gitRoot)) {
+      Remove-Item -LiteralPath $script:gitRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 
   BeforeEach {
@@ -101,23 +105,23 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'Parameter validation' {
     It 'Rejects an invalid Boundary value' {
-      { Set-SprintBoundaryContext -Boundary 'Sideways' -SharedVSCodeWorktreePath $script:svSprint } |
+      { Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary 'Sideways' -SharedVSCodeWorktreePath $script:svSprint } |
         Should -Throw
     }
 
     It 'Requires a non-empty SharedVSCodeWorktreePath' {
-      { Set-SprintBoundaryContext -Boundary 'Start' -SharedVSCodeWorktreePath '' } | Should -Throw
+      { Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary 'Start' -SharedVSCodeWorktreePath '' } | Should -Throw
     }
 
     It 'Rejects an invalid ProfiledRemotingPolicy value' {
-      { Set-SprintBoundaryContext -Boundary Start -SharedVSCodeWorktreePath $script:svSprint -ProfiledRemotingPolicy Sometimes } |
+      { Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start -SharedVSCodeWorktreePath $script:svSprint -ProfiledRemotingPolicy Sometimes } |
         Should -Throw
     }
   }
 
   Context 'Profiled remoting boundary policy' {
     It 'Auto reports an absent remoting surface as nonfatal and not applicable' {
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
         -ProfiledRemotingPolicy Auto
@@ -143,7 +147,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         [PSCustomObject]@{ Ok = $false; Failures = @('registration broke') }
       }
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
         -ProfiledRemotingPolicy Auto
@@ -169,7 +173,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         }
       }
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
         -ProfiledRemotingPolicy Auto
@@ -183,7 +187,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Required treats an absent remoting surface as fatal with remediation' {
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
         -ProfiledRemotingPolicy Required
@@ -196,7 +200,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Disabled neither probes nor invokes registration' {
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
         -ProfiledRemotingPolicy Disabled
@@ -218,7 +222,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         }
       }
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
         -ProfiledRemotingPolicy Auto `
@@ -240,7 +244,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         }
       }
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
 
@@ -252,7 +256,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'Start boundary' {
     It 'Retargets junctions with a dev-redirect to the SharedVSCode sprint worktree' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -262,7 +266,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Applies downstream context via Initialize-DownstreamSprintFromSharedVSCode' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -272,7 +276,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'uses one authoritative shared lifecycle for user-global registration and preserves the gates' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -300,7 +304,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'Concrete-adapter regression (SC-0231): .claude/.github are never junctioned' {
     It 'Start never dev-redirects .claude or .github (default JunctionFolderNames is .vscode only)' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -314,7 +318,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'End never sources .claude or .github back as junctions (StableJunctionFolderNames is .vscode only)' {
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -327,7 +331,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'An explicit legacy three-folder request is the ONLY way .claude/.github get dev-redirected (guards the default, not the capability)' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -343,7 +347,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'SC-0236 regression: Start filters the junction SOURCE SCAN, not just the dev-redirect' {
     It 'Passes -SourceRepoFolderNames matching JunctionFolderNames on Start (default .vscode only)' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -359,7 +363,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'An explicit legacy three-folder request also widens the source scan (guards the default, not the capability)' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -392,7 +396,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Renders adapters only AFTER junction setup and downstream context (junctions-before-render)' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -408,7 +412,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         [PSCustomObject]@{ Success = $false; Errors = @('boom') }
       }
 
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -426,7 +430,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         throw 'render exploded'
       }
 
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -442,7 +446,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'SkipSharedVSCodeSettings (Task 12.2.b): Stage callers own the machine-global settings concern' {
     It 'Skips the shared-settings render and both settings symlinks' {
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -469,7 +473,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         }
       }
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -491,7 +495,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Retargets junctions without a dev-redirect (back to stable)' {
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -504,7 +508,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Resets downstream context via Reset-DownstreamToSharedVSCodeMain' {
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -524,7 +528,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
       # valid worktrees still get processed.
       $stableRootAsWorktree = $script:stableRepo
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($stableRootAsWorktree, $script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -552,7 +556,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'uses End deregistration plus one authoritative gated shared lifecycle, while stable projections remain user-global-free' {
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
@@ -581,7 +585,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'Return contract' {
     It 'Covers the boundary concerns; profile symlinks are active, ConfigRootKeys stable-by-design' {
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -603,12 +607,12 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'validates the stable shared primary-role marker at Start and End' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
 
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -620,7 +624,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Retargets the PowerShell 7 profile symlinks to the sprint worktree at Start' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -630,7 +634,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Resets the PowerShell 7 profile symlinks to stable repos at End' {
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -640,7 +644,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Skips the profile-symlink concern when -SkipProfileSymlinks is set' {
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot `
@@ -652,7 +656,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Deploys developer and service-account user profiles from the resolved ATAP roots' {
-      Set-SprintBoundaryContext -Boundary End `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svStable `
         -GitRoot $script:gitRoot
@@ -662,7 +666,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Reports a per-worktree breakdown with the derived stable repo path' {
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -677,7 +681,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
     It 'Records a missing worktree as an error and continues' {
       $missing = Join-Path $script:gitRoot 'Nope-wt-1-Sprint-0007-work-items'
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($missing) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot
@@ -689,7 +693,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
   Context 'Settings-only invocation' {
     It 'Retargets settings symlinks with no worktrees supplied' {
-      Set-SprintBoundaryContext -Boundary End -SharedVSCodeWorktreePath $script:svStable -GitRoot $script:gitRoot
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End -SharedVSCodeWorktreePath $script:svStable -GitRoot $script:gitRoot
 
       Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Set-UserSettingsSymlink -Times 1 -Exactly -Scope It
       Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Set-WorktreeJunctions -Times 0 -Exactly -Scope It
@@ -698,9 +702,128 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
   }
 
+  Context 'End boundary for the SharedVSCode source worktree' {
+    BeforeAll {
+      $script:fiveRoot = Join-Path $script:gitRoot 'five'
+      $script:fiveNames = 'ATAP.Utilities', 'SharedVSCode', 'ATAP.IAC', '_Planning', 'Ace'
+      $script:sprintSuffix = '-wt-70-Sprint-0017-work-items'
+      function script:Invoke-FixtureGit {
+        $output = & git @args 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git $args failed: $output" }
+      }
+      foreach ($name in $script:fiveNames) {
+        $stable = Join-Path $script:fiveRoot $name
+        $null = New-Item -ItemType Directory -Path $stable -Force
+        Invoke-FixtureGit -C $stable init --quiet --initial-branch=main
+        Invoke-FixtureGit -C $stable -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet --allow-empty -m fixture
+        Invoke-FixtureGit -C $stable worktree add --quiet -b sprint "$stable$script:sprintSuffix"
+      }
+      $script:fiveWorktrees = @($script:fiveNames | ForEach-Object { Join-Path $script:fiveRoot "$_$script:sprintSuffix" })
+      $script:sourceWorktree = $script:fiveWorktrees[1]
+      $script:sourceStable = Join-Path $script:fiveRoot 'SharedVSCode'
+      $script:sourceFile = Join-Path $script:sourceWorktree 'SharedVSCode.code-workspace'
+      $script:endParameters = @{
+        EvidenceRoot             = $script:evidenceRoot
+        Boundary                 = 'End'
+        WorktreePaths            = $script:fiveWorktrees
+        SharedVSCodeWorktreePath = $script:sourceWorktree
+        GitRoot                  = $script:fiveRoot
+        SkipSharedVSCodeSettings = $true
+      }
+    }
+
+    BeforeEach {
+      foreach ($worktree in $script:fiveWorktrees) {
+        $name = (Split-Path $worktree -Leaf) -replace '-wt-.*$', ''
+        $content = [ordered]@{
+          folders  = @([ordered]@{ name = 'Root'; path = '.' })
+          settings = [ordered]@{
+            'powershell.cwd'                = 'Root'
+            'atap.sharedVSCode.repoRoot'    = $script:sourceWorktree
+            'atap.sharedVSCode.templateRef' = Split-Path $script:sourceWorktree -Leaf
+            'atap.sharedVSCode.profile'     = 'sprint-0017'
+          }
+        }
+        $text = ($content | ConvertTo-Json -Depth 5).Replace("`r`n", "`n") + "`n"
+        [IO.File]::WriteAllText((Join-Path $worktree "$name.code-workspace"), $text)
+      }
+    }
+
+    It 'skips only SharedVSCode, sets its three settings to main and records it' {
+      $original = [IO.File]::ReadAllText($script:sourceFile)
+      $result = Set-SprintBoundaryContext @script:endParameters
+
+      $result.Errors | Should -BeNullOrEmpty
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 4 -Exactly -Scope It
+      foreach ($worktree in $script:fiveWorktrees | Where-Object { $_ -ne $script:sourceWorktree }) {
+        Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 1 -Exactly -Scope It `
+          -ParameterFilter { (Split-Path $WorkspaceFiles[0] -Parent) -eq $worktree }
+      }
+
+      $expected = $original.Replace((ConvertTo-Json $script:sourceWorktree), (ConvertTo-Json $script:sourceStable)).
+        Replace('"' + (Split-Path $script:sourceWorktree -Leaf) + '"', '"main"').Replace('"sprint-0017"', '"default"')
+      [IO.File]::ReadAllText($script:sourceFile) | Should -BeExactly $expected
+
+      $skipped = @($result.PerWorktree | Where-Object ContextResetSkipped)
+      $skipped.WorktreePath | Should -Be $script:sourceWorktree
+      $skipped.ContextResetSkipReason | Should -Be 'SharedVSCodeSourceRepository'
+      $skipped.CommitRequired | Should -BeTrue
+      $skipped.SourceWorkspaceSettings[0].Before.'atap.sharedVSCode.repoRoot' | Should -Be $script:sourceWorktree
+      $skipped.SourceWorkspaceSettings[0].After.'atap.sharedVSCode.repoRoot' | Should -Be $script:sourceStable
+      ($result.Concerns | Where-Object Concern -EQ 'DownstreamContexts').Action | Should -Match 'SharedVSCode source: reset skipped'
+    }
+
+    It 'changes nothing on a second run' {
+      $null = Set-SprintBoundaryContext @script:endParameters
+      $hash = (Get-FileHash -LiteralPath $script:sourceFile).Hash
+      $result = Set-SprintBoundaryContext @script:endParameters
+      (Get-FileHash -LiteralPath $script:sourceFile).Hash | Should -Be $hash
+      $entry = $result.PerWorktree | Where-Object ContextResetSkipped
+      $entry.ContextRetargeted | Should -BeTrue
+      $entry.CommitRequired | Should -BeFalse
+    }
+
+    It 'plans the change for all five worktrees under -WhatIf without changing any workspace file' {
+      $files = @($script:fiveWorktrees | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.code-workspace' })
+      $before = @($files | Get-FileHash).Hash
+      $result = Set-SprintBoundaryContext @script:endParameters -WhatIf
+      @($files | Get-FileHash).Hash | Should -Be $before
+      $result.PerWorktree.Count | Should -Be 5
+      $entry = @($result.PerWorktree | Where-Object ContextResetSkipped)
+      $entry.WorktreePath | Should -Be $script:sourceWorktree
+      $entry.SourceWorkspaceSettings[0].ChangeNeeded | Should -BeTrue
+      $entry.SourceWorkspaceSettings[0].Applied | Should -BeFalse
+      $entry.ContextRetargeted | Should -BeFalse
+      $entry.CommitRequired | Should -BeFalse
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 0 -Exactly -Scope It
+    }
+
+    It 'identifies the repository, not the folder name' {
+      # A different repository in a look-alike folder still gets the ordinary reset.
+      $lookAlike = Join-Path $script:fiveRoot 'SharedVSCode-wt-71-Sprint-0017-work-items'
+      $null = New-Item -ItemType Directory -Path $lookAlike -Force
+      Invoke-FixtureGit -C $lookAlike init --quiet
+      Copy-Item -LiteralPath $script:sourceFile -Destination $lookAlike
+      $parameters = $script:endParameters.Clone()
+      $parameters.WorktreePaths = @($lookAlike)
+      $result = Set-SprintBoundaryContext @parameters
+      $result.PerWorktree[0].ContextResetSkipped | Should -BeFalse
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Reset-DownstreamToSharedVSCodeMain -Times 1 -Exactly -Scope It
+    }
+
+    It 'fails when another SharedVSCode setting still holds a sprint path' {
+      $json = Get-Content -LiteralPath $script:sourceFile -Raw | ConvertFrom-Json
+      $json.settings | Add-Member -NotePropertyName 'atap.sharedVSCode.other' -NotePropertyValue $script:sourceWorktree
+      $json | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:sourceFile
+      $result = Set-SprintBoundaryContext @script:endParameters
+      ($result.Errors -join ' ') | Should -Match 'still holds .* in atap\.sharedVSCode\.other'
+      ($result.Concerns | Where-Object Concern -EQ 'DownstreamContexts').Succeeded | Should -BeFalse
+    }
+  }
+
   Context 'WhatIf' {
     It 'Performs no mutation under -WhatIf' {
-      Set-SprintBoundaryContext -Boundary Start `
+      Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -WorktreePaths @($script:worktree) `
         -SharedVSCodeWorktreePath $script:svSprint `
         -GitRoot $script:gitRoot `
@@ -720,7 +843,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     It 'Start delegates exact worktree paths to the service-account trust helper' {
       $configPath = Join-Path $script:gitRoot 'SvcBuildmaster.start.gitconfig'
 
-      $result = Set-SprintBoundaryContext -Boundary Start `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:worktree) `
         -GitRoot $script:gitRoot `
@@ -746,7 +869,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     It 'End delegates the same exact outgoing worktree paths for removal' {
       $configPath = Join-Path $script:gitRoot 'SvcBuildmaster.end.gitconfig'
 
-      $result = Set-SprintBoundaryContext -Boundary End `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End `
         -SharedVSCodeWorktreePath $script:svStable `
         -WorktreePaths @($script:worktree) `
         -GitRoot $script:gitRoot `
@@ -789,7 +912,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Start delegates an existing checkout to the user global config with all five repositories' {
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:gitCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -808,7 +931,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'Start excludes a path that is not a Git checkout and makes no user-config call' {
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:worktree) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -826,7 +949,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
       New-Item -ItemType Directory -Path $fakeCheckout -Force | Out-Null
       Set-Content -LiteralPath (Join-Path $fakeCheckout '.git') -Value 'gitdir: x' -Encoding utf8NoBOM
 
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($fakeCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -848,7 +971,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
       # walks up to the parent checkout and only the top-level comparison can reject it.
       New-Item -ItemType Directory -Path (Join-Path $subfolder '.git') -Force | Out-Null
 
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($subfolder) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -863,11 +986,11 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
     It 'Start accepts a real checkout case-insensitively and with forward slashes, and a repeat call is idempotent' {
       $variant = $script:gitCheckout.ToUpperInvariant().Replace('\', '/')
-      $first = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $first = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($variant) `
         -InteractiveUserGitConfigPath $script:userConfig
-      $second = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $second = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($variant) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -897,7 +1020,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         return $global:Sbc1655fProbeTopLevel
       } -ParameterFilter { $args -contains 'rev-parse' }
 
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:gitCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -924,7 +1047,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         return 'C:/somewhere/else'
       } -ParameterFilter { $args -contains 'rev-parse' }
 
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:gitCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -936,7 +1059,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
 
     It 'End forwards missing checkout paths to the ownership helper for conservative handling' {
       $goneCheckout = Join-Path $script:gitRoot 'Ace-wt-9-Sprint-0016-work-items'
-      $result = Set-SprintBoundaryContext -Boundary End @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary End @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svStable `
         -WorktreePaths @($goneCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -956,7 +1079,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
       $previous = $env:GIT_CONFIG_GLOBAL
       try {
         $env:GIT_CONFIG_GLOBAL = $script:userConfig
-        $null = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+        $null = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
           -SharedVSCodeWorktreePath $script:svSprint `
           -WorktreePaths @($script:gitCheckout)
       } finally {
@@ -969,7 +1092,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
     }
 
     It 'SkipInteractiveUserGitTrust makes no user-config call and reports Skipped' {
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:gitCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig `
@@ -986,7 +1109,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
         throw 'simulated user-config failure'
       } -ParameterFilter { $GitConfigPath -eq $script:userConfig }
 
-      $result = Set-SprintBoundaryContext -Boundary Start @script:boundaryArgs `
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start @script:boundaryArgs `
         -SharedVSCodeWorktreePath $script:svSprint `
         -WorktreePaths @($script:gitCheckout) `
         -InteractiveUserGitConfigPath $script:userConfig
@@ -997,4 +1120,21 @@ Describe 'Set-SprintBoundaryContext [public]' {
       ($result.Concerns | Where-Object Concern -EQ 'ServiceAccountGitSafeDirectory').Succeeded | Should -BeTrue
     }
   }
+  Context 'caller-bound adapter working roots' {
+    It 'refuses missing output binding before any boundary effect' {
+      { Set-SprintBoundaryContext -Boundary Start -WorktreePaths @($script:worktree) -SharedVSCodeWorktreePath $script:svSprint -EvidenceRoot $null } |
+        Should -Throw '*requires an explicit absolute EvidenceRoot*'
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Set-WorktreeJunctions -Times 0
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Invoke-SprintAIAdapterLifecycle -Times 0
+    }
+
+    It 'forwards a distinct external evidence directory for a supplied worktree' {
+      $null = Set-SprintBoundaryContext -Boundary Start -WorktreePaths @($script:worktree) -SharedVSCodeWorktreePath $script:svSprint -GitRoot $script:gitRoot -EvidenceRoot $script:evidenceRoot -SkipSharedVSCodeSettings -SkipProfileSymlinks -SkipLoginScheduledTasks -SkipInteractiveUserGitTrust -SkipServiceAccountGitTrust -Confirm:$false
+      $expectedEvidence = Join-Path $script:evidenceRoot ((Split-Path $script:worktree -Leaf) + '-Start')
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Invoke-SprintAIAdapterLifecycle -Times 1 -ParameterFilter {
+        $TargetRoot -eq $script:worktree -and $EvidenceRoot -eq $expectedEvidence
+      }
+    }
+  }
+
 }

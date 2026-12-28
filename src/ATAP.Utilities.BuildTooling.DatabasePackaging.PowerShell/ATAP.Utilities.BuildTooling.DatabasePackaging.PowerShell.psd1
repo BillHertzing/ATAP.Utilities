@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.BuildTooling.DatabasePackaging.PowerShell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.0'
+ModuleVersion = '0.1.5'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Core'
@@ -77,6 +77,7 @@ FunctionsToExport = @(
   'Get-DatabasePackageBuildContext'
   'Initialize-ProGetSqlServiceLogin'
   'Invoke-BuildToolingSqlQuery'
+  'Invoke-DatabaseMaintenanceWindow'
   'New-DeveloperSqlServerInstances'
   'Parse-SQLFile'
   'Remove-DeveloperSqlServerInstances'

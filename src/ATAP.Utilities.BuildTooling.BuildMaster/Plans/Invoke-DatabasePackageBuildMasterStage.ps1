@@ -107,6 +107,13 @@
   promotions only; logged as a warning. Experimental rejects this switch
   because its exact-package rehearsal is mandatory before apply.
 
+.PARAMETER BlockOnDatabaseUnitTestFailure
+  Experimental only. Before building the package, the stage runs the offline Database Unit test suite
+  (tests/ATAP.Utilities.Database.Tests/Unit, -ExcludeTag RequiresSql) in a child pwsh. Gate G-T is an open
+  operator decision, so by default a failed suite is WARN-ONLY (logged and traced; the stage continues).
+  With this switch a failed suite blocks the stage before any build or publish. The 5-Stage .otter plan does
+  not pass it, so BuildMaster runs warn-only until the operator decides G-T.
+
 .PARAMETER SkipApply
   Retained for caller compatibility but rejected by the stage preflight.
   A ProGet tier cannot pass unless the exact package is applied to its
@@ -242,6 +249,8 @@ param(
   [string]$DatabaseDeploymentApprovedDatabaseNames = '',
 
   [switch]$SkipRehearsal,
+
+  [switch]$BlockOnDatabaseUnitTestFailure,
 
   [switch]$SkipApply
 )
@@ -674,6 +683,71 @@ function Assert-DatabasePackageDeploymentPrincipal {
   }
 }
 
+function Get-DatabasePackageExpectedCatalogParameters {
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string]$DatabaseApplication,
+    [Parameter(Mandatory)][string]$DatabasePackageId,
+    [AllowEmptyString()][string]$DatabaseStream = '',
+    [AllowNull()][object]$CapturedContext
+  )
+  # Validate every resume identity before deciding whether generic omission applies.
+  if ($null -ne $CapturedContext) {
+    foreach ($key in @('DatabaseApplication', 'DatabasePackageId', 'DatabaseStream')) {
+      if ($CapturedContext.PSObject.Properties.Name -notcontains $key -or
+          $CapturedContext.$key -isnot [string]) { throw 'Captured database identity is incomplete.' }
+    }
+    if ($CapturedContext.DatabaseApplication -ceq 'ATAPUtilities' -and
+        $CapturedContext.DatabasePackageId -ceq 'ATAPUtilities.Database' -and
+        $CapturedContext.DatabaseStream.Length -gt 0 -and
+        [string]::IsNullOrWhiteSpace($CapturedContext.DatabaseStream)) {
+      throw 'Captured database identity cannot use a whitespace-only stream.'
+    }
+  }
+  if ($DatabaseApplication -ceq 'ATAPUtilities' -and $DatabasePackageId -ceq 'ATAPUtilities.Database' -and
+      $DatabaseStream.Length -gt 0 -and [string]::IsNullOrWhiteSpace($DatabaseStream)) {
+    throw 'Selected database identity cannot use a whitespace-only stream.'
+  }
+  $selected = $DatabaseApplication -ceq 'ATAPUtilities' -and
+    $DatabasePackageId -ceq 'ATAPUtilities.Database' -and $DatabaseStream -ceq ''
+  $capturedSelected = $null -ne $CapturedContext -and
+    @('DatabaseApplication', 'DatabasePackageId', 'DatabaseStream' | Where-Object { $CapturedContext.PSObject.Properties.Name -notcontains $_ }).Count -eq 0 -and
+    $CapturedContext.DatabaseApplication -ceq 'ATAPUtilities' -and
+    $CapturedContext.DatabasePackageId -ceq 'ATAPUtilities.Database' -and
+    $CapturedContext.DatabaseStream -is [string] -and $CapturedContext.DatabaseStream -ceq ''
+  if (($selected -or $capturedSelected) -and $null -ne $CapturedContext) {
+    if ($CapturedContext.DatabaseApplication -cne $DatabaseApplication -or
+        $CapturedContext.DatabasePackageId -cne $DatabasePackageId -or
+        $CapturedContext.DatabaseStream -cne $DatabaseStream) { throw 'Captured database identity changed.' }
+  }
+  if ($selected) { return @{ ExpectedDatabaseName = 'ATAPUtilities' } }
+  return @{}
+}
+
+function Get-DatabasePackageFixtureRehearsalParameters {
+  [CmdletBinding()]
+  param([string]$SourcePath, [object]$ExpectedPackageName, [object]$ExpectedPackageVersion)
+  begin {
+    $fn = 'Get-DatabasePackageFixtureRehearsalParameters'
+    $mn = 'ATAP.Utilities.BuildTooling.BuildMaster'
+  }
+  process {
+    if ([string]::IsNullOrWhiteSpace($SourcePath) -or $SourcePath -cne $SourcePath.Trim() -or
+        -not [IO.Path]::IsPathFullyQualified($SourcePath)) {
+      throw 'Selected fixture rehearsal requires an absolute trim-exact SourcePath.'
+    }
+    if ($ExpectedPackageName -isnot [string] -or $ExpectedPackageName -cne 'ATAPUtilities.Database') {
+      throw 'Selected fixture rehearsal requires the exact existing package identity.'
+    }
+    if ($ExpectedPackageVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($ExpectedPackageVersion) -or
+        $ExpectedPackageVersion -cne $ExpectedPackageVersion.Trim()) {
+      throw 'Selected fixture rehearsal requires an actual nonempty trim-exact package version.'
+    }
+    return @{ SourcePath = $SourcePath; ExpectedPackageName = $ExpectedPackageName; ExpectedPackageVersion = $ExpectedPackageVersion }
+  }
+  end {}
+}
+
 function Invoke-DatabasePackageTierRehearsal {
   <#
   .SYNOPSIS
@@ -684,6 +758,13 @@ function Invoke-DatabasePackageTierRehearsal {
     enforce exact-package rehearsal in code. Throws when the rehearsal does
     not report Success, so the caller aborts before Experimental apply or
     later-tier promotion.
+  .PARAMETER SourcePath
+    Explicit source root for selected verifier paths and private definitions.
+    Requires ExpectedDatabaseName and exact ExpectedPackageName/ExpectedPackageVersion.
+  .PARAMETER ExpectedPackageName
+    Exact existing package identity for selected fixture rehearsal only.
+  .PARAMETER ExpectedPackageVersion
+    Actual raw immutable version, validated before selected wrapper invocation.
   .OUTPUTS
     [PSCustomObject] the rehearsal result (Success/PackagePath/...).
   .NOTES
@@ -697,13 +778,35 @@ function Invoke-DatabasePackageTierRehearsal {
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Tier,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$BuildId,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ConnectionStringSecretName,
-    [AllowEmptyString()][string]$LogPath = ''
+    [AllowEmptyString()][string]$LogPath = '',
+    [ValidateNotNullOrEmpty()][string]$ExpectedDatabaseName,
+    [string]$SourcePath,
+    [object]$ExpectedPackageName,
+    [object]$ExpectedPackageVersion
   )
 
   BEGIN {
     $fn = 'Invoke-DatabasePackageTierRehearsal'
     $mn = 'ATAP.Utilities.BuildTooling.BuildMaster'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Starting $fn (Tier='$Tier')"
+    $fixtureParameters = @{}
+    if (-not $PSBoundParameters.ContainsKey('ExpectedDatabaseName') -and
+        ($PSBoundParameters.ContainsKey('SourcePath') -or $PSBoundParameters.ContainsKey('ExpectedPackageName') -or
+         $PSBoundParameters.ContainsKey('ExpectedPackageVersion'))) {
+      throw 'Fixture rehearsal metadata requires explicit ExpectedDatabaseName.'
+    }
+    if ($PSBoundParameters.ContainsKey('ExpectedDatabaseName')) {
+      if ($ExpectedDatabaseName -cne 'ATAPUtilities' -or $Application -cne $ExpectedDatabaseName) {
+        throw 'Expected rehearsal catalog does not match the selected application.'
+      }
+      $validatedFixture = Get-DatabasePackageFixtureRehearsalParameters -SourcePath $SourcePath `
+        -ExpectedPackageName $ExpectedPackageName -ExpectedPackageVersion $ExpectedPackageVersion
+      $fixtureParameters = @{
+        FixtureContractPath = Join-Path $validatedFixture.SourcePath 'Database/Verify/RehearsalBoundaries.json'
+        ExpectedPackageName = $validatedFixture.ExpectedPackageName
+        ExpectedPackageVersion = $validatedFixture.ExpectedPackageVersion
+      }
+    }
   }
 
   PROCESS {
@@ -717,11 +820,41 @@ function Invoke-DatabasePackageTierRehearsal {
       BuildId                      = ('{0}-{1}' -f $BuildId, $Tier)
       DBConnectionStringSecretName = $ConnectionStringSecretName
     }
+    if ($PSBoundParameters.ContainsKey('ExpectedDatabaseName')) {
+      $rehearsalParameters.ExpectedSourceDatabaseName = $ExpectedDatabaseName
+      $rehearsalParameters.FlywayAdditionalArgs = @('-defaultSchema=dbo', '-table=flyway_schema_history')
+      foreach ($fixtureKey in $fixtureParameters.Keys) { $rehearsalParameters[$fixtureKey] = $fixtureParameters[$fixtureKey] }
+    }
     if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
       $rehearsalParameters['LogPath'] = $LogPath
     }
 
     if ($PSCmdlet.ShouldProcess("$Application ($Tier)", 'Invoke-DatabasePackageRehearsal')) {
+      if ($PSBoundParameters.ContainsKey('ExpectedDatabaseName')) {
+        $fixturePrivateRoot = Join-Path $SourcePath 'src/ATAP.Utilities.DatabaseManagement.Powershell/private'
+        foreach ($fixtureSource in @(
+            @{ File = 'DatabaseSqlConnection.Helpers.ps1'; Commands = @('Assert-DatabaseSqlConnectionIsOpen') }
+            @{ File = 'DatabaseSqlCommand.Helpers.ps1'; Commands = @('New-DatabaseSqlCommand', 'Invoke-DatabaseSqlQuery') }
+            # V6 rehearsal contract (schemaVersion 2) sources; the pre-V6 Login/Decrypt sequence was retired.
+            @{ File = 'Get-FlywayMigrationChecksum.ps1'; Commands = @('Get-FlywayMigrationChecksum') }
+            @{ File = 'Read-RehearsalBoundaryContract.ps1'; Commands = @('Read-RehearsalBoundaryContract') }
+          )) {
+          $fixtureSourcePath = Join-Path $fixturePrivateRoot $fixtureSource.File
+          if (-not (Test-Path -LiteralPath $fixtureSourcePath -PathType Leaf)) { throw 'Selected fixture source helper is missing.' }
+          $priorBindingErrorAction = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Stop'
+            . $fixtureSourcePath
+          } finally { $ErrorActionPreference = $priorBindingErrorAction }
+          foreach ($fixtureCommandName in $fixtureSource.Commands) {
+            $fixtureCommand = Get-Command $fixtureCommandName -CommandType Function -ErrorAction Stop
+            if (-not [string]::Equals([IO.Path]::GetFullPath($fixtureCommand.ScriptBlock.File),
+                [IO.Path]::GetFullPath($fixtureSourcePath), [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'Selected fixture helper did not bind from the explicit source root.'
+            }
+          }
+        }
+      }
       $rehearsalOutput = @(Invoke-DatabasePackageRehearsal @rehearsalParameters)
       $structuredResults = @($rehearsalOutput | Where-Object {
           $null -ne $_ -and $_.PSObject.Properties.Name -contains 'Success'
@@ -738,6 +871,142 @@ function Invoke-DatabasePackageTierRehearsal {
         -Message "Exact-package rehearsal PASSED for '$Application' tier '$Tier'." | Out-Null
       return $result
     }
+  }
+
+  END {
+    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Finished $fn"
+  }
+}
+
+function Invoke-DatabaseUnitTestGate {
+  <#
+  .SYNOPSIS
+    Runs the offline Database Unit test suite before the Experimental package build (Sprint 0017, plan section 7.5).
+  .DESCRIPTION
+    Runs Pester 6.2.0 on <SourcePath>/tests/ATAP.Utilities.Database.Tests/Unit with -ExcludeTag RequiresSql in a
+    child pwsh (Pester never runs in the stage process), bounded by a timeout, and writes the summary to SummaryPath.
+
+    The suite fails when the run Result is not Passed, when any test or block failed, or when any container
+    failed to load (Result and Containers are checked, never FailedCount alone). A missing suite folder, a missing
+    Pester 6.2.0, a child crash or a timeout also count as failure.
+
+    Gate G-T is an open operator decision, so the default is WARN-ONLY: a failed suite is logged and traced and
+    the stage continues. Pass -BlockOnDatabaseUnitTestFailure (stage-runner switch of the same name) to make a
+    failed suite stop the stage before any package is built or published.
+  .PARAMETER SourcePath
+    Absolute source root ($SourcePath of the stage).
+  .PARAMETER SummaryPath
+    Absolute path of the JSON summary written by the child run.
+  .PARAMETER TracePath
+    Stage trace file (Add-DatabasePackagePublishTrace).
+  .PARAMETER TimeoutSeconds
+    Upper bound for the child run.
+  .PARAMETER BlockOnDatabaseUnitTestFailure
+    Throw (block the stage) when the suite fails. Default: warn and continue.
+  .OUTPUTS
+    [PSCustomObject] Passed, Blocked, Mode, Reason, SummaryPath.
+  .NOTES
+    AI assisted using Powershell.instructions.md as guidelines
+  #>
+  [CmdletBinding()]
+  [OutputType([PSCustomObject])]
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$SourcePath,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$SummaryPath,
+    [AllowEmptyString()][string]$TracePath = '',
+    [ValidateRange(30, 3600)][int]$TimeoutSeconds = 900,
+    [switch]$BlockOnDatabaseUnitTestFailure
+  )
+
+  BEGIN {
+    $fn = 'Invoke-DatabaseUnitTestGate'
+    $mn = 'ATAP.Utilities.BuildTooling.BuildMaster'
+    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Starting $fn"
+    $mode = if ($BlockOnDatabaseUnitTestFailure) { 'Block' } else { 'Warn' }
+  }
+
+  PROCESS {
+    $suitePath = Join-Path $SourcePath 'tests/ATAP.Utilities.Database.Tests/Unit'
+    $reason = $null
+    if (-not (Test-Path -LiteralPath $suitePath -PathType Container)) {
+      $reason = "Database Unit test suite not found at '$suitePath'."
+    }
+    else {
+      $summaryDirectory = Split-Path -Parent $SummaryPath
+      if (-not (Test-Path -LiteralPath $summaryDirectory -PathType Container)) { $null = New-Item -ItemType Directory -Path $summaryDirectory -Force }
+      if (Test-Path -LiteralPath $SummaryPath) { Remove-Item -LiteralPath $SummaryPath -Force }
+      # The child reads its inputs from two environment variables, so no path is ever spliced into script text.
+      $childScript = @'
+$ErrorActionPreference = 'Stop'
+$summary = [ordered]@{ Utc = [DateTime]::UtcNow.ToString('o'); Result = 'NotRun'; Passed = 0; Failed = 0; Skipped = 0; NotRun = 0; FailedBlocks = 0; FailedContainers = @(); FailedTests = @(); Error = $null }
+try {
+  Import-Module Pester -RequiredVersion 6.2.0 -ErrorAction Stop
+  $configuration = New-PesterConfiguration
+  $configuration.Run.Path = @($env:ATAP_DATABASE_UNIT_TEST_PATH)
+  $configuration.Run.PassThru = $true
+  $configuration.Filter.ExcludeTag = @('RequiresSql')
+  $configuration.Output.Verbosity = 'Normal'
+  $run = Invoke-Pester -Configuration $configuration
+  $summary.Result = [string]$run.Result
+  $summary.Passed = $run.PassedCount; $summary.Failed = $run.FailedCount; $summary.Skipped = $run.SkippedCount
+  $summary.NotRun = $run.NotRunCount; $summary.FailedBlocks = @($run.FailedBlocks).Count
+  $summary.FailedContainers = @($run.Containers | Where-Object Result -eq 'Failed' | ForEach-Object { [string]$_.Item })
+  $summary.FailedTests = @($run.Failed | Select-Object -First 50 | ForEach-Object { [string]$_.ExpandedPath })
+}
+catch { $summary.Result = 'Error'; $summary.Error = $_.Exception.Message }
+$summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $env:ATAP_DATABASE_UNIT_TEST_SUMMARY -Encoding utf8
+'@
+      $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
+      $stdout = "$SummaryPath.stdout.log"
+      $stderr = "$SummaryPath.stderr.log"
+      $priorPath = $env:ATAP_DATABASE_UNIT_TEST_PATH
+      $priorSummary = $env:ATAP_DATABASE_UNIT_TEST_SUMMARY
+      $process = $null
+      try {
+        $env:ATAP_DATABASE_UNIT_TEST_PATH = $suitePath
+        $env:ATAP_DATABASE_UNIT_TEST_SUMMARY = $SummaryPath
+        $pwshPath = (Get-Process -Id $PID).Path
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Running Database Unit suite '$suitePath' in a child pwsh (timeout ${TimeoutSeconds}s)."
+        $process = Start-Process -FilePath $pwshPath -ArgumentList @('-NoLogo', '-NonInteractive', '-EncodedCommand', $encoded) `
+          -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -PassThru
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+          try { $process.Kill($true) } catch { $null = $_ }
+          $reason = "Database Unit test suite exceeded ${TimeoutSeconds}s and was stopped."
+        }
+      }
+      catch { $reason = "Database Unit test suite could not run: $($_.Exception.Message)" }
+      finally {
+        $env:ATAP_DATABASE_UNIT_TEST_PATH = $priorPath
+        $env:ATAP_DATABASE_UNIT_TEST_SUMMARY = $priorSummary
+        if ($null -ne $process) { $process.Dispose() }
+      }
+      if ($null -eq $reason) {
+        if (-not (Test-Path -LiteralPath $SummaryPath -PathType Leaf)) {
+          $reason = 'Database Unit test suite wrote no summary (child process failed before Pester ran).'
+        }
+        else {
+          $summary = Get-Content -LiteralPath $SummaryPath -Raw | ConvertFrom-Json
+          if ($summary.Result -cne 'Passed' -or [int]$summary.Failed -ne 0 -or [int]$summary.FailedBlocks -ne 0 -or @($summary.FailedContainers).Count -ne 0) {
+            $reason = "Database Unit test suite did not pass: Result=$($summary.Result) Passed=$($summary.Passed) Failed=$($summary.Failed) FailedBlocks=$($summary.FailedBlocks) FailedContainers=$(@($summary.FailedContainers).Count)$(if ($summary.Error) { " Error=$($summary.Error)" })."
+          }
+          else {
+            $message = "Database Unit test suite passed: Passed=$($summary.Passed) Skipped=$($summary.Skipped) (mode $mode)."
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message $message
+            if (-not [string]::IsNullOrWhiteSpace($TracePath)) { Add-DatabasePackagePublishTrace -Path $TracePath -Message $message }
+            return [PSCustomObject]@{ Passed = $true; Blocked = $false; Mode = $mode; Reason = $null; SummaryPath = $SummaryPath }
+          }
+        }
+      }
+    }
+
+    if ($BlockOnDatabaseUnitTestFailure) {
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "BLOCKED: $reason"
+      if (-not [string]::IsNullOrWhiteSpace($TracePath)) { Add-DatabasePackagePublishTrace -Path $TracePath -Message "Database Unit test gate BLOCKED the stage: $reason" }
+      throw "Database Unit test gate blocked the stage: $reason Summary: '$SummaryPath'."
+    }
+    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "WARNING (gate G-T is warn-only; stage continues): $reason"
+    if (-not [string]::IsNullOrWhiteSpace($TracePath)) { Add-DatabasePackagePublishTrace -Path $TracePath -Message "WARNING Database Unit test gate (warn-only, G-T open): $reason" }
+    return [PSCustomObject]@{ Passed = $false; Blocked = $false; Mode = $mode; Reason = $reason; SummaryPath = $SummaryPath }
   }
 
   END {
@@ -772,7 +1041,8 @@ function Invoke-DatabasePackageTierApply {
     [Parameter(Mandatory)]
     [ValidateSet('Experimental', 'Development', 'Integration', 'QA', 'Production')]
     [string]$Tier,
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ConnectionStringSecretName
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ConnectionStringSecretName,
+    [ValidateNotNullOrEmpty()][string]$ExpectedDatabaseName
   )
 
   BEGIN {
@@ -793,6 +1063,12 @@ function Invoke-DatabasePackageTierApply {
     $flywayResult = $null
     $expandedPath = $null
 
+    if ($PSBoundParameters.ContainsKey('ExpectedDatabaseName') -and
+        ($ExpectedDatabaseName -cne 'ATAPUtilities' -or $Application -cne $ExpectedDatabaseName -or
+         $DatabasePackageId -cne 'ATAPUtilities.Database')) {
+      throw 'Expected apply catalog does not match the selected package.'
+    }
+
     try {
       $expandedPath = Expand-DatabaseChangePackage -NupkgPath $NupkgPath
       $manifest = Get-DatabasePackageManifest -PackagePath $expandedPath
@@ -802,6 +1078,23 @@ function Invoke-DatabasePackageTierApply {
       # the canonical database application separately; never replace it with
       # package metadata when constructing the Flyway JDBC databaseName.
       $applicationName = $Application
+
+      # A zip cannot hold an empty folder, so a package with no seed files has no db/seeds,
+      # and Invoke-Flyway refuses a missing FlywayDataPath. When the manifest lists no seed
+      # files, stand in an empty db\seeds in this disposable expanded folder; the package
+      # bytes are unchanged. A manifest that lists seeds with db/seeds absent still fails.
+      $packageDataPath = Join-Path $expandedPath 'db\seeds'
+      if (-not (Test-Path -LiteralPath $packageDataPath)) {
+        $manifestSeedEntries = @($manifest.files | Where-Object {
+            $null -ne $_ -and ([string]$_.kind -ceq 'seed' -or ([string]$_.path).Replace('\', '/').StartsWith('db/seeds/', [StringComparison]::OrdinalIgnoreCase))
+          })
+        if ($manifestSeedEntries.Count -ne 0) {
+          throw "Database package is not deployable: manifest lists $($manifestSeedEntries.Count) seed file(s) but '$packageDataPath' is missing."
+        }
+        New-Item -ItemType Directory -Path $packageDataPath -Force | Out-Null
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+          -Message "Package has no seed files; created empty '$packageDataPath' in the disposable expanded folder."
+      }
 
       # Pre-migration snapshot for permanent tiers (rollback point; see
       # Database-Change-Unit-and-Flyway-Promotion.md section 17). Best-effort: a
@@ -828,6 +1121,20 @@ function Invoke-DatabasePackageTierApply {
         }
       }
 
+      # The scheduled backups run as another account, whose access is lost whenever the
+      # Production database is recreated. Restore it before any schema change, so a failure
+      # here leaves the database as it was. This gives that account db_backupoperator only;
+      # the deployment account's own access is still only audited, never granted.
+      if ($Tier -ceq 'Production' -and $applicationName -ceq 'ATAPUtilities' -and
+        $PSCmdlet.ShouldProcess("$applicationName ($Tier)", 'Set-DatabaseBackupPrincipal')) {
+        $backupPrincipal = Set-DatabaseBackupPrincipal `
+          -DBConnectionStringSecretName $ConnectionStringSecretName `
+          -DatabaseName $applicationName `
+          -Confirm:$false
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+          -Message "Backup access for '$applicationName' tier '$Tier': $($backupPrincipal.Status)."
+      }
+
       $flywayParameters = @{
         DatabaseName                 = $applicationName
         Environment                  = $environment
@@ -835,10 +1142,15 @@ function Invoke-DatabasePackageTierApply {
         DBConnectionStringSecretName = $ConnectionStringSecretName
         FlywayBasePath               = $expandedPath
         FlywaySqlMigrationsPath      = (Join-Path $expandedPath 'db\migrations')
-        FlywayDataPath               = (Join-Path $expandedPath 'db\seeds')
+        FlywayDataPath               = $packageDataPath
         FlywayTomlPath               = (Join-Path $expandedPath 'flyway.toml')
         PackageName                  = $DatabasePackageId
         PackageVersion               = $PackageVersion
+      }
+      if ($PSBoundParameters.ContainsKey('ExpectedDatabaseName')) {
+        $flywayParameters.ExpectedDatabaseName = $ExpectedDatabaseName
+        $flywayParameters.FlywayAdditionalArgs = @('-defaultSchema=dbo', '-table=flyway_schema_history')
+        $flywayParameters.FlywaySharedSqlMigrationsPath = ''
       }
 
       if ($PSCmdlet.ShouldProcess("$applicationName ($Tier / $environment)", 'Invoke-Flyway migrate')) {
@@ -903,7 +1215,8 @@ function Invoke-DatabasePackageStageApply {
     [AllowEmptyString()][AllowNull()][string]$NupkgPath = '',
     [AllowEmptyString()][string]$ConnectionStringSecretName = '',
     [switch]$SkipApply,
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$TracePath
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$TracePath,
+    [ValidateNotNullOrEmpty()][string]$ExpectedDatabaseName
   )
 
   BEGIN {
@@ -913,6 +1226,12 @@ function Invoke-DatabasePackageStageApply {
   }
 
   PROCESS {
+    $expectedCatalogParameters = @{}
+    if ($PSBoundParameters.ContainsKey('ExpectedDatabaseName')) {
+      if ($ExpectedDatabaseName -cne 'ATAPUtilities' -or $DatabaseApplication -cne $ExpectedDatabaseName -or
+          $DatabasePackageId -cne 'ATAPUtilities.Database') { throw 'Expected stage catalog does not match the selected package.' }
+      $expectedCatalogParameters.ExpectedDatabaseName = $ExpectedDatabaseName
+    }
     if ([string]::IsNullOrWhiteSpace($ConnectionStringSecretName)) {
       throw "Per-tier apply is required for '$DatabasePackageId' tier '$Tier'; its connection-string secret name is not configured."
     }
@@ -934,6 +1253,7 @@ function Invoke-DatabasePackageStageApply {
 
     Add-DatabasePackagePublishTrace -Path $TracePath -Message "Applying '$DatabasePackageId' '$PackageVersion' to tier '$Tier' database."
     $applyResult = Invoke-DatabasePackageTierApply `
+      @expectedCatalogParameters `
       -NupkgPath $NupkgPath `
       -Application $DatabaseApplication `
       -DatabasePackageId $DatabasePackageId `
@@ -1002,6 +1322,7 @@ function Invoke-DatabasePackageBuildMasterStage {
     [AllowEmptyString()][string]$QADatabaseDBConnectionStringSecretName = '',
     [AllowEmptyString()][string]$ProductionDatabaseDBConnectionStringSecretName = '',
     [switch]$SkipRehearsal,
+    [switch]$BlockOnDatabaseUnitTestFailure,
     [switch]$SkipApply
   )
 
@@ -1042,8 +1363,12 @@ function Invoke-DatabasePackageBuildMasterStage {
 
     # Dot-source the BuildTooling cmdlets the runner depends on. Test runs
     # can stub these by defining functions of the same name in scope first.
-    if (-not (Get-Command -Name Get-DatabasePackageBuildContext -ErrorAction SilentlyContinue)) {
-      . (Resolve-BuildToolingFunctionFile -RelativePath 'public/Get-DatabasePackageBuildContext.ps1')
+    # Get-DatabasePackageBuildContext moved to the DatabasePackaging child module
+    # when BuildTooling was split; resolve it there. Check the Function: drive
+    # rather than Get-Command: Get-Command autoloads an INSTALLED module, which
+    # would let an older installed copy shadow the worktree source this build runs.
+    if (-not (Test-Path -LiteralPath 'Function:\Get-DatabasePackageBuildContext')) {
+      . (Resolve-BuildToolingFunctionFile -ModuleName 'ATAP.Utilities.BuildTooling.DatabasePackaging.PowerShell' -RelativePath 'public/Get-DatabasePackageBuildContext.ps1')
     }
     # Always bind the source-tree ProGet database commands. The parent
     # BuildTooling module may export older copies whose parameter contracts do
@@ -1082,6 +1407,8 @@ function Invoke-DatabasePackageBuildMasterStage {
       'Get-SqlServiceLoginGrantTarget' = 'Get-SqlServiceLoginGrantTarget.ps1'
       'Get-FlywaySchemaVersion'        = 'Get-FlywaySchemaVersion.ps1'
       'New-DatabasePreMigrationSnapshot' = 'New-DatabasePreMigrationSnapshot.ps1'
+      'Set-SqlDatabaseRoleMembership'  = 'Set-SqlDatabaseRoleMembership.ps1'
+      'Set-DatabaseBackupPrincipal'    = 'Set-DatabaseBackupPrincipal.ps1'
       'Invoke-FlywayRehearsal'         = 'Invoke-FlywayRehearsal.ps1'
       'Invoke-Flyway'                  = 'Invoke-Flyway.ps1'
     }
@@ -1095,7 +1422,7 @@ function Invoke-DatabasePackageBuildMasterStage {
       }
     }
 
-    $contextDirectory = Initialize-BuildMasterRunContextDirectory -SourcePath $SourcePath -BuildMasterBuildId $BuildMasterBuildId
+    $contextDirectory = Initialize-BuildMasterRunContextDirectory -SourcePath $SourcePath -BuildMasterBuildId $BuildMasterBuildId -RetentionDays 14
 
     # Resolve database build context (this validates that Database/<App>/version.json exists).
     $contextParameters = @{
@@ -1117,6 +1444,11 @@ function Invoke-DatabasePackageBuildMasterStage {
 
     $databasePackageId = [string]$context.DatabasePackageId
     $databasePackageSourcePath = [string]$context.DatabasePackageSourcePath
+    $fixtureRehearsalParameters = @{}
+    if ($DatabaseApplication -ceq 'ATAPUtilities' -and $databasePackageId -ceq 'ATAPUtilities.Database' -and $DatabaseStream -ceq '') {
+      $fixtureRehearsalParameters = Get-DatabasePackageFixtureRehearsalParameters -SourcePath $SourcePath `
+        -ExpectedPackageName $databasePackageId -ExpectedPackageVersion $context.ResolvedPackageVersion
+    }
     $resolvedVersion = [string]$context.ResolvedPackageVersion
     $prereleaseLabel = [string]$context.PrereleaseLabel
     $effectiveCeilingTier = [string]$context.CeilingTier
@@ -1141,6 +1473,12 @@ function Invoke-DatabasePackageBuildMasterStage {
     }
 
     $existingContext = Read-BuildMasterRunContextJson -ContextDirectory $contextDirectory
+    $expectedCatalogParameters = Get-DatabasePackageExpectedCatalogParameters -DatabaseApplication $DatabaseApplication -DatabasePackageId $databasePackageId -DatabaseStream $DatabaseStream -CapturedContext $existingContext
+    if ($expectedCatalogParameters.ContainsKey('ExpectedDatabaseName') -and $null -ne $existingContext) {
+      $capturedFixtureRehearsalParameters = Get-DatabasePackageFixtureRehearsalParameters -SourcePath $SourcePath `
+        -ExpectedPackageName $databasePackageId -ExpectedPackageVersion $existingContext.ResolvedVersion
+      if ($Stage -ne 'Experimental') { $fixtureRehearsalParameters = $capturedFixtureRehearsalParameters }
+    }
     if ($Stage -ne 'Experimental') {
       if ($null -eq $existingContext -or [string]::IsNullOrWhiteSpace([string]$existingContext.ResolvedVersion)) {
         throw "BuildMaster run context '$contextDirectory' is missing a captured ResolvedVersion for build id '$BuildMasterBuildId'. Run the Experimental stage first or transfer the build-id context folder."
@@ -1310,6 +1648,8 @@ function Invoke-DatabasePackageBuildMasterStage {
         Add-DatabasePackagePublishTrace -Path $tracePath `
           -Message "Rehearsing exact captured package '$capturedNupkgPath' before Experimental apply."
         $rehearsalResult = Invoke-DatabasePackageTierRehearsal `
+          @fixtureRehearsalParameters `
+          @expectedCatalogParameters `
           -NupkgPath $capturedNupkgPath `
           -Application $DatabaseApplication `
           -Tier $Stage `
@@ -1320,6 +1660,7 @@ function Invoke-DatabasePackageBuildMasterStage {
           -Message "Experimental exact-package rehearsal passed (elapsed=$($rehearsalResult.ElapsedSeconds)s); apply may proceed."
 
         Invoke-DatabasePackageStageApply `
+          @expectedCatalogParameters `
           -ContextDirectory $contextDirectory `
           -DatabasePackageId $databasePackageId `
           -DatabaseApplication $DatabaseApplication `
@@ -1335,6 +1676,12 @@ function Invoke-DatabasePackageBuildMasterStage {
           -Message "Applied previously published '$databasePackageId' '$resolvedVersion' to Experimental without rebuilding."
         return
       }
+
+      # Offline Database Unit suite before the first build (plan 7.5). Warn-only unless the operator
+      # passes -BlockOnDatabaseUnitTestFailure (gate G-T). A resumed Experimental run skips it above.
+      $null = Invoke-DatabaseUnitTestGate -SourcePath $SourcePath `
+        -SummaryPath (Join-Path $contextDirectory "$databasePackageId.experimental.unit-tests.json") `
+        -TracePath $tracePath -BlockOnDatabaseUnitTestFailure:$BlockOnDatabaseUnitTestFailure
 
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
         -Message "Database stage 'Experimental' building and publishing '$databasePackageId' from '$databasePackageSourcePath'."
@@ -1403,6 +1750,8 @@ function Invoke-DatabasePackageBuildMasterStage {
       Add-DatabasePackagePublishTrace -Path $tracePath `
         -Message "Rehearsing exact published package '$nupkgPath' before Experimental apply."
       $rehearsalResult = Invoke-DatabasePackageTierRehearsal `
+          @fixtureRehearsalParameters `
+        @expectedCatalogParameters `
         -NupkgPath $nupkgPath `
         -Application $DatabaseApplication `
         -Tier $Stage `
@@ -1417,6 +1766,7 @@ function Invoke-DatabasePackageBuildMasterStage {
       # against the empty Experimental SQL Server instance"). Enforced only
       # when an Experimental connection-string secret name is configured.
       Invoke-DatabasePackageStageApply `
+        @expectedCatalogParameters `
         -ContextDirectory $contextDirectory `
         -DatabasePackageId $databasePackageId `
         -DatabaseApplication $DatabaseApplication `
@@ -1468,6 +1818,8 @@ function Invoke-DatabasePackageBuildMasterStage {
         $rehearsalLogPath = Join-Path -Path $contextDirectory -ChildPath "$databasePackageId.$($Stage.ToLowerInvariant()).rehearsal.json"
         Add-DatabasePackagePublishTrace -Path $tracePath -Message "Rehearsing '$databasePackageId' '$resolvedVersion' before promotion to tier '$Stage'."
         $rehearsalResult = Invoke-DatabasePackageTierRehearsal `
+          @fixtureRehearsalParameters `
+          @expectedCatalogParameters `
           -NupkgPath $stageNupkgPath `
           -Application $DatabaseApplication `
           -Tier $Stage `
@@ -1501,6 +1853,7 @@ function Invoke-DatabasePackageBuildMasterStage {
     # Per-tier apply: the promotion only moved the immutable artifact between
     # feeds. Now migrate the tier's real database from that same artifact.
     Invoke-DatabasePackageStageApply `
+      @expectedCatalogParameters `
       -ContextDirectory $contextDirectory `
       -DatabasePackageId $databasePackageId `
       -DatabaseApplication $DatabaseApplication `
@@ -1546,4 +1899,5 @@ Invoke-DatabasePackageBuildMasterStage `
   -QADatabaseDBConnectionStringSecretName $QADatabaseDBConnectionStringSecretName `
   -ProductionDatabaseDBConnectionStringSecretName $ProductionDatabaseDBConnectionStringSecretName `
   -SkipRehearsal:$SkipRehearsal `
+  -BlockOnDatabaseUnitTestFailure:$BlockOnDatabaseUnitTestFailure `
   -SkipApply:$SkipApply

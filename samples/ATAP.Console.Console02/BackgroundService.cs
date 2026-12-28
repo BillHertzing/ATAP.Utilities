@@ -271,7 +271,6 @@ namespace ATAP.Console.Console02 {
         , persistence: default
         , pickAndSave: default
         , dBConnectionString: AppConfiguration.GetValue<string>(GenerateProgramServiceStringConstants.DBConnectionStringConfigRootKey, GenerateProgramServiceStringConstants.DBConnectionStringDefault)
-        , ormLiteDialectProviderStringDefault: AppConfiguration.GetValue<string>(GenerateProgramServiceStringConstants.OrmLiteDialectProviderConfigRootKey, GenerateProgramServiceStringConstants.OrmLiteDialectProviderDefault)
         , entryPoints: default
       );
       return gInvokeGenerateCodeSignil;

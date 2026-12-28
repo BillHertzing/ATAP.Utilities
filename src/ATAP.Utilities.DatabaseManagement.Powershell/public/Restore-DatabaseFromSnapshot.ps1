@@ -8,7 +8,9 @@ function Restore-DatabaseFromSnapshot {
     Uses dbatools Restore-DbaDatabase to restore the .bak file recorded in a
     pre-migration snapshot evidence file. After the restore completes, queries
     `flyway_schema_history` via Get-FlywaySchemaVersion and verifies the resulting
-    schema version matches the version captured at snapshot time.
+    schema version matches the version captured at snapshot time. A backup keeps
+    its AUTO_CLOSE setting, so the restored database is set to AUTO_CLOSE OFF and
+    read back; Restored is $false when OFF cannot be confirmed.
 
 .PARAMETER BackupPath
     Absolute path to the .bak file to restore. Must exist and end in .bak.
@@ -127,6 +129,22 @@ function Restore-DatabaseFromSnapshot {
       } catch {
         $errors.Add("Restore failed: $($_.Exception.Message)")
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errors[-1] -Tag 'Restore'
+      }
+      if ($restored) {
+        try {
+          $safeIdentifier = $DatabaseName.Replace(']', ']]')
+          $safeLiteral = $DatabaseName.Replace("'", "''")
+          $state = @(Invoke-DbaQuery -SqlInstance $SqlInstance -Database 'master' `
+              -Query "ALTER DATABASE [$safeIdentifier] SET AUTO_CLOSE OFF; SELECT is_auto_close_on FROM sys.databases WHERE name = N'$safeLiteral';" `
+              -EnableException -ErrorAction Stop)
+          if ($state.Count -ne 1 -or [bool]$state[0].is_auto_close_on) {
+            throw "AUTO_CLOSE is not read back as OFF for '$DatabaseName'."
+          }
+        } catch {
+          $errors.Add("AUTO_CLOSE OFF after restore failed: $($_.Exception.Message)")
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message $errors[-1] -Tag 'Restore'
+          $restored = $false
+        }
       }
     } else {
       # WhatIf path — simulate success

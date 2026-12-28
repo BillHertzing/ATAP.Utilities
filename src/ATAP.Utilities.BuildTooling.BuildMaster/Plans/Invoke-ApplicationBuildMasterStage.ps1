@@ -26,6 +26,7 @@ param(
   [string]$ProGetApiKeySecretName,
   [string]$CodeSigningCertificateThumbprint,
   [string]$TimestampServerUri,
+  [string]$SignToolPath,
   [string]$ReleaseNotes,
   [string]$ExpectedTestsPassed,
   [string]$ConversationId,
@@ -58,6 +59,26 @@ function Get-ApplicationBuildSprintNumber {
   $match.Groups['sprint'].Value
 }
 
+function Get-ApplicationBuildSourceEvidencePath {
+  <#
+  .SYNOPSIS
+    Returns the source-owned evidence directory for one application build execution.
+  .DESCRIPTION
+    Derives the sprint from the source worktree name without creating directories.
+    Stage-owned logs remain under the separate BuildTooling EvidenceRoot.
+  #>
+  [CmdletBinding()]
+  [OutputType([string])]
+  param(
+    [Parameter(Mandatory)][string]$SourcePath,
+    [Parameter(Mandatory)][ValidateSet('AceOutpost', 'AceCommander')][string]$ProductId,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\z')][string]$BuildMasterBuildId,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\z')][string]$ExecutionId
+  )
+  $sourceSprint = Get-ApplicationBuildSprintNumber -Path $SourcePath -ParameterName 'SourcePath'
+  Join-Path ([IO.Path]::GetFullPath($SourcePath)) "_generated\Sprint$sourceSprint\ApplicationBuild\$ProductId\$BuildMasterBuildId\$ExecutionId"
+}
+
 function Invoke-ApplicationBuildMasterStage {
   <#
   .SYNOPSIS
@@ -86,6 +107,10 @@ function Invoke-ApplicationBuildMasterStage {
     Git tag that peels exactly to the Ace worktree HEAD, e.g. AceOutpost/v0.1.3+abcdef1.
   .PARAMETER CodeSigningCertificateThumbprint
     Signer leaf from the BuildMaster application variable; refused unless admitted for this host.
+  .PARAMETER SignToolPath
+    signtool.exe named by the BuildMaster application variable SignToolPath. Its version and SHA-256
+    must match an approved pin (Resolve-ApplicationReleaseSignTool); checked before any compile.
+    Signing uses SignTool's RFC 3161 form (/tr ... /td SHA256), never a legacy countersignature.
   .PARAMETER EvidenceRoot
     Stage evidence root under _generated. Empty derives <ATAP.Utilities worktree>\_generated\SprintNNNN\ApplicationBuild\<ProductId>
     from the sprint number in the ATAP.Utilities worktree folder name; a non-sprint checkout must pass it explicitly.
@@ -121,6 +146,7 @@ function Invoke-ApplicationBuildMasterStage {
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ProGetApiKeySecretName,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CodeSigningCertificateThumbprint,
     [AllowEmptyString()][string]$TimestampServerUri = '',
+    [AllowEmptyString()][string]$SignToolPath = '',
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ReleaseNotes,
     [Parameter(Mandatory)][ValidateRange(1, [int]::MaxValue)][int]$ExpectedTestsPassed,
     [Parameter(Mandatory)][ValidatePattern('\A(?-i:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z')][string]$ConversationId,
@@ -151,7 +177,6 @@ function Invoke-ApplicationBuildMasterStage {
     # runner, never from an installed module, so the boundary that ships with the plan is the
     # boundary that runs.
     . (Join-Path $plansRoot 'ApplicationReleaseAuthenticodeSigning.ps1')
-    . (Join-Path $buildToolingRoot 'src\ATAP.Utilities.BuildTooling.ProGet.PowerShell\public\Set-AuthenticodeFileSignature.ps1')
     if (-not (Get-Command -Name Get-SecretATAP -ErrorAction SilentlyContinue)) {
       . (Join-Path $buildToolingRoot 'src\ATAP.Utilities.BuildTooling.Secrets.PowerShell\public\Get-SecretATAP.ps1')
     }
@@ -159,11 +184,105 @@ function Invoke-ApplicationBuildMasterStage {
     $hostName = if ([string]::IsNullOrWhiteSpace($ExpectedHostName)) { $env:COMPUTERNAME } else { $ExpectedHostName }
     if ($hostName -ine $env:COMPUTERNAME) { throw "This stage is bound to host '$hostName' but is running on '$env:COMPUTERNAME'." }
 
-    $contract = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId
+    # Bind the Commander 0.1.37 releases to their exact database routes before effects.
+    $isCommander037Release = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '\+', 2)[0] -cin @('0.1.19', '0.1.20')
+    $isCommander020 = $ProductId -ceq 'AceCommander' -and $ReleaseVersion -ceq '0.1.20'
+    $isDatabase037 = $DatabasePackagePinnedVersion -ceq '0.1.37'
+    if ($isCommander037Release -or $isDatabase037) {
+      if ($ProductId -cne 'AceCommander' -or $ReleaseVersion -cnotin @('0.1.19', '0.1.20') -or -not $isDatabase037) {
+        throw 'Database 0.1.37 requires exact AceCommander release 0.1.19 or 0.1.20, and those releases require that pin.'
+      }
+      if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
+        throw 'AceCommander database 0.1.37 permits only the Experimental Build route.'
+      }
+      $requiredCeiling = if ($isCommander020) { 'database-production' } else { 'database-experimental' }
+      if ($DatabasePackageId -cne 'ATAPUtilities.Database' -or
+          $DatabasePackageCompatibleVersionRange -cne '[0.1.37]' -or
+          $DatabasePackageLifecycleCeiling -cne $requiredCeiling) {
+        $tier = if ($isCommander020) { 'Production' } else { 'Experimental' }
+        throw "AceCommander $ReleaseVersion requires the exact $tier database 0.1.37 reference."
+      }
+    }
+    # AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 and 0.1.28 pair with database 0.1.43 (deployed to Experimental, Development, Integration and QA).
+    $isCommander043Release = $ProductId -ceq 'AceCommander' -and $ReleaseVersion -cin @('0.1.23', '0.1.24', '0.1.25', '0.1.26', '0.1.27', '0.1.28')
+    $isCommander043ReleaseBase = $ProductId -ceq 'AceCommander' -and ($ReleaseVersion -split '[+-]', 2)[0] -cin @('0.1.23', '0.1.24', '0.1.25', '0.1.26', '0.1.27', '0.1.28')
+    $isDatabase043 = [string]::Equals($DatabasePackagePinnedVersion, '0.1.43', [StringComparison]::Ordinal)
+    if ($isCommander043ReleaseBase -or $isDatabase043) {
+      if (-not ($isCommander043Release -and $isDatabase043)) {
+        throw 'AceCommander 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27 or 0.1.28 and database 0.1.43 must be selected together at exact versions.'
+      }
+      if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
+        throw 'AceCommander database 0.1.43 permits only the Experimental Build route.'
+      }
+      if ($DatabasePackageId -cne 'ATAPUtilities.Database' -or
+          $DatabasePackageCompatibleVersionRange -cne '[0.1.43]' -or
+          $DatabasePackageLifecycleCeiling -cne 'database-production') {
+        throw "AceCommander $ReleaseVersion requires the exact Production database 0.1.43 reference."
+      }
+    }
+    # V00052 remains pinned for 0.1.29 through 0.1.35. V00053 requires 0.1.36 and V00054 requires 0.1.37. V00055 requires 0.1.38 and V00057 requires 0.1.39. V00060 requires 0.1.40.
+    $commanderDatabaseVersions = @('0.1.29', '0.1.30', '0.1.31', '0.1.32', '0.1.33', '0.1.34', '0.1.35', '0.1.36', '0.1.37', '0.1.38', '0.1.39', '0.1.40')
+    $releaseBase = ($ReleaseVersion -split '[+-]', 2)[0]
+    $isCommanderProductionDatabase = $ProductId -ceq 'AceCommander' -and $releaseBase -cin $commanderDatabaseVersions
+    if ($isCommanderProductionDatabase -or $DatabasePackagePinnedVersion -cin @('0.1.44', '0.1.45', '0.1.46', '0.1.47', '0.1.49', '0.1.50')) {
+      $expectedDatabaseVersion = if ($releaseBase -ceq '0.1.40') { '0.1.50' } elseif ($releaseBase -ceq '0.1.39') { '0.1.49' } elseif ($releaseBase -ceq '0.1.38') { '0.1.47' } elseif ($releaseBase -ceq '0.1.37') { '0.1.46' } elseif ($releaseBase -ceq '0.1.36') { '0.1.45' } else { '0.1.44' }
+      if (-not $isCommanderProductionDatabase -or $ReleaseVersion -cne $releaseBase -or
+          $DatabasePackagePinnedVersion -cne $expectedDatabaseVersion) {
+        throw 'AceCommander 0.1.29 through 0.1.35 require database 0.1.44. AceCommander 0.1.36 requires database 0.1.45. AceCommander 0.1.37 requires database 0.1.46. AceCommander 0.1.38 requires database 0.1.47. AceCommander 0.1.39 requires database 0.1.49. AceCommander 0.1.40 requires database 0.1.50. Select exact versions.'
+      }
+      if ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental') {
+        throw "AceCommander database $expectedDatabaseVersion permits only the Experimental Build route."
+      }
+      if ($DatabasePackageId -cne 'ATAPUtilities.Database' -or
+          $DatabasePackageCompatibleVersionRange -cne "[$expectedDatabaseVersion]" -or
+          $DatabasePackageLifecycleCeiling -cne 'database-production') {
+        throw "AceCommander $ReleaseVersion requires the exact Production database $expectedDatabaseVersion reference."
+      }
+    }
+    if ($ProductId -ceq 'AceCommander') {
+      $isCommander015 = $ReleaseVersion -ceq '0.1.15'
+      $isDatabase027 = $DatabasePackagePinnedVersion -ceq '0.1.27'
+      if ($isCommander015 -ne $isDatabase027) {
+        throw 'AceCommander 0.1.15 and database 0.1.27 must be selected together.'
+      }
+      if ($isDatabase027 -and ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.27 permits only the Experimental Build route.'
+      }
+      $isCommander028Release = $ReleaseVersion -cin @('0.1.16', '0.1.17')
+      $isDatabase028 = $DatabasePackagePinnedVersion -ceq '0.1.28'
+      if ($isCommander028Release -ne $isDatabase028) {
+        throw 'AceCommander 0.1.16 or 0.1.17 and database 0.1.28 must be selected together.'
+      }
+      if ($isDatabase028 -and ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.28 permits only the Experimental Build route.'
+      }
+      $isCommander018 = $ReleaseVersion -ceq '0.1.18'
+      $isDatabase036 = $DatabasePackagePinnedVersion -ceq '0.1.36'
+      if ($isCommander018 -ne $isDatabase036) {
+        throw 'AceCommander 0.1.18 and database 0.1.36 must be selected together.'
+      }
+      if ($isDatabase036 -and ($Stage -cne 'Build' -or $ExperimentalFeed -cne 'releasebundle-experimental')) {
+        throw 'AceCommander database 0.1.36 permits only the Experimental Build route.'
+      }
+    } elseif ($DatabasePackagePinnedVersion -ceq '0.1.28') {
+      throw 'Database 0.1.28 permits only the AceCommander 0.1.16 and 0.1.17 Experimental Build routes.'
+    } elseif ($DatabasePackagePinnedVersion -ceq '0.1.36') {
+      throw 'Database 0.1.36 permits only the AceCommander 0.1.18 Experimental Build route.'
+    }
+
+    $contract = Get-ApplicationReleaseAuthenticodeContract -ProductId $ProductId -ReleaseVersion $ReleaseVersion
     # Repository-owned bundle entry points may require database release evidence that is not
     # part of the product-neutral BuildToolingFunction contract. Validate it before any
     # publish, compile, or signing work, then forward it only to the repository script.
-    if ($contract.BundleEntryPointKind -eq 'RepositoryScript') {
+    # Ace Outpost 0.1.31 and later take no such evidence (Core uses its SQLite host file); a supplied
+    # value is refused rather than silently ignored.
+    $sqlEvidenceRetired = $ProductId -ceq 'AceOutpost' -and
+      (Test-ApplicationReleaseAceOutpostSqlEvidenceRetirement -ReleaseVersion $ReleaseVersion)
+    if ($contract.BundleEntryPointKind -eq 'RepositoryScript' -and $sqlEvidenceRetired) {
+      if (-not [string]::IsNullOrWhiteSpace($DatabaseEvidencePath) -or -not [string]::IsNullOrWhiteSpace($DatabaseEvidenceSha256)) {
+        throw "AceOutpost $ReleaseVersion takes no Production ATAPUtilities database evidence (retired from 0.1.31: Core uses its SQLite host file). Leave DatabaseEvidencePath and DatabaseEvidenceSha256 empty."
+      }
+    } elseif ($contract.BundleEntryPointKind -eq 'RepositoryScript') {
       if ([string]::IsNullOrWhiteSpace($DatabaseEvidencePath)) {
         throw "DatabaseEvidencePath is required for product '$ProductId'."
       }
@@ -181,11 +300,16 @@ function Invoke-ApplicationBuildMasterStage {
         throw "Database evidence SHA-256 '$actualDatabaseEvidenceSha256' does not match DatabaseEvidenceSha256 '$DatabaseEvidenceSha256'."
       }
     }
-    $signer = Test-ApplicationReleaseSignerAdmitted -HostName $hostName -Thumbprint $CodeSigningCertificateThumbprint
+    # The signer must be the owner's leaf for THIS product (AceCommander: Consulting; AceOutpost: Foundation from 0.1.33).
+    $signer = Test-ApplicationReleaseSignerAdmitted -HostName $hostName -Thumbprint $CodeSigningCertificateThumbprint -ProductId $ProductId
     $tsa = if ([string]::IsNullOrWhiteSpace($TimestampServerUri)) { Get-ApplicationReleaseTimestampServerUri } else { [uri]$TimestampServerUri }
     if ($tsa.AbsoluteUri -cne (Get-ApplicationReleaseTimestampServerUri).AbsoluteUri) {
       throw "Timestamp authority '$($tsa.AbsoluteUri)' is not the pinned authority '$((Get-ApplicationReleaseTimestampServerUri).AbsoluteUri)'."
     }
+    # Core 0.1.32: sign with the approved SignTool and an RFC 3161 timestamp. The PowerShell signing
+    # cmdlet writes a legacy countersignature, which the Installer refuses. Checked here, before any compile.
+    if ([string]::IsNullOrWhiteSpace($SignToolPath)) { throw 'SignToolPath is required: the approved signtool.exe that applies the RFC 3161 timestamp.' }
+    $signTool = Resolve-ApplicationReleaseSignTool -SignToolPath $SignToolPath
 
     # Task 16.78: no sprint literals. Defaults derive from the sprint worktree folder names
     # (<Repo>-wt-<n>-Sprint-<NNNN>-...); any other checkout must pass the value explicitly.
@@ -241,6 +365,12 @@ function Invoke-ApplicationBuildMasterStage {
     if ($LASTEXITCODE -ne 0 -or $tagCommit -ine $head) { throw "SourceTag '$SourceTag' does not peel to HEAD '$head' of '$SourcePath'." }
     $sourceCommit = $head.ToLowerInvariant()
 
+    # Publish/bundle reports belong to the source repository, independently of payload
+    # artifacts and the BuildTooling-owned stage logs/inventory/context.
+    $sourceEvidence = Get-ApplicationBuildSourceEvidencePath -SourcePath $SourcePath -ProductId $ProductId `
+      -BuildMasterBuildId $BuildMasterBuildId -ExecutionId $ExecutionId
+    $publishEvidence = Join-Path $sourceEvidence 'publish'
+
     # 2. Deterministic publish, as a child process so the publisher's own guards apply unchanged.
     $publishRecord = Join-Path $SourcePath $contract.ProductRecordPath
     $publishScript = Join-Path $SourcePath $contract.PublishEntryPoint
@@ -248,7 +378,8 @@ function Invoke-ApplicationBuildMasterStage {
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Publishing '$ProductId' from '$SourcePath' (execution '$publishExecutionId')."
     $publish = Invoke-ApplicationStageProcess -FilePath 'pwsh' -WorkingDirectory $SourcePath -ArgumentList @(
       '-NoLogo', '-NonInteractive', '-File', $publishScript,
-      '-ProductRecord', $publishRecord, '-ExecutionId', $publishExecutionId, '-ArtifactsRoot', $ArtifactsRoot, '-WorktreeId', $WorktreeId)
+      '-ProductRecord', $publishRecord, '-ExecutionId', $publishExecutionId, '-ArtifactsRoot', $ArtifactsRoot, '-WorktreeId', $WorktreeId,
+      '-EvidencePath', $publishEvidence)
     Set-Content -LiteralPath (Join-Path $buildEvidence 'publish.stdout.txt') -Value $publish.StdOut
     Set-Content -LiteralPath (Join-Path $buildEvidence 'publish.stderr.txt') -Value $publish.StdErr
     if ($publish.ExitCode -ne 0) { throw "Deterministic publish failed (exit $($publish.ExitCode)): $($publish.StdErr)" }
@@ -257,32 +388,228 @@ function Invoke-ApplicationBuildMasterStage {
     $publishRoot = [string]$publishResult.publishPath
     $provenancePath = [string]$publishResult.provenancePath
 
-    # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
-    $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
-    if (Test-Path -LiteralPath $signedRoot) { Remove-Item -LiteralPath $signedRoot -Recurse -Force }
-    [IO.Directory]::CreateDirectory($signedRoot) | Out-Null
-    Copy-Item -Path (Join-Path $publishRoot '*') -Destination $signedRoot -Recurse -Force
-    $toSign = Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot
-    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($toSign.Count) owned files as '$signer' ($env:USERNAME)."
-    $signing = Set-AuthenticodeFileSignature -FilePath @($toSign.Path) -CertificateThumbprint $signer -TimestampServerUri $tsa -ExpectedSignerThumbprint $signer -Confirm:$false
-    if ($signing.SignedCount -ne $toSign.Count) { throw "Signed $($signing.SignedCount) of $($toSign.Count) allowlisted files." }
-    # Independent re-verification of every file in the signed tree that we own.
-    foreach ($f in $toSign) {
-      $v = Get-AuthenticodeSignature -FilePath $f.Path
-      if ($v.Status -ne 'Valid' -or $v.SignerCertificate.Thumbprint -cne $signer -or $null -eq $v.TimeStamperCertificate) { throw "Post-sign check failed for '$($f.Name)'." }
+    $verifyDatabaseBeforeSigning = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -cin @('0.1.28', '0.1.36', '0.1.37', '0.1.43', '0.1.44', '0.1.45', '0.1.46', '0.1.47', '0.1.49', '0.1.50')
+    $signRelease = {
+      # 3. Sign exactly the allowlisted owned files, on a copy, as the running identity.
+      $signedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "signed\$ProductId"
+      if (Test-Path -LiteralPath $signedRoot) { Remove-Item -LiteralPath $signedRoot -Recurse -Force }
+      [IO.Directory]::CreateDirectory($signedRoot) | Out-Null
+      Copy-Item -Path (Join-Path $publishRoot '*') -Destination $signedRoot -Recurse -Force
+      $toSign = @(Get-ApplicationReleaseSignedFileContract -ProductId $ProductId -PublishRoot $signedRoot -ReleaseVersion $ReleaseVersion)
+      # TC-2: a sign-once copy target (Ace Outpost 0.1.37 tray/ contracts) is never signed itself. Its unsigned bytes
+      # must equal its source's before signing; afterwards it receives the source's signed bytes, verified.
+      $signOnce = @(Assert-ApplicationReleaseSignOnceInput -File $toSign)
+      $signOperations = @($toSign | Where-Object { -not $_.CopyOf })
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Signing $($signOperations.Count) owned files and copying $($signOnce.Count) signed copies as '$signer' ($env:USERNAME)."
+      $signing = Invoke-ApplicationReleaseSignTool -SignTool $signTool -Thumbprint $signer -FilePath @($signOperations.Path)
+      if ($signing.SignedCount -ne $signOperations.Count) { throw "Signed $($signing.SignedCount) of $($signOperations.Count) allowlisted files." }
+      $copied = @(foreach ($target in @($toSign | Where-Object { $_.CopyOf })) {
+          $source = @($signOperations | Where-Object { $_.Name -ceq $target.CopyOf })[0]
+          Copy-ApplicationReleaseSignedFile -SourcePath $source.Path -TargetPath $target.Path -ExpectedSignerThumbprint $signer
+        })
+      if ($copied.Count -ne $signOnce.Count) { throw "Copied $($copied.Count) of $($signOnce.Count) sign-once files." }
+      $signedFiles = @($signing.Files) + @($copied)
+      # Match by full path: two owned files may share a leaf name (Ace Outpost 0.1.37 tray/ keeps its own contracts copy).
+      $signedPaths = @($signedFiles | ForEach-Object { $_.Path })
+      $toSignPaths = @($toSign | ForEach-Object { [IO.Path]::GetFullPath($_.Path) })
+      if ($signedPaths.Count -ne $toSign.Count -or @($signedPaths | Sort-Object -Unique).Count -ne $toSign.Count -or
+          @($toSignPaths | Where-Object { $signedPaths -cnotcontains $_ }).Count) {
+        throw 'The signing receipt does not match the exact owned binary set.'
+      }
+      # Independent re-verification of every file in the signed tree that we own.
+      # Every owned file must carry exactly one RFC 3161 token and no legacy countersignature.
+      foreach ($f in $toSign) { $null = Assert-ApplicationReleaseSignedFile -Path $f.Path -ExpectedSignerThumbprint $signer }
+      $inventory = @(Get-ChildItem -LiteralPath $signedRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+        [ordered]@{ path = [IO.Path]::GetRelativePath($signedRoot, $_.FullName).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+      })
+      $inventoryPath = Join-Path $buildEvidence 'signed-publish-inventory.json'
+      $inventorySha = Write-StageJson -Path $inventoryPath -Object ([ordered]@{ schemaVersion = '1.0'; releaseVersion = $ReleaseVersion; files = $inventory; taskId = '15.196.q'; buildId = $BuildMasterBuildId })
+      $signaturesPath = Join-Path $buildEvidence 'signatures.json'
+      $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
+        schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
+        files = @($signedFiles | ForEach-Object { [ordered]@{ name = $_.Name; path = [IO.Path]::GetRelativePath($signedRoot, $_.Path).Replace('\', '/'); sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true; timestampForm = 'RFC3161'; timestampGenTimeUtc = $_.TimestampGenTimeUtc.ToString('o')
+              copiedFrom = $(if ($_.PSObject.Properties['CopiedFrom']) { [IO.Path]::GetRelativePath($signedRoot, $_.CopiedFrom).Replace('\', '/') } else { $null }) } })
+        signingOperations = $signing.SignedCount; signOnceCopies = @($signOnce | ForEach-Object { [ordered]@{ target = $_.Target; source = $_.Source; bytes = $_.Bytes; unsignedSha256 = $_.UnsignedSha256.ToLowerInvariant() } })
+        signTool = [ordered]@{ path = $signTool.Path; version = $signTool.Version; sha256 = $signTool.Sha256 }
+      })
     }
-    $inventory = @(Get-ChildItem -LiteralPath $signedRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
-      [ordered]@{ path = [IO.Path]::GetRelativePath($signedRoot, $_.FullName).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
-    })
-    $inventoryPath = Join-Path $buildEvidence 'signed-publish-inventory.json'
-    $inventorySha = Write-StageJson -Path $inventoryPath -Object ([ordered]@{ schemaVersion = '1.0'; releaseVersion = $ReleaseVersion; files = $inventory; taskId = '15.196.q'; buildId = $BuildMasterBuildId })
-    $signaturesPath = Join-Path $buildEvidence 'signatures.json'
-    $null = Write-StageJson -Path $signaturesPath -Object ([ordered]@{
-      schemaVersion = '1.0'; signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; timestampAuthority = $tsa.AbsoluteUri; taskId = '15.196.q'; buildId = $BuildMasterBuildId
-      files = @($signing.Files | ForEach-Object { [ordered]@{ name = $_.Name; sha256 = $_.Sha256.ToLowerInvariant(); signerThumbprint = $_.SignerThumbprint; timestamperThumbprint = $_.TimestampThumbprint; timestamped = $true } })
-    })
+    if (-not $verifyDatabaseBeforeSigning) { . $signRelease }
 
-    # 4. Bundle through the product's own entry point.
+    # 4. Bind the admitted database bytes BEFORE any bundler/archive/upload boundary.
+    $databaseAdmission = Get-ApplicationReleaseDatabaseAdmission -ProductId $ProductId -DatabasePackagePinnedVersion $DatabasePackagePinnedVersion -ReleaseVersion $ReleaseVersion
+    $isCommanderDatabase043 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.43'
+    $isCommanderDatabase044 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.44'
+    $isCommanderDatabase045 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.45'
+    $isCommanderDatabase046 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.46'
+    $isCommanderDatabase047 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.47'
+    $isCommanderDatabase049 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.49'
+    $isCommanderDatabase050 = $ProductId -ceq 'AceCommander' -and $DatabasePackagePinnedVersion -ceq '0.1.50'
+    if ($DatabasePackageId -cne $databaseAdmission.Id -or $DatabasePackagePinnedVersion -cne $databaseAdmission.PinnedVersion -or
+        ($databaseAdmission.CompatibleVersionRange -and $DatabasePackageCompatibleVersionRange -cne $databaseAdmission.CompatibleVersionRange) -or
+        ($databaseAdmission.LifecycleCeiling -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.LifecycleCeiling) -or
+        (-not ($isCommander020 -or $isCommanderDatabase043 -or $isCommanderDatabase044 -or $isCommanderDatabase045 -or $isCommanderDatabase046 -or $isCommanderDatabase047 -or $isCommanderDatabase049 -or $isCommanderDatabase050) -and $DatabasePackageLifecycleCeiling -cne $databaseAdmission.Feed)) {
+      throw 'Database reference is outside the admitted application release pin.'
+    }
+    $applicationCeiling = 'Production'
+    if ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.27') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.27]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine '104BA39E6ACF4546A9E1575BF69EB6614AD86E251EF95DFE710016D9869BE7DB') {
+        throw 'AceCommander 0.1.15 requires the exact source-adopted Experimental 0.1.27 database admission.'
+      }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.28') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.28]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine 'BBD286110090E3AF3F5475C8B60644ABB8F1A438EE12C00BE5480968910B8292') {
+        throw 'AceCommander 0.1.16 and 0.1.17 require the exact source-adopted Experimental 0.1.28 database admission.'
+      }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.36') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.36]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine 'CA2AAE9F2391C3D30A12F251FD0022FA3CC14B06D742111269B3E9E68775BF6B') {
+        throw 'AceCommander 0.1.18 requires the exact source-adopted Experimental 0.1.36 database admission.'
+      }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.37') {
+      $requiredFeed = if ($isCommander020) { 'database-stable' } else { 'database-experimental' }
+      $requiredCeiling = if ($isCommander020) { 'database-production' } else { 'database-experimental' }
+      $applicationCeiling = if ($isCommander020) { 'Production' } else { 'Experimental' }
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.37]' -or
+          $databaseAdmission.LifecycleCeiling -cne $requiredCeiling -or $databaseAdmission.Feed -cne $requiredFeed -or
+          $databaseAdmission.NupkgSha256 -ine '844355FA8A75FC515FBDF040365DD79A0F3D16F8E2BDD766B135717F049B0C36') {
+        throw "AceCommander $ReleaseVersion requires the exact source-adopted $applicationCeiling 0.1.37 database admission."
+      }
+    } elseif ($isCommanderDatabase043) {
+      # 0.1.43 is not on database-stable yet, so the build retrieves it from its Experimental origin feed.
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.43' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.43]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine 'E51B80DA3F003BBC5DF1865EA7F0994C9410616BD165B379DDE3E74107CAC0C2') {
+        throw "AceCommander $ReleaseVersion requires the exact source-adopted Production database 0.1.43 admission."
+      }
+    } elseif ($isCommanderDatabase044) {
+      # 0.1.44 is not on database-stable, so the build retrieves it from its Experimental origin feed.
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.44' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.44]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine 'DEEE8CC9A9441F5BC1E44677D73B48DFE8F5BB354545821E4DB8C1CA062B6C24') {
+        throw "AceCommander $ReleaseVersion requires the exact source-adopted Production database 0.1.44 admission."
+      }
+    } elseif ($isCommanderDatabase045) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.45' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.45]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.36 requires the exact source-adopted Production database 0.1.45 admission.'
+      }
+    } elseif ($isCommanderDatabase046) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.46' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.46]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.37 requires the exact source-adopted Production database 0.1.46 admission.'
+      }
+    } elseif ($isCommanderDatabase047) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.47' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.47]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.38 requires the exact source-adopted Production database 0.1.47 admission.'
+      }
+    } elseif ($isCommanderDatabase050) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.50' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.50]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.40 requires the exact source-adopted Production database 0.1.50 admission.'
+      }
+    } elseif ($isCommanderDatabase049) {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          $databaseAdmission.PinnedVersion -cne '0.1.49' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.49]' -or
+          $databaseAdmission.LifecycleCeiling -cne 'database-production' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          [string]$databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'AceCommander 0.1.39 requires the exact source-adopted Production database 0.1.49 admission.'
+      }
+    } elseif ($ProductId -ceq 'AceCommander' -and $databaseAdmission.PinnedVersion -ceq '0.1.19-Sprint.1') {
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or $databaseAdmission.PinnedVersion -cne '0.1.19-Sprint.1' -or
+          $databaseAdmission.CompatibleVersionRange -cne '[0.1.19-Sprint.1]' -or $databaseAdmission.LifecycleCeiling -cne 'database-experimental' -or
+          $databaseAdmission.Feed -cne 'database-experimental' -or
+          $databaseAdmission.NupkgSha256 -ine 'BA6ACB51DA41103D52A99C676096E9F1A35BBD1C9A4016F99633D96CE7828A2D') { throw 'AceCommander requires the exact source-adopted Experimental database admission.' }
+      $applicationCeiling = 'Experimental'
+    } elseif ($ProductId -ceq 'AceCommander') {
+      $lfCandidateAdmission = [string]::Equals($databaseAdmission.PinnedVersion, '0.1.21', [StringComparison]::Ordinal)
+      $requiredDatabaseVersion = if ($lfCandidateAdmission) { '0.1.21' } else { '0.1.20' }
+      $requiredDatabaseRange = if ($lfCandidateAdmission) { '[0.1.21]' } else { '[0.1.20]' }
+      $requiredDatabaseHash = if ($lfCandidateAdmission) { 'PENDING_VERIFIED_0_1_21_DATABASE_STABLE_SHA256' } else { '33850F533FA266705EC017778BD45A35E9067CC57860E798139992C3C674CFF7' }
+      if ($databaseAdmission.Id -cne 'ATAPUtilities.Database' -or
+          -not [string]::Equals($databaseAdmission.PinnedVersion, $requiredDatabaseVersion, [StringComparison]::Ordinal) -or
+          $databaseAdmission.CompatibleVersionRange -cne $requiredDatabaseRange -or $databaseAdmission.LifecycleCeiling -cne 'database-stable' -or
+          $databaseAdmission.Feed -cne 'database-stable' -or
+          $databaseAdmission.NupkgSha256 -ine $requiredDatabaseHash) {
+        throw 'AceCommander requires the exact source-adopted Production database admission.'
+      }
+    }
+    if ($databaseAdmission.NupkgSha256 -and $databaseAdmission.NupkgSha256 -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Invalid admitted database package hash.' }
+    $baseUrl = $ProGetUrl.TrimEnd('/')
+    $databasePackageLower = $DatabasePackageId.ToLowerInvariant()
+    $databaseFeed = [string]$databaseAdmission.Feed
+    $databasePackageUrl = "$baseUrl/nuget/$databaseFeed/v3/flatcontainer/$databasePackageLower/$DatabasePackagePinnedVersion/$databasePackageLower.$DatabasePackagePinnedVersion.nupkg"
+    $databasePackagePath = Join-Path $buildEvidence 'database-reference.nupkg'
+    $apiKey = [string](Get-SecretATAP -SecretName $ProGetApiKeySecretName -SecretStoreType BitwardenSecretsManager -ErrorAction Stop)
+    try {
+      $headers = @{ 'X-ApiKey' = $apiKey }
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Calling $databasePackageUrl" -Tag 'RestCall'
+      Invoke-WebRequest -Uri $databasePackageUrl -Headers $headers -OutFile $databasePackagePath -MaximumRedirection 0 -ErrorAction Stop | Out-Null
+      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Successfully returned from $databasePackageUrl" -Tag 'RestCall'
+    } finally { $apiKey = $null; $headers = $null }
+    $databasePackageSha = (Get-FileHash -LiteralPath $databasePackagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($databasePackageSha -notmatch '\A[0-9a-f]{64}\z' -or
+        ($databaseAdmission.NupkgSha256 -and $databasePackageSha -ine $databaseAdmission.NupkgSha256)) { throw 'Database package hash disagrees with the admitted pin.' }
+    $databaseArchive = [IO.Compression.ZipFile]::OpenRead($databasePackagePath)
+    try {
+      $specs = @($databaseArchive.Entries | Where-Object { $_.FullName -match '\A[^/\\]+\.nuspec\z' })
+      if ($specs.Count -ne 1) { throw 'Database package requires exactly one root nuspec.' }
+      $specStream = $specs[0].Open()
+      try {
+        $xmlSettings = [Xml.XmlReaderSettings]::new(); $xmlSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit; $xmlSettings.XmlResolver = $null
+        $specReader = [Xml.XmlReader]::Create($specStream, $xmlSettings)
+        try {
+          $spec = [Xml.XmlDocument]::new(); $spec.XmlResolver = $null; $spec.Load($specReader)
+          $metadata = @($spec.SelectNodes('/*[local-name()="package"]/*[local-name()="metadata"]'))
+          if ($metadata.Count -ne 1) { throw 'Invalid database package metadata.' }
+          $ids = @($metadata[0].SelectNodes('*[local-name()="id"]')); $versions = @($metadata[0].SelectNodes('*[local-name()="version"]'))
+          if ($ids.Count -ne 1 -or $versions.Count -ne 1 -or $ids[0].InnerText -cne $databaseAdmission.Id -or
+              $versions[0].InnerText -cne $databaseAdmission.PinnedVersion) { throw 'Database package identity/version disagrees with the admitted pin.' }
+        } finally { $specReader.Dispose() }
+      } finally { $specStream.Dispose() }
+    } finally { $databaseArchive.Dispose() }
+
+    # 4b. Bundle through the product's own entry point using only the closed manifest reference.
+    # Enrollment release requires the immutable database bytes before the signing effect.
+    if ($verifyDatabaseBeforeSigning) { . $signRelease }
     $outputRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $publishRoot)) "bundles\$ProductId"
     $databaseReference = @{ id = $DatabasePackageId; pinnedVersion = $DatabasePackagePinnedVersion; compatibleVersionRange = $DatabasePackageCompatibleVersionRange; lifecycleCeiling = $DatabasePackageLifecycleCeiling }
     $bundleParameters = @{
@@ -292,11 +619,17 @@ function Invoke-ApplicationBuildMasterStage {
       SignedInventoryPath = $inventoryPath; SignedInventorySha256 = $inventorySha
       ApplicationProvenancePath = $provenancePath
     }
+    if ($ProductId -ceq 'AceCommander') { $bundleParameters.CeilingTier = $applicationCeiling }
     switch ($contract.BundleEntryPointKind) {
       'RepositoryScript' {
         . (Join-Path $SourcePath $contract.BundleEntryPoint)
-        $bundleParameters.DatabaseEvidencePath = $DatabaseEvidencePath
-        $bundleParameters.DatabaseEvidenceSha256 = $DatabaseEvidenceSha256
+        if ($ProductId -eq 'AceOutpost') {
+          $bundleParameters.EvidencePath = Join-Path $sourceEvidence 'bundle'
+        }
+        if (-not $sqlEvidenceRetired) {
+          $bundleParameters.DatabaseEvidencePath = $DatabaseEvidencePath
+          $bundleParameters.DatabaseEvidenceSha256 = $DatabaseEvidenceSha256
+        }
         $bundleParameters.ApplicationProvenanceSha256 = (Get-FileHash -LiteralPath $provenancePath -Algorithm SHA256).Hash
         $bundleParameters.BuildUtc = [DateTime]::UtcNow.ToString('o')
         $bundleParameters.ExpectedSignerThumbprint = $signer
@@ -355,17 +688,6 @@ function Invoke-ApplicationBuildMasterStage {
         if ((Get-FileHash -LiteralPath $verifyPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $bundleSha) { throw 'Bytes downloaded from the feed do not equal the uploaded bundle.' }
         Remove-Item -LiteralPath $verifyPath -Force
       }
-      # Task 16.78: bind the referenced database package bytes into the context. The release
-      # stage re-downloads them at every tier and requires the same hash; the approval
-      # boundary may additionally pin it (AceCommander 0.1.6).
-      $databasePackageLower = $DatabasePackageId.ToLowerInvariant()
-      $databasePackageUrl = "$baseUrl/nuget/$DatabasePackageLifecycleCeiling/v3/flatcontainer/$databasePackageLower/$DatabasePackagePinnedVersion/$databasePackageLower.$DatabasePackagePinnedVersion.nupkg"
-      $databasePackagePath = Join-Path $buildEvidence 'database-reference.nupkg'
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Calling $databasePackageUrl" -Tag 'RestCall'
-      Invoke-WebRequest -Uri $databasePackageUrl -Headers $headers -OutFile $databasePackagePath -MaximumRedirection 0 -ErrorAction Stop | Out-Null
-      Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Successfully returned from $databasePackageUrl" -Tag 'RestCall'
-      $databaseReference.nupkgSha256 = (Get-FileHash -LiteralPath $databasePackagePath -Algorithm SHA256).Hash.ToLowerInvariant()
-      $databaseReference.feed = $DatabasePackageLifecycleCeiling
     } finally { $apiKey = $null; $headers = $null }
 
     # Task 16.78: the release stage verifies every tier with a hash-bound bundle verifier and
@@ -396,6 +718,9 @@ function Invoke-ApplicationBuildMasterStage {
     }
 
     # 6. Nonsecret release context + stage evidence for the promotion adapter.
+    $contextDatabaseReference = $databaseReference.Clone()
+    $contextDatabaseReference.nupkgSha256 = $databasePackageSha
+    $contextDatabaseReference.feed = $databaseFeed
     $context = [ordered]@{
       schemaVersion = '1.0'; productId = $ProductId; version = $ReleaseVersion; artifactKind = $contract.ArtifactKind
       sourceCommit = $sourceCommit; sourceTag = $SourceTag; branch = $Branch
@@ -403,7 +728,7 @@ function Invoke-ApplicationBuildMasterStage {
       signerThumbprint = $signer; signedBy = "$env:USERDOMAIN\$env:USERNAME"; signedFiles = @($toSign.Name); timestampAuthority = $tsa.AbsoluteUri
       signedInventoryPath = $inventoryPath; signedInventorySha256 = $inventorySha.ToLowerInvariant()
       proGetBaseUrl = $baseUrl; experimentalFeed = $ExperimentalFeed; feedVersion = $feedVersion; feedState = $feedState
-      databasePackageReference = $databaseReference; ceilingTier = 'Production'
+      databasePackageReference = $contextDatabaseReference; ceilingTier = $applicationCeiling
       installerRelativePath = $contract.InstallerRelativePath; evidenceRoot = $EvidenceRoot
       tooling = $tooling; bundleVerifier = $bundleVerifier; manifestSchema = $manifestSchema; worktreeId = $WorktreeId
       buildMaster = @{ applicationName = $ApplicationName; buildId = $BuildMasterBuildId; buildNumber = $BuildNumber; executionId = $ExecutionId; host = $env:COMPUTERNAME }
@@ -416,7 +741,7 @@ function Invoke-ApplicationBuildMasterStage {
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Built, signed and $feedState : $ProductId $ReleaseVersion ($bundleSha) on $ExperimentalFeed; context $contextPath"
     [pscustomobject]@{
       Succeeded = $true; ProductId = $ProductId; Version = $ReleaseVersion; SourceCommit = $sourceCommit; SourceTag = $SourceTag
-      Signer = $signer; SignedBy = "$env:USERDOMAIN\$env:USERNAME"; SignedCount = $signing.SignedCount
+      Signer = $signer; SignedBy = "$env:USERDOMAIN\$env:USERNAME"; SignedCount = $signedFiles.Count; SigningOperations = $signing.SignedCount
       PublishRoot = $publishRoot; SignedRoot = $signedRoot; BundlePath = $bundlePath; BundleSha256 = $bundleSha
       Feed = $ExperimentalFeed; FeedState = $feedState; ContextPath = $contextPath; ContextSha256 = $contextSha; EvidenceRoot = $buildEvidence
     }

@@ -18,7 +18,8 @@ function Invoke-OpenSslCommand {
   }
 
   process {
-    $openSslCommand = Get-Command -Name 'openssl' -CommandType Application -ErrorAction SilentlyContinue
+    $openSslCommand = Get-Command -Name 'openssl' -CommandType Application -ErrorAction SilentlyContinue |
+      Select-Object -First 1
     if ($null -eq $openSslCommand) {
       throw "OpenSSL is required for '$Operation' but was not found on PATH."
     }

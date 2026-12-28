@@ -290,9 +290,14 @@ function Remove-SprintBitwardenSecrets {
   }
 
   end {
-    if ($bwsTokenWasSetHere) {
-      Remove-Item Env:BWS_ACCESS_TOKEN -ErrorAction SilentlyContinue
-    }
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Leaving function $fn"
+  }
+
+  clean {
+    # clean, because end is skipped after an error or when the caller stops the pipeline early.
+    if ($bwsTokenWasSetHere) {
+      # A .NET call, because Remove-Item obeys -WhatIf and would leave the token behind.
+      [Environment]::SetEnvironmentVariable('BWS_ACCESS_TOKEN', [NullString]::Value, 'Process')
+    }
   }
 }

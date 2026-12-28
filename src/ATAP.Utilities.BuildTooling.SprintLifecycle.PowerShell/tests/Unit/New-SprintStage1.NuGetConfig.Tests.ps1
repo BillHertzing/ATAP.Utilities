@@ -68,7 +68,8 @@ BeforeAll {
       [string]$TemplateRef, [string]$Profile, [string[]]$JunctionFolderNames,
       [string[]]$StableJunctionFolderNames, [string]$GitRoot,
       [switch]$SkipSharedVSCodeSettings, [switch]$SkipProfileSymlinks, [switch]$SkipLoginScheduledTasks,
-      [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle
+      [switch]$AllowUserGlobalWrite, [switch]$CheckpointConfirmed, [switch]$SkipAIAdapterLifecycle,
+      [string]$EvidenceRoot
     )
     $global:stage1ExternalCalls.Add('Set-SprintBoundaryContext') | Out-Null
     [PSCustomObject]@{
@@ -134,6 +135,8 @@ Describe 'New-SprintStage1 NuGet.config generation (A09)' -Tag 'Unit', 'Promoted
   BeforeEach {
     $script:tempGitRoot = Join-Path ([System.IO.Path]::GetTempPath()) "stage1_nuget_$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $script:tempGitRoot -Force | Out-Null
+    # Live runs require an absolute EvidenceRoot outside every repository worktree.
+    $script:evidenceRoot = Join-Path $script:tempGitRoot 'Evidence'
 
     # Worktrees that the function would normally create via `git worktree add`.
     # Pre-create them so Set-Content on the NuGet.config inside the SharedVSCode
@@ -200,7 +203,7 @@ Describe 'New-SprintStage1 NuGet.config generation (A09)' -Tag 'Unit', 'Promoted
   Context 'Default ProGetBaseUrl (https://utat022:50000)' {
     BeforeEach {
       New-SprintStage1 -GitRoot $script:tempGitRoot -Owner 'owner' -SprintNumber '0007' `
-        -ProGetBaseUrl 'https://utat022:50000' -Confirm:$false | Out-Null
+        -ProGetBaseUrl 'https://utat022:50000' -EvidenceRoot $script:evidenceRoot -Confirm:$false | Out-Null
       $script:content = Get-Content -LiteralPath $script:nugetConfigPath -Raw
     }
 
@@ -283,6 +286,7 @@ Describe 'New-SprintStage1 NuGet.config generation (A09)' -Tag 'Unit', 'Promoted
         -Owner 'owner' `
         -SprintNumber '0007' `
         -ProGetBaseUrl 'http://proget.internal:51000' `
+        -EvidenceRoot $script:evidenceRoot `
         -Confirm:$false | Out-Null
 
       $content = Get-Content -LiteralPath $script:nugetConfigPath -Raw

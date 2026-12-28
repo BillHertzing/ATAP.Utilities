@@ -330,12 +330,22 @@
   <!-- Task 15.180.j: publication fails closed unless the repository-selected SDK,
        SDK-owned MSBuild/NuGet CLI, and deterministic publication properties match
        the pinned baseline. The validator is invoked with pwsh -File from RepoRoot;
-       it performs read-only probes and deliberately does not inspect workloads. -->
+       it performs read-only probes and deliberately does not inspect workloads.
+       Every quoted path argument has trailing separators trimmed: a value ending in '\'
+       escapes the closing quote on the Windows command line and merges the remaining
+       arguments into one (ATAPTOOLCHAIN015). The validator evaluates the probe project
+       with the same artifacts identity as this invocation, so the worktree ID, execution
+       ID and ArtifactsPath are passed explicitly (otherwise ATAPTOOLCHAIN016). -->
   <Target Name="ValidateToolchainBaseline" BeforeTargets="Pack;Publish"
           Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(ATAPDeferredOpenHardwareMonitorLib)' != 'True'">
+    <PropertyGroup>
+      <_ATAPToolchainRepoRoot>$(MSBuildThisFileDirectory.TrimEnd('\').TrimEnd('/'))</_ATAPToolchainRepoRoot>
+      <_ATAPToolchainArtifactsRoot>$(ATAPArtifactsRoot.TrimEnd('\').TrimEnd('/'))</_ATAPToolchainArtifactsRoot>
+      <_ATAPToolchainArtifactsPath>$(ArtifactsPath.TrimEnd('\').TrimEnd('/'))</_ATAPToolchainArtifactsPath>
+    </PropertyGroup>
     <Message Importance="high"
              Text="Validating the pinned publication toolchain baseline for '$(MSBuildProjectName)'..." />
-    <Exec Command="pwsh -File &quot;$(MSBuildThisFileDirectory)Build\Test-ToolchainBaseline.ps1&quot; -RepoRoot &quot;$(MSBuildThisFileDirectory)&quot; -ProbeProject &quot;$(MSBuildProjectFullPath)&quot; -ArtifactsRoot &quot;$(ATAPArtifactsRoot)&quot; -RequireContinuousIntegrationBuild"
+    <Exec Command="pwsh -File &quot;$(MSBuildThisFileDirectory)Build\Test-ToolchainBaseline.ps1&quot; -RepoRoot &quot;$(_ATAPToolchainRepoRoot)&quot; -ProbeProject &quot;$(MSBuildProjectFullPath)&quot; -ArtifactsRoot &quot;$(_ATAPToolchainArtifactsRoot)&quot; -ArtifactsWorktreeId &quot;$(ATAPArtifactsWorktreeId)&quot; -ArtifactsExecutionId &quot;$(ATAPArtifactsExecutionId)&quot; -ArtifactsPath &quot;$(_ATAPToolchainArtifactsPath)&quot; -RequireContinuousIntegrationBuild"
           WorkingDirectory="$(MSBuildThisFileDirectory)"
           ContinueOnError="false" />
   </Target></Project>

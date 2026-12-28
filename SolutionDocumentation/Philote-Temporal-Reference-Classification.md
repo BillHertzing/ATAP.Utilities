@@ -28,8 +28,9 @@ no application or automation callers outside that self-contained legacy family.
 - `Database/Flyway/SQL/V00010__Create_ATAPUtilities_Initial_Schema_And_Seed.sql`
   — transition comment names the replaced contract; active DDL contains only
   `PhiloteValidityPeriod`.
-- `Database/Powershell/tests/PhiloteTemporalValidity-Source.Tests.ps1` — negative
-  source guard proves the retired CSV is absent.
+- `tests/ATAP.Utilities.Database.Tests/Unit/PhiloteTemporalValidity-Source.Tests.ps1` — negative
+  source guard proves the retired CSV is absent. Retired with the pre-V6 lineage on 2026-11-28; the
+  file is kept at `tests/ATAP.Utilities.Database.Tests/Archive/Legacy-0.1.26-Pre-V6/Unit/`.
 - `src/ATAP.Utilities.DateTime.Model/ItensoTemporalPeriodCalculator.cs` — sole
   approved private vendor adapter.
 - `src/ATAP.Utilities.DateTime/ServiceCollectionExtensions.cs` — DI registration

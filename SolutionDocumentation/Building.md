@@ -1,5 +1,14 @@
 # Building the libraries, tools, and documentation (Repository / Solution level)
 
+> **Superseded (2026-11-19).** For C# packages, this older page is replaced by
+> [CSharp-Packages-Build-Process.md](CSharp-Packages-Build-Process.md),
+> [CSharp-Packages-Versioning.md](CSharp-Packages-Versioning.md),
+> [CSharp-Central-Package-Management.md](CSharp-Central-Package-Management.md),
+> [CSharp-Packages-Test-Process.md](CSharp-Packages-Test-Process.md) and
+> [BuildMaster-Pipeline-Topology.md](BuildMaster-Pipeline-Topology.md). Where this
+> page disagrees with them, they win. It is kept for its history and its
+> documentation-site notes.
+
 I am actively developing this documentation static website, and publishing to the ATAP Utilities GitHub Pages host. Over the course of the next few weeks, the site will be in a constant state of flux, but hopefully will settle down after the automation tools are completed and content is written.
 
 Solution item Directory.Build.props has solution-wide settings for all build tasks
@@ -327,5 +336,5 @@ NuGet 6.0+ enforces HTTPS by default. Local ProGet feeds served over HTTP requir
 `<packageSourceSettings>`, not inside `<config>`**. The `<config>` placement is silently
 ignored and the build will fail with an HTTP-blocked error.
 
-Reference: see [`BuildMaster-ProGet-CSharp-Package-Pipeline.md` §13](BuildMaster-ProGet-CSharp-Package-Pipeline.md#13-nugetconfig-reference)
+Reference: see [`ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md` §13](ReviewedAndArchived/BuildMaster-ProGet-CSharp-Package-Pipeline.md#13-nugetconfig-reference) (superseded; ProGet is now `https://<host>:50000`)
 for the complete NuGet.config schema covering all five ProGet feeds.

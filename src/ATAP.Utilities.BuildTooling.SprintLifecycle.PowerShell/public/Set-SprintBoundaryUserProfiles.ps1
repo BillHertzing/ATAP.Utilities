@@ -32,10 +32,12 @@ function Set-SprintBoundaryUserProfiles {
     Parent directory containing the overview workspace files.
   .PARAMETER OverviewWorkspacePath
     Optional explicit path to the sprint or stable overview `.code-workspace`
-    file. When omitted, the function prefers the newest canonical
-    `Overview.Sprint.NNNN.code-workspace` beneath `GitRoot`, then checks legacy
-    sprint spellings for compatibility before falling back to
-    `Overview.code-workspace`.
+    file. When omitted, select the highest numeric sprint beneath GitRoot using
+    Overview.SprintNNNN.code-workspace and historical compatible spellings.
+    Modification time never selects a sprint. Duplicate highest-sprint files must
+    agree on their resolved folders and developer assignments. Invalid highest
+    data fails rather than choosing an older sprint. A stable overview is used
+    only when no sprint overview exists.
   .PARAMETER HomeDirectoryOverrides
     Optional map of identity name to home-directory path. Intended for tests and
     narrowly scoped repairs.
@@ -174,15 +176,50 @@ function Set-SprintBoundaryUserProfiles {
         return [IO.Path]::GetFullPath($WorkspacePath)
       }
 
-      $workspaceFiles = @()
-      $workspaceFiles += Get-ChildItem -LiteralPath $GitRoot -File -Filter 'Overview.Sprint.*.code-workspace' -ErrorAction SilentlyContinue
-      # Legacy compatibility only; new workspaces use Overview.Sprint.NNNN.
-      $workspaceFiles += Get-ChildItem -LiteralPath $GitRoot -File -Filter 'Overview.Sprint*.code-workspace' -ErrorAction SilentlyContinue
-      $workspaceFiles += Get-ChildItem -LiteralPath $GitRoot -File -Filter 'OverviewSprint*.code-workspace' -ErrorAction SilentlyContinue
-      $workspaceFiles += Get-ChildItem -LiteralPath $GitRoot -File -Filter 'OverViewSprint*.code-workspace' -ErrorAction SilentlyContinue
-      $candidates = @($workspaceFiles | Sort-Object LastWriteTime -Descending)
+      $candidates = @(
+        Get-ChildItem -LiteralPath $GitRoot -File -Filter '*Overview*.code-workspace' -ErrorAction SilentlyContinue |
+          ForEach-Object {
+            if ($_.Name -match '^Overview(?:\.Sprint\.?|Sprint\.?)(?<Sprint>\d+)\.code-workspace$') {
+              [PSCustomObject]@{
+                File = $_
+                Sprint = [int]$Matches['Sprint']
+                Preferred = $_.Name -match '^Overview\.Sprint\d+\.code-workspace$'
+              }
+            }
+          } |
+          Sort-Object @{ Expression = 'Sprint'; Descending = $true },
+            @{ Expression = 'Preferred'; Descending = $true }, @{ Expression = { $_.File.FullName } }
+      )
       if ($candidates.Count -gt 0) {
-        return $candidates[0].FullName
+        $highest = @($candidates | Where-Object Sprint -EQ $candidates[0].Sprint)
+        $expectedBinding = $null
+        foreach ($candidate in $highest) {
+          $content = Get-WorkspaceJson -WorkspaceFile $candidate.File.FullName
+          $metadataSprint = 0
+          if (-not $content -or -not $content.PSObject.Properties['sprintEphemeral'] -or
+            -not [int]::TryParse([string]$content.sprintEphemeral.sprintNumber, [ref]$metadataSprint) -or
+            $metadataSprint -ne $candidate.Sprint -or
+            -not $content.PSObject.Properties['folders'] -or
+            -not $content.PSObject.Properties['developers']) {
+            throw "Invalid highest sprint overview '$($candidate.File.FullName)': require matching sprintEphemeral.sprintNumber, folders and developers."
+          }
+          $binding = [ordered]@{
+            folders = @($content.folders | ForEach-Object {
+                $folderPath = [string]$_.path
+                if ([string]::IsNullOrWhiteSpace($folderPath)) { throw 'An overview folder path is empty.' }
+                if (-not [IO.Path]::IsPathRooted($folderPath)) { $folderPath = Join-Path $candidate.File.DirectoryName $folderPath }
+                [IO.Path]::GetFullPath($folderPath).ToUpperInvariant()
+              } | Sort-Object)
+            developers = @($content.developers | ForEach-Object {
+                ('{0}@{1}' -f [string]$_.username, [string]$_.host).ToUpperInvariant()
+              } | Sort-Object)
+          } | ConvertTo-Json -Depth 10 -Compress
+          if ($null -ne $expectedBinding -and $binding -cne $expectedBinding) {
+            throw "Conflicting overview bindings for highest sprint $($candidate.Sprint)."
+          }
+          $expectedBinding = $binding
+        }
+        return $highest[0].File.FullName
       }
 
       foreach ($fallbackName in @('Overview.code-workspace', 'OverView.code-workspace')) {

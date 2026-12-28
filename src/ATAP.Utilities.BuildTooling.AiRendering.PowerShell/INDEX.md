@@ -7,6 +7,8 @@
   AI-CORE, and (Task 13.76.b) AI-AGENT-CODEX. See ReadMe "AGENTS.md composition".
 - `Build-AIInstructionsPerRepository`
 - `Build-CLAUDEPerRepository`
+- `Build-DocumentationOverview` — read-only catalog, unresolved-link report, summary and
+  statistics for tracked documentation across repository roots.
 - `Convert-DiagramsToImages`
 - `Get-NumberOfFailingTestsFromTRX`
 - `Invoke-FailureAcknowledgedGate`
@@ -14,6 +16,12 @@
 - `Set-ClaudeSettingsSymlink`
 - `Test-FailureAcknowledgedGate`
 - `Test-PairedAgentTextSuite`
+
+## Private helpers
+
+- `Get-AICoreInstructionBody` — composes the shared core body from the canonical source.
+- `Get-SprintOverviewWorkspaceFile` — finds the Overview workspace of the highest sprint
+  for the four instruction builders (SC-0278).
 
 ## Assets
 

@@ -50,13 +50,15 @@ function Invoke-GitPostCommitHook {
 
   # ToDo: User Powershell Secrets module instead of environment variables (which may get logged)
   $jenkinsAuthTokenForScript = [System.Environment]::GetEnvironmentVariable('JenkinsAuthTokenForScript')
-  $jenkinsAuthTokenForScript = 'BuildFromScriptAuthToken'
-  Write-Verbose ('Environment Variable jenkinsAuthTokenForScript = ' + $jenkinsAuthTokenForScript)
+  if ([string]::IsNullOrWhiteSpace($jenkinsAuthTokenForScript)) {
+    throw 'Invoke-GitPostCommitHook stopped: the environment variable JenkinsAuthTokenForScript is not set, so there is no Jenkins job token. The Jenkins job was not started.'
+  }
 
   # ToDo: User Powershell Secrets module instead of environment variables (which may get logged)
   $jenkinsUserAPIToken = [System.Environment]::GetEnvironmentVariable('jenkinsUserAPIToken')
-  $jenkinsUserAPIToken = '118c73f03d6e9eef937fcf25c757a1a3ac'
-  Write-Verbose ('Environment Variable jenkinsUserAPIToken = ' + $jenkinsUserAPIToken)
+  if ([string]::IsNullOrWhiteSpace($jenkinsUserAPIToken)) {
+    throw 'Invoke-GitPostCommitHook stopped: the environment variable jenkinsUserAPIToken is not set, so there is no Jenkins API token. The Jenkins job was not started.'
+  }
 
   ### ToDo: add -fail-fast parameter
   ### ToDo: add -force-allow parameter to allow PostCommit to pass even if the script fails
@@ -98,7 +100,7 @@ function Invoke-GitPostCommitHook {
   #   Write-Debug "result = $result"
   #   $headers.Add($result.crumbRequestField, $result.crumb)
   #   #$headers.Remove('Authorization')
-  #   #$headers.Add($result.crumbRequestField, 'd53e33b3e69038f175ce3ae81c7c3d63f3aa674956c95a1040a5a88e4d89e6a7')
+  #   #$headers.Add($result.crumbRequestField, '<crumb>')
   # }
   # catch {
   #   $resultException = $_.Exception
@@ -124,9 +126,10 @@ function Invoke-GitPostCommitHook {
 
   # combine the `URLForjobToRun` with the encoded QueryString parameters
   $url = "'{0}?{1}'" -f $uRLForJobToRun , ($qs_array -join '&')
-  $command = "Invoke-RestMethod -Uri $url -Headers " + '$headers  -Method POST'
+  # The query string and the headers hold the tokens, so keep them out of the verbose and debug output
+  $command = "Invoke-RestMethod -Uri $url -Headers " + '$headers  -Method POST -Verbose:$false -Debug:$false'
   if ($useProxy -and -not (($useProxy -eq 0) -or ($useProxy -eq $false))) { $command += " -Proxy $proxyAddress" }
-  if ($PSCmdlet.ShouldProcess($command, "Would run $command ")) {
+  if ($PSCmdlet.ShouldProcess($uRLForJobToRun, 'Start the Jenkins job')) {
     try {
       $result = Invoke-Expression $command
       Write-Debug "result = $result"

@@ -124,6 +124,10 @@
       - CoverageFile     : JaCoCo coverage path, or $null on WhatIf.
       - Passed / Failed / SkippedCount / TotalCount : Pester counts, or 0.
       - ResponseSummary  : Short human-readable summary.
+      - ArchiveSha256    : Lowercase SHA-256 of the exact .nupkg bytes the delegated
+                           tests were run against (the direct ProGet download, which is
+                           also the bytes extracted for import). $null when the restore
+                           used Save-Module (the bytes are not kept) or on WhatIf.
       - InnerResult      : The full object returned by
                            Invoke-PSModulePesterTests, or $null on WhatIf.
 
@@ -259,6 +263,7 @@ function Invoke-PromotedModuleTests {
                 TotalCount      = 0
                 ResponseSummary = "WhatIf: would restore $target from feed '$Feed' and run $testDescription"
                 InnerResult     = $null
+                ArchiveSha256   = $null
             }
         }
 
@@ -295,6 +300,7 @@ function Invoke-PromotedModuleTests {
             }
             New-Item -ItemType Directory -Path $restorePath -Force | Out-Null
 
+            $archiveSha256 = $null
             Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Restoring promoted module $target from feed '$Feed' to '$restorePath'"
             if (-not [string]::IsNullOrWhiteSpace($ProGetBaseUrl)) {
                 $trimmedBaseUrl = $ProGetBaseUrl.TrimEnd('/')
@@ -329,6 +335,8 @@ function Invoke-PromotedModuleTests {
                         }
                     }
                 }
+                # The hash is taken from the same file that is extracted and tested below.
+                $archiveSha256 = (Get-FileHash -LiteralPath $nupkgPath -Algorithm SHA256).Hash.ToLowerInvariant()
                 if (Test-Path -LiteralPath $extractPath) {
                     Remove-Item -LiteralPath $extractPath -Recurse -Force
                 }
@@ -424,7 +432,7 @@ function Invoke-PromotedModuleTests {
             # immutable artifact under test. The process-scoped value is restored
             # immediately after the delegated run so it cannot leak to later tiers.
             $previousPromotedModuleManifest = [System.Environment]::GetEnvironmentVariable('ATAP_PROMOTED_MODULE_MANIFEST', 'Process')
-            [System.Environment]::SetEnvironmentVariable('ATAP_PROMOTED_MODULE_MANIFEST', $savedModulePath, 'Process')
+            $previousPromotedModuleVersion = [System.Environment]::GetEnvironmentVariable('ATAP_PROMOTED_MODULE_VERSION', 'Process')
             # BuildMasterRunContext.Common.ps1 intentionally enables
             # StrictMode for the stage runner. Pester test containers are
             # module-consumer code and must not inherit that runner policy:
@@ -433,6 +441,10 @@ function Invoke-PromotedModuleTests {
             # A child scope keeps the caller's StrictMode unchanged while
             # giving the delegated test run normal PowerShell semantics.
             try {
+                # Pair the selected path with the caller's independent package
+                # version. A failed second set must also restore the first.
+                Set-Item -LiteralPath 'Env:ATAP_PROMOTED_MODULE_MANIFEST' -Value $savedModulePath -ErrorAction Stop
+                Set-Item -LiteralPath 'Env:ATAP_PROMOTED_MODULE_VERSION' -Value $Version -ErrorAction Stop
                 $innerResult = & {
                     Set-StrictMode -Off
                     Invoke-PSModulePesterTests `
@@ -447,7 +459,19 @@ function Invoke-PromotedModuleTests {
                         -ErrorAction Stop
                 }
             } finally {
-                [System.Environment]::SetEnvironmentVariable('ATAP_PROMOTED_MODULE_MANIFEST', $previousPromotedModuleManifest, 'Process')
+                try {
+                    if ($null -eq $previousPromotedModuleManifest) {
+                        [System.Environment]::SetEnvironmentVariable('ATAP_PROMOTED_MODULE_MANIFEST', [NullString]::Value, 'Process')
+                    } else {
+                        [System.Environment]::SetEnvironmentVariable('ATAP_PROMOTED_MODULE_MANIFEST', $previousPromotedModuleManifest, 'Process')
+                    }
+                } finally {
+                    if ($null -eq $previousPromotedModuleVersion) {
+                        [System.Environment]::SetEnvironmentVariable('ATAP_PROMOTED_MODULE_VERSION', [NullString]::Value, 'Process')
+                    } else {
+                        [System.Environment]::SetEnvironmentVariable('ATAP_PROMOTED_MODULE_VERSION', $previousPromotedModuleVersion, 'Process')
+                    }
+                }
             }
 
             $passed = if ($null -ne $innerResult) { [int]$innerResult.Passed } else { 0 }
@@ -481,6 +505,7 @@ function Invoke-PromotedModuleTests {
                 TotalCount      = $total
                 ResponseSummary = $summary
                 InnerResult     = $innerResult
+                ArchiveSha256   = $archiveSha256
             }
         } catch {
             $errMsg = "Failed to run promoted-module tests for $target against feed '$Feed': $($_.Exception.Message)"

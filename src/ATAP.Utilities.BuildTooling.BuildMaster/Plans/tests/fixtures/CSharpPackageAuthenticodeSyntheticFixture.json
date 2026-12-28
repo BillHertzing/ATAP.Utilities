@@ -1,0 +1,59 @@
+{
+  "fixturePurpose": "Offline Pester parser fixture. This record grants no signing or feed authority.",
+  "taskId": "15.182.F03",
+  "decision": "SyntheticFixture",
+  "approvedBy": "Synthetic Pester fixture (no operator approval)",
+  "approvedAt": "2026-08-04T00:00:00Z",
+  "publisher": "ATAP Foundation",
+  "privateKeyUseApproved": false,
+  "scope": {
+    "expectedPackageCount": 8,
+    "expectedAssetCount": 24,
+    "packageIds": [
+      "ATAP.Utilities.ETW",
+      "ATAP.Utilities.Plugin.Interfaces",
+      "ATAP.Utilities.Secrets.BitwardenSecretsManager",
+      "ATAP.Utilities.Secrets.BitwardenSecretsManager.Windows",
+      "ATAP.Utilities.Secrets.Enumerations",
+      "ATAP.Utilities.Secrets.Interfaces",
+      "ATAP.Utilities.Secrets.Model",
+      "ATAP.Utilities.Secrets.StringConstants"
+    ]
+  },
+  "certificate": {
+    "store": "Cert:\\LocalMachine\\My",
+    "subject": "OU=Software Release Engineering, C=US, O=ATAP Foundation, CN=ATAP Foundation PowerShell Code Signing",
+    "issuer": "C=US, O=ATAP Foundation, CN=ATAP Foundation Root CA 2026",
+    "notBefore": "2026-08-03T10:34:56-06:00",
+    "notAfter": "2028-11-05T09:34:56-07:00",
+    "sha1Thumbprint": "3B5E16C0498E1F5A92F95B9AA17FD6A40E9C406E",
+    "sha256Fingerprint": "CDEB3095ADFB200E65E36378E699316552D7CDA328AB8FE3E4DEAD113227DB81",
+    "rootSha1Thumbprint": "14BF4006BBFEFE19C3C8F37EC999DE1595AFB1B1",
+    "rootSha256Fingerprint": "6481A1D816CE8FAB35D8ACD262C821CAF1D22019F19D9766D7E735F54875E4A4",
+    "provider": "Windows LocalMachine non-exportable RSA-3072 machine-key provider",
+    "custodianPrincipal": "UTAT022\\SvcBuildmaster",
+    "ekuOid": "1.3.6.1.5.5.7.3.3",
+    "privateKeyExportAllowed": false
+  },
+  "tool": {
+    "package": "Microsoft.Windows.SDK.BuildTools",
+    "packageVersion": "10.0.28000.2526",
+    "productVersion": "10.0.28000.2526",
+    "architecture": "x64",
+    "signToolSha256": "80972965E7FC311D293222B1A0E2C1BFB60F363239173964DBE2A71638314B9F",
+    "fileDigest": "SHA256",
+    "timestampDigest": "SHA256"
+  },
+  "timestampAuthority": {
+    "protocol": "RFC3161",
+    "uri": "http://timestamp.digicert.com"
+  },
+  "execution": {
+    "computerName": "UTAT022",
+    "identity": "UTAT022\\SvcBuildmaster",
+    "serviceName": "INEDOBMSVC",
+    "elevationRequired": false,
+    "aclMutationAllowed": false,
+    "failClosedIfKeyUseDenied": true
+  }
+}

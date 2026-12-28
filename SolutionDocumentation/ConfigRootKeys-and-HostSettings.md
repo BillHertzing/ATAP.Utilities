@@ -47,7 +47,7 @@ source of confusion.
   ConfigRootKey constant name        →  settings key string        →  runtime value
   (ends in "ConfigRootKey")             (a key into $global:settings)   (host/user data)
 
-  'ProGetBaseUrlConfigRootKey'       →  'ProGetBaseUrl'             →  'http://utat022:8624'
+  'ProGetBaseUrlConfigRootKey'       →  'ProGetBaseUrl'             →  'https://utat022:50000/'
   'CloudBasePathConfigRootKey'       →  'CloudBasePath'             →  'C:\Dropbox'
   'ProGetFeedNuGetExperimentalFeedNameConfigRootKey'
                                      →  'ProGetFeedNuGetExperimentalFeedName'
@@ -69,7 +69,7 @@ The canonical access expression chains Level 1 → Level 2 → Level 3:
 $global:settings[ $global:configRootKeys['ProGetBaseUrlConfigRootKey'] ]
 #                 └── Level 1 ─────────────────────┘
 #                 └────────── returns Level 2 ('ProGetBaseUrl') ───────┘
-# $global:settings[ 'ProGetBaseUrl' ]  →  Level 3 ('http://utat022:8624')
+# $global:settings[ 'ProGetBaseUrl' ]  →  Level 3 ('https://utat022:50000/')
 ```
 
 ---

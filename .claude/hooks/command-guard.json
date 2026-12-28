@@ -12,7 +12,7 @@
       "id": "verb-noun-to-bash",
       "appliesToTool": "Bash",
       "match": "powershell-verb-noun-first-token",
-      "reason": "BLOCKED: '{0}' looks like a raw PowerShell Verb-Noun command sent to the Bash tool (SC-prop-0007-2, Task 8.16, rule R-01). The Bash tool runs Git Bash / POSIX sh, so PowerShell cmdlets fail there with 'command not found'. Remediation: use the PowerShell tool instead, or wrap the command: pwsh -Command \"{0} ...\" (escape PowerShell $ as \\$ when calling from bash - rule R-16). Never add -NoProfile."
+      "reason": "BLOCKED: raw PowerShell command sent without a verified PowerShell execution route. Use the actual native PowerShell tool or a verified launcher for the host-approved all-users PowerShell 7 executable with normal profiles and a quoted script path. Do not infer the shell from a tool name, use POSIX escaping assumptions, or add -NoProfile."
     },
     {
       "id": "rm-rf-root",

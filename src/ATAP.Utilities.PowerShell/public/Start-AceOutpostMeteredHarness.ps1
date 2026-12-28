@@ -25,24 +25,81 @@ function Start-AceOutpostMeteredHarness {
     clientId, matching Set-AceOutpostProxyEnvironment.
   .PARAMETER LaunchMode
     Wait runs the child to completion, drains its redirected output, and returns its exit code.
-    Detach starts the child and returns immediately without waiting.
+    Detach starts the child and returns immediately without waiting. Interactive runs the child
+    in this console without redirecting anything and returns its exit code when it exits; use it
+    for interactive CLI harnesses started from a taskbar launcher.
+  .PARAMETER CredentialBridge
+    Keeps the proxy credential out of the child process. The child's HTTP_PROXY and HTTPS_PROXY
+    name a process-private loopback bridge (http://127.0.0.1:<port>, no userinfo); the bridge
+    accepts connections only from the launched process and its descendants and adds the
+    credential, resolved here by SecretName, on the hop to the AceOutpost listener. Nothing the
+    harness or its tool shells can read contains the credential. Requires LaunchMode Wait or
+    Interactive, because the bridge lives exactly as long as the harness. Not for packaged
+    desktop apps, which use ChromiumProxyBridge.
+
+    ClaudeCode requires this switch. Claude Code lets a user or
+    project settings file replace inherited proxy variables, so the core repeats the bridge address,
+    the NO_PROXY entry, an empty ANTHROPIC_BASE_URL and empty provider switches in the --settings
+    document, which takes precedence over those files. Without the bridge, that document would put the
+    proxy credential on a command line.
+
+    Some inherited names, such as ANTHROPIC_UNIX_SOCKET and CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST,
+    make Claude Code ignore that document. Inherited CLAUDE_ and ANTHROPIC_ names therefore reach it
+    only when they are on a known list (Remove-AceOutpostClaudeInheritedName); the result lists the
+    others in ClaudeRemovedVariableNames. To use another setting, put it in a Claude settings file.
+    The launch is refused when managed Claude settings set a route name or use a policy helper,
+    because managed settings take precedence over --settings.
   .PARAMETER ProxyPort
     AceOutpost's loopback proxy listener port. The documented default is 50055.
   .PARAMETER NoProxy
-    Value written to the child's NO_PROXY entry.
+    Base value for the child's NO_PROXY entry. Its entries are kept exactly as supplied. The
+    current host name is appended unless ExcludeCurrentHostFromNoProxy is set.
+  .PARAMETER ExcludeCurrentHostFromNoProxy
+    Leaves the current host name out of the child's NO_PROXY entry, so the entry is exactly the
+    NoProxy value. By default the lowercase short host name is appended, unless NoProxy already
+    lists it in any casing, so a child's intranet calls to this host do not go through the
+    metered proxy. A fully qualified name is not added.
   .PARAMETER CredentialSecretName
     SecretName resolved through Get-SecretATAP. Defaults to the documented per-client name.
     Only a name is accepted; there is deliberately no credential, password, or proxy-URL
     parameter, so the sole credential path is the approved secret store.
+  .PARAMETER ProviderApiKeySecretName
+    Refused for every client. It put the OpenAI API key in the environment of Codex, where the
+    programs that Codex starts could read it. API credits return with the private Codex API
+    gateway (Sprint 0017 Task 17.84). Any inherited OPENAI_API_KEY and CODEX_API_KEY are removed
+    from a Codex child's block.
+  .PARAMETER ApiCredits
+    Pays for this Codex session with OpenAI API credits instead of the ChatGPT subscription. Codex
+    sends its model requests to a private gateway in this process, which adds the key; Codex never
+    receives it. Requires Codex, CredentialBridge, an AceOutpost environment, PowerShell 7.6 and the
+    protected binding file with the project, key and monthly limit. Without that file nothing starts.
+    There is no fallback to the subscription. The result has an extra CodexApi property.
+  .PARAMETER CodexApiBindingPath
+    Overrides the path of the binding file. Only with ApiCredits.
   .PARAMETER StateDirectory
-    Directory in which AceOutpostService publishes its public interception root.
+    Legacy explicit location of AceOutpost-Interception-Root.pem. When neither StateDirectory nor
+    ProxyPort is supplied, both come from the selected AceOutpost environment instead (see
+    Environment). Supplying either keeps the explicit, pre-environment behaviour.
+  .PARAMETER Environment
+    AceOutpost environment whose proxy port and interception root to use: Production, QA,
+    Integration, Dev<User> or Exp<User>. Defaults to ATAP_ACEOUTPOST_ENVIRONMENT. With
+    neither, and without explicit ProxyPort/StateDirectory, the launch is refused.
+  .PARAMETER EnvironmentMapPath
+    Overrides the protected environment map path. Cannot be combined with legacy explicit port or state.
+  .PARAMETER ExpectedEnvironmentMapSha256
+    Exact public map digest returned by the initial tier selection. Requires explicit Environment and
+    EnvironmentMapPath. Refuses a changed map or wrong listener owner before launch.
+  .PARAMETER RequireCredentialFreeDesktop
+    Requires the explicit tier/map/digest, ChromiumProxyBridge, and Wait mode. An ordinary
+    environment-capable executable or packaged private bootstrap is required. An activation that
+    cannot pass a private environment to the backend is refused.
   .PARAMETER WorkingDirectory
     Working directory for the child process. Defaults to the caller's current directory.
   .PARAMETER HarnessPath
     Full path to the harness executable. When omitted the client's CLI is resolved from PATH.
   .PARAMETER ChromiumProxyBridge
     Starts a process-private loopback proxy bridge and supplies Chromium command-line proxy
-    switches to the child. Use this for packaged desktop applications that ignore HTTP_PROXY
+    switches to the child. Not for ClaudeCode. Use this for packaged desktop applications that ignore HTTP_PROXY
     and HTTPS_PROXY. The bridge accepts only the launched process and its descendants, injects
     the AceOutpost proxy credential upstream, disables QUIC, and requires LaunchMode Wait so the
     bridge lifetime exactly matches the desktop process lifetime.
@@ -60,10 +117,14 @@ function Start-AceOutpostMeteredHarness {
     REMOVED from the child's block so a stale inherited parent id cannot flow through.
   .PARAMETER ArgumentList
     Arguments passed to the child verbatim. Collected from the remaining arguments and never
-    parsed, re-quoted, or interpreted by this function.
+    parsed, re-quoted, or interpreted by this function, with one exception: for ClaudeCode with
+    CredentialBridge, the route is added to the --settings document, or a document is added when
+    there is none. That document must be one inline JSON object without its own route entries.
   .OUTPUTS
     PSCustomObject with redacted launch metadata. The proxy endpoint it reports carries no
-    userinfo.
+    userinfo. MeteredTrafficObserved is false when a finished bridge launch relayed no connection;
+    such a run must not be reported as metered. True does not prove that all traffic was metered.
+    It is null without a bridge or when nothing was started.
   .EXAMPLE
     Start-AceOutpostMeteredHarness -Client Codex -LaunchMode Wait exec -- 'Summarize this repo'
 
@@ -75,7 +136,7 @@ function Start-AceOutpostMeteredHarness {
 
     Starts a metered interactive Codex session and returns without waiting.
   .EXAMPLE
-    Start-AceOutpostMeteredHarness -Client ClaudeCode -LaunchMode Wait `
+    Start-AceOutpostMeteredHarness -Client ClaudeDesktop -LaunchMode Wait `
       -HarnessPath 'C:\Program Files\Claude\Claude.exe' -ChromiumProxyBridge
 
     Starts packaged Claude Desktop through a process-private authenticated proxy bridge and
@@ -119,7 +180,7 @@ function Start-AceOutpostMeteredHarness {
     [ValidateSet('ClaudeCode', 'ClaudeDesktop', 'Codex')]
     [string]$Client,
 
-    [ValidateSet('Wait', 'Detach')]
+    [ValidateSet('Wait', 'Detach', 'Interactive')]
     [string]$LaunchMode = 'Wait',
 
     [ValidateRange(50000, 50099)]
@@ -128,11 +189,30 @@ function Start-AceOutpostMeteredHarness {
     [ValidateNotNullOrEmpty()]
     [string]$NoProxy = 'localhost,127.0.0.1,::1',
 
+    [switch]$ExcludeCurrentHostFromNoProxy,
+
     [ValidateNotNullOrEmpty()]
     [string]$CredentialSecretName,
 
     [ValidateNotNullOrEmpty()]
+    [string]$ProviderApiKeySecretName,
+
+    [switch]$ApiCredits,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$CodexApiBindingPath,
+
+    [ValidateNotNullOrEmpty()]
     [string]$StateDirectory = 'C:\ProgramData\ATAP\AceOutpostService\state',
+
+    [ValidatePattern('^(Production|QA|Integration|(Dev|Exp)[A-Za-z][A-Za-z0-9]{0,31})$')]
+    [string]$Environment,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$EnvironmentMapPath,
+
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')]
+    [string]$ExpectedEnvironmentMapSha256,
 
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$WorkingDirectory = $PWD.ProviderPath,
@@ -140,6 +220,13 @@ function Start-AceOutpostMeteredHarness {
     [string]$HarnessPath,
 
     [switch]$ChromiumProxyBridge,
+
+    [switch]$RequireCredentialFreeDesktop,
+
+    # Keeps the proxy credential out of the child entirely: the child's HTTP_PROXY/HTTPS_PROXY name
+    # a process-private loopback bridge with no userinfo, and the bridge adds the credential on the
+    # hop to the AceOutpost listener for connections from the launched process tree only.
+    [switch]$CredentialBridge,
 
     [ValidateNotNullOrEmpty()]
     [string]$InvocationId,
@@ -172,7 +259,9 @@ function Start-AceOutpostMeteredHarness {
     # foregrounds the metered window, so the activation is routed back into the meter.
     [switch]$GuardPackagedAppReactivation,
 
+    # The alias keeps -a from being ambiguous with ApiCredits.
     [Parameter(ValueFromRemainingArguments)]
+    [Alias('a')]
     [string[]]$ArgumentList = @()
   )
 
@@ -180,6 +269,11 @@ function Start-AceOutpostMeteredHarness {
     $fn = 'Start-AceOutpostMeteredHarness'
     $mn = 'ATAP.Utilities.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Function started'
+
+    # Refused before anything else, so that no environment, secret or process is touched.
+    if ($PSBoundParameters.ContainsKey('ProviderApiKeySecretName')) {
+      throw 'ProviderApiKeySecretName is turned off: it would put the OpenAI API key in the environment of Codex, where the programs that Codex starts could read it. Leave it out to use the ChatGPT subscription. API credits return with the private Codex API gateway (Sprint 0017 Task 17.84).'
+    }
 
     # ClaudeDesktop is a separate client from ClaudeCode even though both are Claude and both
     # trust the root through NODE_EXTRA_CA_CERTS. They are distinct ClientIds so the proxy
@@ -192,7 +286,104 @@ function Start-AceOutpostMeteredHarness {
       Codex         = @{ ClientId = 'codex'; TrustVariable = 'SSL_CERT_FILE'; Executable = 'codex' }
     }
     $clientSetting = $clientSettings[$Client]
-    $rootPem = Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem'
+    $legacyRoute = $PSBoundParameters.ContainsKey('ProxyPort') -or $PSBoundParameters.ContainsKey('StateDirectory')
+    $explicitTier = $PSBoundParameters.ContainsKey('Environment')
+    $explicitMap = $PSBoundParameters.ContainsKey('EnvironmentMapPath')
+    $expectedMap = $PSBoundParameters.ContainsKey('ExpectedEnvironmentMapSha256')
+    if ($legacyRoute -and ($explicitTier -or $explicitMap -or $expectedMap)) {
+      throw 'Environment and EnvironmentMapPath cannot be combined with legacy ProxyPort or StateDirectory.'
+    }
+    if ($expectedMap -and (-not $explicitTier -or -not $explicitMap)) {
+      throw 'ExpectedEnvironmentMapSha256 requires explicit Environment and EnvironmentMapPath.'
+    }
+    if ($expectedMap -and $NoProxy -ne 'localhost,127.0.0.1,::1') {
+      throw 'A digest-bound launcher cannot override the approved loopback NO_PROXY entries.'
+    }
+    if ($PSBoundParameters.ContainsKey('CodexApiBindingPath') -and -not $ApiCredits) {
+      throw 'CodexApiBindingPath requires ApiCredits.'
+    }
+    # Checked before the environment, a secret or a process is touched, so that a session cannot
+    # cost anything until the binding file with the monthly limit exists.
+    $codexApiBinding = $null
+    if ($ApiCredits) {
+      if ($Client -ne 'Codex' -or -not $CredentialBridge -or $legacyRoute) {
+        throw 'ApiCredits requires Codex, CredentialBridge and an AceOutpost environment instead of ProxyPort or StateDirectory.'
+      }
+      if ($NoProxy -ne 'localhost,127.0.0.1,::1') {
+        throw 'ApiCredits cannot override the loopback NO_PROXY entries, because Codex must reach the gateway directly.'
+      }
+      foreach ($helperName in 'Resolve-AceOutpostCodexApiBinding', 'Resolve-AceOutpostCodexApiSettings', 'Get-AceOutpostCodexApiArguments', 'Import-AceOutpostCodexApiGatewayType') {
+        if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+        }
+      }
+      $codexApiBindingParameters = @{}
+      if ($PSBoundParameters.ContainsKey('CodexApiBindingPath')) { $codexApiBindingParameters.Path = $CodexApiBindingPath }
+      $codexApiBinding = Resolve-AceOutpostCodexApiBinding @codexApiBindingParameters
+      Import-AceOutpostCodexApiGatewayType
+      $codexApiKeySecretName = 'OpenAI.Codex.API.Key'
+      # Model requests must use the gateway, and the sign-in for the subscription is not needed.
+      # Bill allows chatgpt.com itself for now, but not the names below it (2026-12-22).
+      $codexApiRefusedHosts = [string[]]@('.chatgpt.com', 'api.openai.com', '.api.openai.com', 'auth.openai.com', 'api.github.com', 'raw.githubusercontent.com')
+    }
+    if ($RequireCredentialFreeDesktop) {
+      if (-not $expectedMap -or -not $ChromiumProxyBridge -or $LaunchMode -ne 'Wait') {
+        throw 'RequireCredentialFreeDesktop requires explicit Environment, EnvironmentMapPath, ExpectedEnvironmentMapSha256, ChromiumProxyBridge and LaunchMode Wait.'
+      }
+      if ($Client -notin 'Codex', 'ClaudeDesktop') {
+        throw 'RequireCredentialFreeDesktop is supported only for Codex and Claude Desktop.'
+      }
+      if ($GuardPackagedAppReactivation) {
+        throw 'RequireCredentialFreeDesktop cannot use the legacy guard that terminates same-package processes outside the launched tree.'
+      }
+      if (-not [string]::IsNullOrWhiteSpace($PackagedAppUserModelId) -and
+          [string]::IsNullOrWhiteSpace($PackagedAppBootstrapExecutablePath)) {
+        throw 'Packaged activation without a private environment bootstrap cannot establish a credential-free Desktop backend route.'
+      }
+    }
+
+    function Get-SelectedListenerOwner([string]$Tier, [int]$Port) {
+      $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop)
+      $owners = @($listeners.OwningProcess | Sort-Object -Unique)
+      if ($owners.Count -ne 1 -or $owners[0] -le 0) {
+        throw "The selected AceOutpost tier '$Tier' does not have one listener owner on port $Port."
+      }
+      $services = @(Get-CimInstance Win32_Service -Filter "ProcessId=$($owners[0])" -Property Name, State, ProcessId -ErrorAction Stop |
+        Where-Object { $_.State -eq 'Running' -and $_.ProcessId -eq $owners[0] })
+      # The canonical Experimental/Development tiers retain the per-developer Windows service names.
+      $expectedName = switch ($Tier) {
+        'Production'   { '^AceOutpostService$' }
+        'Experimental' { '^AceOutpostService(?:Experimental|Exp[A-Za-z][A-Za-z0-9]{0,31})$' }
+        'Development'  { '^AceOutpostService(?:Development|Dev[A-Za-z][A-Za-z0-9]{0,31})$' }
+        default        { '^' + [regex]::Escape("AceOutpostService$Tier") + '$' }
+      }
+      $tierServices = @($services | Where-Object { $_.Name -match $expectedName })
+      if ($services.Count -ne 1 -or $tierServices.Count -ne 1) {
+        throw "The selected AceOutpost tier '$Tier' does not own listener port $Port."
+      }
+      [pscustomobject]@{ ProcessId = [int]$owners[0]; ServiceName = [string]$tierServices[0].Name }
+    }
+    # Environment selection (2026-11-28): unless the caller pins the port or the state directory,
+    # the AceOutpost environment (parameter, else ATAP_ACEOUTPOST_ENVIRONMENT) chooses both the
+    # listener port and the interception-root PEM from the protected environment map. There is no
+    # default environment; an unselected environment refuses the launch.
+    $resolvedEnvironment = $null
+    if (-not $legacyRoute) {
+      if (-not (Get-Command -Name Resolve-AceOutpostInterceptionEnvironment -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'Resolve-AceOutpostInterceptionEnvironment.ps1')
+      }
+      $resolveParameters = @{}
+      if ($PSBoundParameters.ContainsKey('Environment')) { $resolveParameters.Environment = $Environment }
+      if ($PSBoundParameters.ContainsKey('EnvironmentMapPath')) { $resolveParameters.MapPath = $EnvironmentMapPath }
+      $resolvedEnvironment = Resolve-AceOutpostInterceptionEnvironment @resolveParameters
+      if ($expectedMap -and $resolvedEnvironment.EnvironmentMapSha256 -ne $ExpectedEnvironmentMapSha256) {
+        throw 'The selected AceOutpost environment map changed after selection.'
+      }
+      $ProxyPort = $resolvedEnvironment.ProxyPort
+      $rootPem = $resolvedEnvironment.RootPemPath
+    } else {
+      $rootPem = Join-Path -Path $StateDirectory -ChildPath 'AceOutpost-Interception-Root.pem'
+    }
     if (-not $PSBoundParameters.ContainsKey('CredentialSecretName')) {
       $CredentialSecretName = "proxyCredential.Ace.AceOutpost.$($clientSetting.ClientId)"
     }
@@ -200,6 +391,52 @@ function Start-AceOutpostMeteredHarness {
 
     if ($ChromiumProxyBridge -and $LaunchMode -ne 'Wait') {
       throw 'ChromiumProxyBridge requires LaunchMode Wait so the private bridge remains available for the desktop process lifetime.'
+    }
+    if ($CredentialBridge) {
+      if ($ChromiumProxyBridge -or -not [string]::IsNullOrWhiteSpace($PackagedAppUserModelId)) {
+        throw 'CredentialBridge is for console harnesses; packaged desktop apps use ChromiumProxyBridge, which already keeps the credential in the bridge.'
+      }
+      if ($LaunchMode -eq 'Detach') {
+        throw 'CredentialBridge requires LaunchMode Wait or Interactive so the private bridge lives exactly as long as the harness.'
+      }
+      if (-not ('ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge' -as [type])) {
+        $credentialBridgeTypePath = Join-Path $PSScriptRoot '..\lib\AceOutpostDesktopProxyBridge.types.ps1'
+        if (-not (Test-Path -LiteralPath $credentialBridgeTypePath -PathType Leaf)) {
+          throw "The required proxy credential bridge implementation was not found at '$credentialBridgeTypePath'."
+        }
+        . $credentialBridgeTypePath
+      }
+      if (-not ('ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge' -as [type])) {
+        throw 'The required proxy credential bridge type could not be loaded.'
+      }
+      # An older version of this module may have loaded its own type into this process first.
+      if ($ApiCredits -and -not [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge].GetProperty('RefusedHostCounts')) {
+        throw 'This PowerShell process already uses an older proxy credential bridge. Start the API-credit session in a new PowerShell process.'
+      }
+    }
+    if ($expectedMap -and -not ($CredentialBridge -or $ChromiumProxyBridge)) {
+      throw 'A digest-bound launch requires CredentialBridge or ChromiumProxyBridge.'
+    }
+    if ($Client -eq 'ClaudeCode' -and -not $CredentialBridge) {
+      throw 'ClaudeCode requires CredentialBridge. Without it a Claude settings file could send traffic around the proxy, and pinning the route would put the proxy credential on the command line.'
+    }
+    $pinClaudeRoute = $Client -eq 'ClaudeCode' -and $CredentialBridge
+    if ($pinClaudeRoute) {
+      foreach ($helperName in 'Get-AceOutpostClaudeRouteName', 'Add-AceOutpostClaudeRouteSettings', 'Assert-AceOutpostClaudeManagedRoute', 'Remove-AceOutpostClaudeInheritedName') {
+        if (-not (Get-Command -Name $helperName -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot "..\private\$helperName.ps1")
+        }
+      }
+    }
+    if (-not (Get-Command -Name Test-AceOutpostProxyListener -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Test-AceOutpostProxyListener.ps1')
+    }
+    if (($CredentialBridge -or $ChromiumProxyBridge) -and
+        -not (Get-Command -Name Set-AceOutpostCredentialFreeProxyEnvironment -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Set-AceOutpostCredentialFreeProxyEnvironment.ps1')
+    }
+    if ($Client -eq 'Codex' -and -not (Get-Command -Name Set-AceOutpostCodexProviderEnvironment -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Set-AceOutpostCodexProviderEnvironment.ps1')
     }
     if ($GuardPackagedAppReactivation) {
       if ([string]::IsNullOrWhiteSpace($PackagedAppUserModelId) -or -not $ChromiumProxyBridge) {
@@ -270,9 +507,20 @@ function Start-AceOutpostMeteredHarness {
   process {
     $credential = $username = $secret = $proxyUrl = $null
     $process = $bridge = $reactivationGuard = $null
+    $codexApiGateway = $codexApiKey = $codexApi = $null
     $rootCertificate = $rootChain = $null
 
     try {
+      $listenerOwner = $null
+      if ($expectedMap) {
+        $listenerOwner = Get-SelectedListenerOwner -Tier $resolvedEnvironment.Environment -Port $ProxyPort
+      }
+      if ($pinClaudeRoute) {
+        # Checked before the credential is resolved. The endpoint here is a placeholder; the real
+        # one exists only once the bridge listens.
+        Assert-AceOutpostClaudeManagedRoute
+        $null = Add-AceOutpostClaudeRouteSettings -ArgumentList $ArgumentList -BridgeEndpoint 'http://127.0.0.1:1' -NoProxy $NoProxy
+      }
       # Precondition 1 of 3 - CA trust material must be present (packet section 6.3).
       if (-not (Test-Path -LiteralPath $rootPem -PathType Leaf)) {
         throw "AceOutpost interception root was not found at '$rootPem'. Start AceOutpostService and confirm its proxy bootstrap completed before starting a metered harness."
@@ -316,17 +564,8 @@ function Start-AceOutpostMeteredHarness {
       # This closes a gap in both existing tools, neither of which checks the listener at all.
       # It is deliberately only a pre-flight: mid-session listener loss is the deployed
       # listener's contract, not this function's.
-      $tcpClient = $null
-      try {
-        $tcpClient = [System.Net.Sockets.TcpClient]::new()
-        $connectTask = $tcpClient.ConnectAsync('127.0.0.1', $ProxyPort)
-        if (-not $connectTask.Wait($preflightTimeoutMilliseconds) -or -not $tcpClient.Connected) {
-          throw "No AceOutpost proxy listener answered at 127.0.0.1:$ProxyPort within $preflightTimeoutMilliseconds ms. Refusing to start an unmetered $Client harness."
-        }
-      } catch [System.Management.Automation.MethodInvocationException] {
+      if (-not (Test-AceOutpostProxyListener -Port $ProxyPort -TimeoutMilliseconds $preflightTimeoutMilliseconds)) {
         throw "No AceOutpost proxy listener answered at 127.0.0.1:$ProxyPort within $preflightTimeoutMilliseconds ms. Refusing to start an unmetered $Client harness."
-      } finally {
-        if ($null -ne $tcpClient) { $tcpClient.Dispose() }
       }
 
       # Resolve the harness executable before touching the credential, so a PATH failure
@@ -343,6 +582,11 @@ function Start-AceOutpostMeteredHarness {
       if (-not (Test-Path -LiteralPath $resolvedHarnessPath -PathType Leaf)) {
         throw "The $Client harness executable was not found at '$resolvedHarnessPath'."
       }
+      if ($ApiCredits) {
+        # Checked before a secret is read. The port is a placeholder until the gateway listens.
+        $codexApiSettings = Resolve-AceOutpostCodexApiSettings -HarnessPath $resolvedHarnessPath -WorkingDirectory $WorkingDirectory
+        $null = Get-AceOutpostCodexApiArguments -GatewayPort 1 -ContextWindow $codexApiSettings.ContextWindow -Model $codexApiBinding.AllowedModels[0] -ArgumentList $ArgumentList
+      }
 
       # Precondition 3 of 3 - the credential must resolve to a valid pair (packet section 6.2).
       # Resolved last so the secret's lifetime in this process is as short as possible.
@@ -351,7 +595,11 @@ function Start-AceOutpostMeteredHarness {
         throw 'Get-SecretATAP is required to resolve the AceOutpost proxy credential but is unavailable.'
       }
 
-      $credential = Get-SecretATAP -SecretName $CredentialSecretName
+      try {
+        $credential = Get-SecretATAP -SecretName $CredentialSecretName -ErrorAction Stop
+      } catch {
+        throw "The AceOutpost proxy credential SecretName '$CredentialSecretName' could not be resolved."
+      }
       if ($credential -is [securestring]) {
         $credential = [System.Net.NetworkCredential]::new('', $credential).Password
       }
@@ -360,9 +608,14 @@ function Start-AceOutpostMeteredHarness {
         throw "The proxy credential resolved from '$CredentialSecretName' is not a valid username:secret pair."
       }
 
-      $username = [Uri]::EscapeDataString(([string]$credential).Substring(0, $separator))
-      $secret = [Uri]::EscapeDataString(([string]$credential).Substring($separator + 1))
-      $proxyUrl = "http://${username}:${secret}@127.0.0.1:$ProxyPort"
+      if ($CredentialBridge -or $ChromiumProxyBridge) {
+        # The child never receives userinfo. The real endpoint is set once the bridge listens.
+        $proxyUrl = $null
+      } else {
+        $username = [Uri]::EscapeDataString(([string]$credential).Substring(0, $separator))
+        $secret = [Uri]::EscapeDataString(([string]$credential).Substring($separator + 1))
+        $proxyUrl = "http://${username}:${secret}@127.0.0.1:$ProxyPort"
+      }
 
       # Compose the child's block. ProcessStartInfo.Environment is pre-populated with a copy of
       # this process's environment; mutating it affects only the block handed to CreateProcess.
@@ -378,10 +631,22 @@ function Start-AceOutpostMeteredHarness {
         $null = $startInfo.ArgumentList.Add($argument)
       }
 
+      # Lowercase because URL parsers lowercase the host, so the entry also matches in a client
+      # that compares NO_PROXY case-sensitively. -notcontains is case-insensitive, so a caller's
+      # own spelling of this host is kept rather than duplicated.
+      $effectiveNoProxy = $NoProxy
+      if (-not $ExcludeCurrentHostFromNoProxy) {
+        $currentHostName = [Environment]::MachineName.ToLowerInvariant()
+        if (@($NoProxy -split ',' | ForEach-Object { $_.Trim() }) -notcontains $currentHostName) {
+          $effectiveNoProxy = "$NoProxy,$currentHostName"
+          Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Appended current host '$currentHostName' to the child's NO_PROXY entry."
+        }
+      }
+
       $composed = [ordered]@{
         HTTP_PROXY  = $proxyUrl
         HTTPS_PROXY = $proxyUrl
-        NO_PROXY    = $NoProxy
+        NO_PROXY    = $effectiveNoProxy
       }
       $composed[$clientSetting.TrustVariable] = $rootPem
       if ($Client -eq 'ClaudeCode') {
@@ -390,12 +655,30 @@ function Start-AceOutpostMeteredHarness {
         # probe, which is separately authorized by the listener's exact closed route.
         $composed['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1'
       }
+      if ($Client -eq 'Codex') {
+        # Codex Desktop opens its long-lived cloud connection from a Node.js process, which uses
+        # HTTPS_PROXY only when this is 1. Without it that connection goes around AceOutpost.
+        $composed['NODE_USE_ENV_PROXY'] = '1'
+      }
       foreach ($name in $composed.Keys) {
-        $startInfo.Environment[$name] = $composed[$name]
+        if ($null -ne $composed[$name]) { $startInfo.Environment[$name] = $composed[$name] }
       }
       if ($startInfo.Environment.ContainsKey('NODE_TLS_REJECT_UNAUTHORIZED')) {
         $null = $startInfo.Environment.Remove('NODE_TLS_REJECT_UNAUTHORIZED')
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Removed inherited NODE_TLS_REJECT_UNAUTHORIZED from the child environment block.'
+      }
+
+      # A key in the calling process can never turn a subscription launch into a paid one.
+      if ($Client -eq 'Codex') {
+        $codexRemovedNames = @(Set-AceOutpostCodexProviderEnvironment -StartInfo $startInfo -ApiCredits:$ApiCredits)
+      }
+      if ($RequireCredentialFreeDesktop -and $Client -eq 'ClaudeDesktop') {
+        # The strict Desktop route uses native sign-in, with no ambient provider API credentials.
+        foreach ($name in @($startInfo.Environment.Keys)) {
+          if ($name -in 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY') {
+            $null = $startInfo.Environment.Remove($name)
+          }
+        }
       }
 
       # Invocation markers (Task 15.190.e contract section 5.3). Assigned UNCONDITIONALLY when
@@ -428,9 +711,28 @@ function Start-AceOutpostMeteredHarness {
       $bridgeAcceptedConnectionCount = $null
       $bridgeRejectedConnectionCount = $null
       $bridgeBoundToDesktop = $false
+      $claudeRoutePinned = $false
+      $claudeRemovedNames = @()
       $reactivationGuardTerminatedCount = $null
 
       if ($PSCmdlet.ShouldProcess("$Client harness '$resolvedHarnessPath' ($LaunchMode)", 'Start with a private AceOutpost proxy environment block')) {
+        if ($null -ne $resolvedEnvironment) {
+          # Bind the selected name/path rather than consulting an ambient selector again.
+          $currentBinding = Resolve-AceOutpostInterceptionEnvironment -Environment $resolvedEnvironment.Environment -MapPath $resolvedEnvironment.MapPath
+          if ($currentBinding.Environment -ne $resolvedEnvironment.Environment -or
+              $currentBinding.ProxyPort -ne $ProxyPort -or $currentBinding.RootPemPath -ne $rootPem -or
+              $currentBinding.RootCertificateSha256 -ne $resolvedEnvironment.RootCertificateSha256 -or
+              $currentBinding.EnvironmentMapSha256 -ne $resolvedEnvironment.EnvironmentMapSha256 -or
+              $currentBinding.RootPemSha256 -ne $resolvedEnvironment.RootPemSha256) {
+            throw 'The AceOutpost environment binding changed before process creation.'
+          }
+          if ($expectedMap) {
+            $currentOwner = Get-SelectedListenerOwner -Tier $resolvedEnvironment.Environment -Port $ProxyPort
+            if ($currentOwner.ProcessId -ne $listenerOwner.ProcessId -or $currentOwner.ServiceName -ne $listenerOwner.ServiceName) {
+              throw 'The selected AceOutpost listener owner changed before process creation.'
+            }
+          }
+        }
         if ($ChromiumProxyBridge) {
           $bridge = [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
           $bridge.Start()
@@ -438,6 +740,55 @@ function Start-AceOutpostMeteredHarness {
           $null = $startInfo.ArgumentList.Add("--proxy-server=$bridgeEndpoint")
           $null = $startInfo.ArgumentList.Add('--proxy-bypass-list=<-loopback>')
           $null = $startInfo.ArgumentList.Add('--disable-quic')
+          Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
+          $credential = $null
+        }
+        if ($ApiCredits) {
+          if ((Resolve-AceOutpostCodexApiBinding -Path $codexApiBinding.Path).BindingSha256 -ne $codexApiBinding.BindingSha256) {
+            throw 'The Codex API binding changed before process creation.'
+          }
+          try {
+            $codexApiKey = Get-SecretATAP -SecretName $codexApiKeySecretName -ErrorAction Stop
+          } catch {
+            throw "The OpenAI key SecretName '$codexApiKeySecretName' could not be resolved."
+          }
+          if ($codexApiKey -is [securestring]) {
+            $codexApiKey = [System.Net.NetworkCredential]::new('', $codexApiKey).Password
+          }
+          # The gateway refuses a key that is not the one the binding file names.
+          $codexApiGateway = [ATAP.Utilities.PowerShell.AceOutpostCodexApiGateway]::new(
+            $ProxyPort, [string]$credential, $rootPem, $resolvedEnvironment.RootCertificateSha256,
+            [string]$codexApiKey, $codexApiBinding.KeySha256,
+            $codexApiBinding.OrganizationId, $codexApiBinding.ProjectId, $codexApiBinding.OrganizationHeader,
+            $codexApiBinding.AllowedModels, $codexApiBinding.AllowedServiceTiers, $codexApiBinding.AllowedHostedTools)
+          $codexApiKey = $null
+          $codexApiGateway.Start()
+          $startInfo.ArgumentList.Clear()
+          foreach ($argument in Get-AceOutpostCodexApiArguments -GatewayPort $codexApiGateway.LocalPort -ContextWindow $codexApiSettings.ContextWindow -Model $codexApiBinding.AllowedModels[0] -ArgumentList $ArgumentList) {
+            $startInfo.ArgumentList.Add($argument)
+          }
+        }
+        if ($CredentialBridge) {
+          $bridge = if ($ApiCredits) {
+            [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential, $codexApiRefusedHosts)
+          } else {
+            [ATAP.Utilities.PowerShell.AceOutpostDesktopProxyBridge]::new($ProxyPort, [string]$credential)
+          }
+          $bridge.Start()
+          $bridgeEndpoint = "http://127.0.0.1:$($bridge.LocalPort)"
+          Set-AceOutpostCredentialFreeProxyEnvironment -StartInfo $startInfo -BridgeEndpoint $bridgeEndpoint
+          $credential = $null
+          if ($pinClaudeRoute) {
+            $pinnedArguments = Add-AceOutpostClaudeRouteSettings -ArgumentList $ArgumentList -BridgeEndpoint $bridgeEndpoint -NoProxy $effectiveNoProxy
+            $startInfo.ArgumentList.Clear()
+            foreach ($argument in $pinnedArguments) { $startInfo.ArgumentList.Add($argument) }
+            $claudeRemovedNames = @(Remove-AceOutpostClaudeInheritedName -StartInfo $startInfo)
+            $claudeRoutePinned = $true
+            if ($claudeRemovedNames.Count -gt 0) {
+              Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message "Did not pass on inherited names that are not on the known list: $($claudeRemovedNames -join ', ')."
+            }
+            Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose -Message 'Pinned the proxy route, API address and provider in the Claude Code --settings document.'
+          }
         }
 
         if ($LaunchMode -eq 'Wait' -and -not $ChromiumProxyBridge) {
@@ -457,11 +808,6 @@ function Start-AceOutpostMeteredHarness {
           if ($PSBoundParameters.ContainsKey('PackagedAppBootstrapExecutablePath')) {
             # The bridge adds the proxy credential after checking the desktop process tree.
             # No credential-bearing proxy URL enters the packaged app or an ambient scope.
-            $startInfo.Environment['HTTP_PROXY'] = $bridgeEndpoint
-            $startInfo.Environment['HTTPS_PROXY'] = $bridgeEndpoint
-            foreach ($inheritedProxyName in @('ALL_PROXY', 'WS_PROXY', 'WSS_PROXY')) {
-              $null = $startInfo.Environment.Remove($inheritedProxyName)
-            }
             $privateLaunch = $null
             try {
               $privateLaunch = [ATAP.Utilities.PowerShell.PackagedAppPrivateLauncher]::Prepare(
@@ -513,6 +859,73 @@ function Start-AceOutpostMeteredHarness {
           if ($null -ne $reactivationGuard) {
             $reactivationGuardTerminatedCount = $reactivationGuard.TerminatedProcessCount
           }
+        } elseif ($CredentialBridge) {
+          try {
+            $bridge.SetAllowedRootProcess($processId)
+          } catch {
+            try { $process.Kill($true) } catch { }
+            throw "The proxy credential bridge could not bind authorization to the launched process. The harness was terminated: $($_.Exception.Message)"
+          }
+          if ($ApiCredits) {
+            try {
+              $codexApiGateway.BindToProcess($processId)
+            } catch {
+              try { $process.Kill($true) } catch { }
+              throw "The Codex API gateway could not be bound to the launched process. Codex was terminated: $($_.Exception.Message)"
+            }
+          }
+          if ($LaunchMode -eq 'Wait') {
+            $outputTask = $process.StandardOutput.ReadToEndAsync()
+            $errorTask = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit()
+            $standardOutput = $outputTask.GetAwaiter().GetResult()
+            $standardError = $errorTask.GetAwaiter().GetResult()
+          } else {
+            $process.WaitForExit()
+          }
+          $exitCode = $process.ExitCode
+          $bridgeAcceptedConnectionCount = $bridge.AcceptedConnectionCount
+          $bridgeRejectedConnectionCount = $bridge.RejectedConnectionCount
+          if ($ApiCredits) {
+            # Closed first: it ends or waits for requests that are still running, so the counts are final.
+            $codexApiGateway.Dispose()
+            # Names and counts only: no key, header value or request text.
+            $codexApi = [PSCustomObject]@{
+              Status                 = if ($codexApiGateway.CloseReason -eq 'OrganizationMismatch') { 'Failed' }
+              elseif ($codexApiGateway.ForwardedRequestCount -eq 0) { 'RouteNotExercised' }
+              elseif ($codexApiGateway.AnsweredRequestCount -eq 0) { 'NotAnswered' }
+              else { 'RouteExercised' }
+              BillingProof           = 'NotEvaluated'
+              ProviderKeySecretName  = $codexApiKeySecretName
+              KeyId                  = $codexApiBinding.KeyId
+              OrganizationId         = $codexApiBinding.OrganizationId
+              ProjectId              = $codexApiBinding.ProjectId
+              MonthlyLimitUsd        = $codexApiBinding.MonthlyLimitUsd
+              BindingSha256          = $codexApiBinding.BindingSha256
+              HarnessSha256          = $codexApiSettings.HarnessSha256
+              ContextWindow          = $codexApiSettings.ContextWindow
+              GatewayEndpoint        = "http://127.0.0.1:$($codexApiGateway.LocalPort)/v1"
+              ForwardedRequestCount  = $codexApiGateway.ForwardedRequestCount
+              AnsweredRequestCount   = $codexApiGateway.AnsweredRequestCount
+              RefusedRequestCount    = $codexApiGateway.RefusedRequestCount
+              RefusedConnectionCount = $codexApiGateway.RefusedConnectionCount
+              Refusals               = $codexApiGateway.Refusals
+              FirstRequestId         = $codexApiGateway.FirstRequestId
+              LastRequestId          = $codexApiGateway.LastRequestId
+              ObservedOrganization   = $codexApiGateway.ObservedOrganization
+              CloseReason            = $codexApiGateway.CloseReason
+              ServiceTiers           = $codexApiGateway.ServiceTiers
+              ToolTypes              = $codexApiGateway.ToolTypes
+              RefusedValues          = $codexApiGateway.RefusedValues
+              DroppedHeaders         = $codexApiGateway.DroppedHeaders
+              RefusedHosts           = $bridge.RefusedHostCounts
+              RemovedVariableNames   = $codexRemovedNames
+            }
+          }
+        } elseif ($LaunchMode -eq 'Interactive') {
+          # The child shares this console; nothing is redirected.
+          $process.WaitForExit()
+          $exitCode = $process.ExitCode
         } elseif ($LaunchMode -eq 'Wait') {
           # R-34. Both redirected streams begin draining here, BEFORE the wait below. Waiting
           # on the process while either redirected buffer can still fill is a deadlock, and a
@@ -526,7 +939,7 @@ function Start-AceOutpostMeteredHarness {
         }
       }
 
-      [PSCustomObject]@{
+      $result = [PSCustomObject]@{
         Client                  = $Client
         ClientId                = $clientSetting.ClientId
         LaunchMode              = $LaunchMode
@@ -536,26 +949,52 @@ function Start-AceOutpostMeteredHarness {
         HarnessPath             = $resolvedHarnessPath
         WorkingDirectory        = $WorkingDirectory
         ProxyEndpoint           = "http://127.0.0.1:$ProxyPort"
+        AceOutpostEnvironment   = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.Environment } else { $null }
+        EnvironmentMapSha256    = if ($null -ne $resolvedEnvironment) { $resolvedEnvironment.EnvironmentMapSha256 } else { $null }
+        InterceptionRootPath    = $rootPem
         ChromiumProxyBridgeEnabled = [bool]$ChromiumProxyBridge
-        ChromiumProxyEndpoint   = $bridgeEndpoint
+        ChromiumProxyEndpoint   = if ($ChromiumProxyBridge) { $bridgeEndpoint } else { $null }
+        CredentialBridgeEnabled = [bool]$CredentialBridge
+        CredentialBridgeEndpoint = if ($CredentialBridge) { $bridgeEndpoint } else { $null }
+        ClaudeRoutePinned       = $claudeRoutePinned
+        ClaudeRemovedVariableNames = $claudeRemovedNames
+        MeteredTrafficObserved  = if ($null -ne $bridgeAcceptedConnectionCount) { $bridgeAcceptedConnectionCount -gt 0 } else { $null }
         BridgeAcceptedConnectionCount = $bridgeAcceptedConnectionCount
         BridgeRejectedConnectionCount = $bridgeRejectedConnectionCount
         ReactivationGuardEnabled = [bool]$GuardPackagedAppReactivation
         ReactivationGuardTerminatedCount = $reactivationGuardTerminatedCount
         TrustVariable           = $clientSetting.TrustVariable
         CredentialSecretName    = $CredentialSecretName
+        ProviderApiKeySecretName = $null
+        ProviderApiKeyInjected  = $false
         ComposedVariableNames   = @($composed.Keys)
         ArgumentCount           = @($ArgumentList).Count
         StandardOutput          = $standardOutput
         StandardError           = $standardError
       }
+      if ($ApiCredits) {
+        # Traffic through the proxy bridge does not show that the paid route was used.
+        if ($null -ne $codexApi) { $result.MeteredTrafficObserved = $codexApi.ForwardedRequestCount -gt 0 }
+        $result | Add-Member -NotePropertyName CodexApi -NotePropertyValue $codexApi
+      }
+      $result
     } catch {
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message "AceOutpost metered harness launch failed: $($_.Exception.Message)"
+      if ($ApiCredits) {
+        if ($null -ne $codexApiGateway) { try { $codexApiGateway.Dispose() } catch { Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Error -Message 'The Codex API gateway could not be closed cleanly.' } }
+        # For the caller's receipt: a session that failed may already have paid requests.
+        $_.Exception.Data['CodexApiCounts'] = [pscustomobject]@{
+          ForwardedRequestCount = if ($null -ne $codexApiGateway) { $codexApiGateway.ForwardedRequestCount } else { 0 }
+          AnsweredRequestCount  = if ($null -ne $codexApiGateway) { $codexApiGateway.AnsweredRequestCount } else { 0 }
+          FirstRequestId        = if ($null -ne $codexApiGateway) { $codexApiGateway.FirstRequestId } else { $null }
+          LastRequestId         = if ($null -ne $codexApiGateway) { $codexApiGateway.LastRequestId } else { $null }
+        }
+      }
       throw
     } finally {
       # Scrub the credential and every derivative from this process. The composed values live
       # on in the child's block only, which is the entire point of the design.
-      $credential = $username = $secret = $proxyUrl = $null
+      $credential = $username = $secret = $proxyUrl = $codexApiKey = $null
       $rootCertificateSha256 = $rootCertificateThumbprint = $null
       $composed = $null
       $startInfo = $null
@@ -563,7 +1002,12 @@ function Start-AceOutpostMeteredHarness {
       # it was protecting is already gone.
       if ($null -ne $reactivationGuard) { $reactivationGuard.Dispose() }
       if ($null -ne $bridge) { $bridge.Dispose() }
-      if ($null -ne $process -and $LaunchMode -eq 'Wait') { $process.Dispose() }
+      if ($null -ne $codexApiGateway) {
+        # Written here so that a failed session also leaves a record of what may have been charged.
+        Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Message "Codex API gateway closed: $($codexApiGateway.ForwardedRequestCount) requests forwarded, $($codexApiGateway.AnsweredRequestCount) answered, last request ID $($codexApiGateway.LastRequestId)."
+        $codexApiGateway.Dispose()
+      }
+      if ($null -ne $process -and $LaunchMode -in 'Wait', 'Interactive') { $process.Dispose() }
     }
   }
 

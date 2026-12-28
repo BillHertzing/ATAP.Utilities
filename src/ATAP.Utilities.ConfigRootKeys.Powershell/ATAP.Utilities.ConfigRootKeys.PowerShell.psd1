@@ -12,7 +12,7 @@
     RootModule           = 'ATAP.Utilities.ConfigRootKeys.Powershell.psm1'
 
     # Version number of this module.
-    ModuleVersion        = '0.1.4'
+    ModuleVersion        = '0.1.22'
 
     # Supported PSEditions
     CompatiblePSEditions = 'Desktop', 'Core'
@@ -80,10 +80,14 @@
     FunctionsToExport    = 'Add-DatabasesConfigRootKeys',
     'Add-PackageRepositoriesConfigRootKeys',
     'Set-BuildMasterConfigRootKeys',
+    'Set-ContentSummaryConfigRootKeys',
     'Set-CoreConfigRootKeys',
     'Set-DatabasesAceCommanderConfigRootKeys',
     'Set-DatabasesATAPUtilitiesConfigRootKeys',
     'Set-GlobalConfigRootKeys',
+    'Set-OrchestrationConfigRootKeys',
+    'Set-PackageOwnershipConfigRootKeys',
+    'Set-PkiConfigRootKeys',
     'Set-RulesManagementConfigRootKeys',
     'Set-SqlInstanceTopologyConfigRootKeys',
     'Set-SystemParityMonitorConfigRootKeys'
@@ -147,4 +151,3 @@
     # DefaultCommandPrefix = ''
 
 }
-

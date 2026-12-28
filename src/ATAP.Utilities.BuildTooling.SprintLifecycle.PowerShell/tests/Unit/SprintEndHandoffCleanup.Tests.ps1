@@ -4,9 +4,12 @@ BeforeAll {
   $repoRoot = Split-Path (Split-Path $moduleRoot -Parent) -Parent
   $script:evidenceRoot = Join-Path $repoRoot '_generated/Sprint0015/SprintEnd-ContractCorrections-20261014/handoff'
   New-Item -ItemType Directory -Path $script:evidenceRoot -Force | Out-Null
+  # New-SprintEndHandoff requires an absolute working evidence root outside every repository worktree.
+  $script:workingEvidenceRoot = Join-Path $TestDrive 'evidence'
   function Get-GeneratedHandoffScript {
     param([hashtable]$Extra = @{})
     $parameters = @{
+      EvidenceRoot = $script:workingEvidenceRoot
       GitRoot = $script:evidenceRoot
       WorktreePaths = @((Join-Path $script:evidenceRoot 'Ace-wt-45-Sprint-0015-work-items'))
       OutputPath = Join-Path $script:evidenceRoot 'HANDOFF.Sprint0015.md'
@@ -57,6 +60,8 @@ Describe 'Generated SprintEnd handoff cleanup contract' -Tag 'Unit' {
     $actual.DatabaseCleanupTargets[1].Databases.Count | Should -Be 1
     $actual.Apply | Should -BeTrue
     $actual.Confirm | Should -BeFalse
+    # The generated cleanup must forward the caller-bound working evidence root.
+    $actual.EvidenceRoot | Should -BeExactly ([IO.Path]::GetFullPath($script:workingEvidenceRoot))
   }
 
   It 'rejects explicit empty or invalid targets instead of turning them into defaults' {

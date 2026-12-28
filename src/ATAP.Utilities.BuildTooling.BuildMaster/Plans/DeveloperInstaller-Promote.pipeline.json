@@ -1,0 +1,120 @@
+{
+  "Name": "DeveloperInstaller-Promote",
+  "Description": "Promote an already published Developer Installer package one feed at a time, with the same bytes. No build, signing or upload.",
+  "Stages": [
+    {
+      "Name": "Development",
+      "Description": "Take the package from the Experimental feed. Compare the bytes on every lower feed, promote one hop and read the package back.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-Promote.otter",
+          "EnvironmentName": "Development",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Integration",
+      "Description": "Take the package from the Development feed. Compare the bytes on every lower feed, promote one hop and read the package back.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-Promote.otter",
+          "EnvironmentName": "Integration",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "QA",
+      "Description": "Take the package from the Integration feed. Compare the bytes on every lower feed, promote one hop and read the package back.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-Promote.otter",
+          "EnvironmentName": "QA",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    },
+    {
+      "Name": "Production",
+      "Description": "Take the package from the QA feed. Needs the independent review receipt. Compare the bytes on every lower feed, promote one hop and read the package back.",
+      "Targets": [
+        {
+          "ScriptId": "global::DeveloperInstaller-Promote.otter",
+          "EnvironmentName": "Production",
+          "ServerNames": [
+            "localhost"
+          ],
+          "ServerRoleNames": [],
+          "DefaultServerContext": 1
+        }
+      ],
+      "Gate": {
+        "UserApprovals": [],
+        "GroupApprovals": [],
+        "DeploymentWindows": [],
+        "AutomatedChecks": {
+          "Issues": {
+            "Statuses": []
+          }
+        },
+        "AutomaticApprovals": []
+      },
+      "AutoPromote": false,
+      "AllowMultipleActiveBuilds": false
+    }
+  ],
+  "TemplateVariables": [],
+  "EventListeners": []
+}

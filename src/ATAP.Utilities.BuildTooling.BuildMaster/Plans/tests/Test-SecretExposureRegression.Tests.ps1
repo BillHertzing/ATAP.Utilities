@@ -160,57 +160,131 @@ Describe 'SEC-T1 — New-ReleaseBundleBuildMasterPackage.ps1 must not require Pr
 Describe 'SEC-T1 — Build artifact folders must not contain a known secret prefix' {
 
     BeforeAll {
-        # Resolve repo root: climb until _generated/ exists or we hit the drive root
-        $search = $script:PlansDir
-        $repoRoot = $null
-        while ($search -and $search -ne (Split-Path $search -Parent)) {
-            if (Test-Path (Join-Path $search '_generated')) {
-                $repoRoot = $search
-                break
+        # The conventional ProGet key variable, assigned a value.
+        $script:SentinelPattern = 'PROGET_APIKEY_\w+\s*='
+
+        # An API key name followed by a token of 32 or more characters. Covers "ApiKey: x",
+        # quoted and escaped JSON ("ApiKey":"x"), headers, query strings and "-ProGetApiKey x".
+        $script:ApiKeyPattern = '(?i)api[-_]?key[\\"'']*(?:\s*[:=]\s*|\s+)[\\"'']*[A-Za-z0-9_\-]{32,}'
+
+        function Get-BuildMasterLogRoot {
+            # Returns each existing folder that holds BuildMaster output: the repository's
+            # _generated\buildmaster and <artifacts root>\BuildMaster. A _generated folder without
+            # a buildmaster child (for example Plans\tests\_generated) must not end the search.
+            param([string] $StartPath, [string] $ArtifactsRoot)
+
+            $search = [IO.Path]::GetFullPath($StartPath)
+            while ($search) {
+                $candidate = Join-Path $search '_generated\buildmaster'
+                if (Test-Path -LiteralPath $candidate -PathType Container) {
+                    $candidate
+                    break
+                }
+                $search = [IO.Path]::GetDirectoryName($search)
             }
-            $search = Split-Path $search -Parent
-        }
-        $script:GeneratedBuildMasterRoot = if ($repoRoot) {
-            Join-Path $repoRoot '_generated\buildmaster'
-        }
-        else {
-            $null
+            if ($ArtifactsRoot) {
+                $candidate = Join-Path $ArtifactsRoot 'BuildMaster'
+                if (Test-Path -LiteralPath $candidate -PathType Container) { $candidate }
+            }
         }
 
-        # Sentinel prefix: any value that starts with the conventional ProGet key prefix.
-        # The actual key value is never stored here; we match the env var NAME instead.
-        # In practice, no file under _generated/buildmaster/ should contain the raw
-        # 13-character placeholder 'PROGET_APIKEY_' as a value (only as a variable name).
-        $script:SentinelPattern = 'PROGET_APIKEY_\w+\s*='
+        function Get-BuildMasterLogFile {
+            param([string[]] $Root)
+
+            $options = [IO.EnumerationOptions]::new()
+            $options.RecurseSubdirectories = $true
+            $options.IgnoreInaccessible = $false
+            $options.AttributesToSkip = [IO.FileAttributes]::ReparsePoint
+            foreach ($folder in $Root) {
+                foreach ($file in [IO.Directory]::EnumerateFiles($folder, '*', $options)) {
+                    if ([IO.Path]::GetExtension($file) -in '.log', '.tmp', '.json', '.txt') { $file }
+                }
+            }
+        }
+
+        function Find-SecretExposure {
+            # Returns "file:line" for each match. Never returns or prints the matched text.
+            param([string[]] $File, [string] $Pattern)
+
+            foreach ($path in $File) {
+                # Share for writing and deletion so a running build does not block the scan.
+                $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+                try { $content = [IO.StreamReader]::new($stream).ReadToEnd() }
+                finally { $stream.Dispose() }
+                foreach ($match in [regex]::Matches($content, $Pattern)) {
+                    $line = $content.Substring(0, $match.Index).Split("`n").Count
+                    "${path}:$line"
+                }
+            }
+        }
+
+        $artifactsRoot = $env:ARTIFACTS_PATH
+        if (-not $artifactsRoot) { $artifactsRoot = [Environment]::GetEnvironmentVariable('ARTIFACTS_PATH', 'Machine') }
+        $script:LogRoots = @(Get-BuildMasterLogRoot -StartPath $PSScriptRoot -ArtifactsRoot $artifactsRoot)
+        $script:SearchedText = if ($script:LogRoots) { $script:LogRoots -join '; ' } else { '(none)' }
+        $script:LogFiles = @(Get-BuildMasterLogFile -Root $script:LogRoots)
     }
 
-    It '_generated/buildmaster folder does not exist or contains no files matching the sentinel pattern' {
-        if ($null -eq $script:GeneratedBuildMasterRoot -or
-            -not (Test-Path -LiteralPath $script:GeneratedBuildMasterRoot -PathType Container)) {
-            Set-ItResult -Skipped -Because '_generated/buildmaster does not exist on this workstation'
-            return
-        }
-        $hits = Get-ChildItem -LiteralPath $script:GeneratedBuildMasterRoot -Recurse -File |
-            Where-Object { $_.Extension -in @('.log', '.tmp', '.json', '.txt') } |
-            Select-String -Pattern $script:SentinelPattern -SimpleMatch:$false |
-            Select-Object -First 5
+    It 'BuildMaster output contains no files matching the sentinel pattern' {
+        # Fail, because Pester reports a run with only inconclusive or skipped tests as Passed.
+        $script:LogFiles.Count | Should -BeGreaterThan 0 -Because "NOTHING WAS SCANNED: no BuildMaster log files were found. Existing folders searched: $script:SearchedText"
+        $hits = @(Find-SecretExposure -File $script:LogFiles -Pattern $script:SentinelPattern)
         $hits | Should -BeNullOrEmpty -Because 'no build artifact file should contain a ProGet API key assignment'
     }
 
-    It 'publish.log files under _generated/buildmaster do not contain a raw API key value (pattern: long hex string)' {
-        if ($null -eq $script:GeneratedBuildMasterRoot -or
-            -not (Test-Path -LiteralPath $script:GeneratedBuildMasterRoot -PathType Container)) {
-            Set-ItResult -Skipped -Because '_generated/buildmaster does not exist on this workstation'
-            return
+    It 'BuildMaster output, including publish logs, does not contain a raw API key value' {
+        @($script:LogFiles | Where-Object { $_ -like '*.publish.log' }).Count | Should -BeGreaterThan 0 -Because "NO PUBLISH LOG WAS SCANNED: none was found. Existing folders searched: $script:SearchedText"
+        $hits = @(Find-SecretExposure -File $script:LogFiles -Pattern $script:ApiKeyPattern)
+        $hits | Should -BeNullOrEmpty -Because 'no build artifact file should contain a raw API key value'
+    }
+
+    Context 'Scanner behavior with synthetic values' {
+
+        BeforeAll { $script:FakeKey = 'fake0key' * 5 }
+
+        It 'finds a key written as <Form>' -ForEach @(
+            @{ Form = 'plain text'; Template = 'ApiKey: {0}' }
+            @{ Form = 'a header'; Template = 'X-ApiKey: {0}' }
+            @{ Form = 'quoted JSON'; Template = '{{"ApiKey":"{0}"}}' }
+            @{ Form = 'spaced JSON'; Template = '{{ "api_key" : "{0}" }}' }
+            @{ Form = 'escaped JSON'; Template = '{{\"ApiKey\":\"{0}\"}}' }
+            @{ Form = 'a query string'; Template = 'https://fixture.invalid/?apikey={0}' }
+            @{ Form = 'a command argument'; Template = '-ProGetApiKey {0} -Feed x' }
+        ) {
+            $file = Join-Path $TestDrive 'form.publish.log'
+            Set-Content -LiteralPath $file -Value ($Template -f $script:FakeKey)
+            Find-SecretExposure -File $file -Pattern $script:ApiKeyPattern | Should -BeExactly "${file}:1"
         }
-        $publishLogs = Get-ChildItem -LiteralPath $script:GeneratedBuildMasterRoot -Recurse -Filter '*.publish.log'
-        foreach ($log in $publishLogs) {
-            $content = Get-Content -LiteralPath $log.FullName -Raw
-            # A ProGet API key is typically a 36+ character alphanumeric/hyphen token.
-            # If a line in the log contains such a token right after "ApiKey" or "api-key",
-            # that is a leak. We use a conservative heuristic pattern.
-            $content | Should -Not -Match '(?i)(apikey|api-key|x-apikey)\s*[:=]\s*[A-Za-z0-9\-]{36,}' `
-                -Because "publish.log '$($log.FullName)' must not contain a raw API key value"
+
+        It 'reports file and line for each match without the value' {
+            $file = Join-Path $TestDrive 'lines.json'
+            Set-Content -LiteralPath $file -Value @('{', "`"ApiKey`": `"$script:FakeKey`",", '"other": 1,', "`"ApiKey`": `"$script:FakeKey`"", '}')
+            $hits = @(Find-SecretExposure -File $file -Pattern $script:ApiKeyPattern)
+            $hits | Should -Be @("${file}:2", "${file}:4")
+            ($hits -join ' ') | Should -Not -Match $script:FakeKey
+        }
+
+        It 'does not report a SecretName, a short value or a masked value' {
+            $file = Join-Path $TestDrive 'clean.log'
+            Set-Content -LiteralPath $file -Value @('ApiKeySecretName: ProGet.BuildMaster.API.Key', 'ApiKey: none', '"ApiKey":"********"')
+            Find-SecretExposure -File $file -Pattern $script:ApiKeyPattern | Should -BeNullOrEmpty
+        }
+
+        It 'searches past a _generated folder that has no buildmaster child and adds the artifacts root' {
+            $repo = Join-Path $TestDrive 'repo'
+            $tests = Join-Path $repo 'src\Plans\tests'
+            $artifacts = Join-Path $TestDrive 'artifacts'
+            $expected = (Join-Path $repo '_generated\buildmaster'), (Join-Path $artifacts 'BuildMaster')
+            foreach ($folder in @((Join-Path $tests '_generated\_promoted-modules')) + $expected) {
+                $null = New-Item -ItemType Directory -Path $folder -Force
+            }
+            Get-BuildMasterLogRoot -StartPath $tests -ArtifactsRoot $artifacts | Should -Be $expected
+        }
+
+        It 'returns no artifacts root when BuildMaster output is absent there' {
+            $empty = Join-Path $TestDrive 'empty'
+            $null = New-Item -ItemType Directory -Path $empty -Force
+            @(Get-BuildMasterLogRoot -StartPath $empty -ArtifactsRoot $empty) | Should -Not -Contain (Join-Path $empty 'BuildMaster')
         }
     }
 }

@@ -96,6 +96,8 @@ Describe 'Login scheduled-task lifecycle integration' -Tag 'Unit' {
     $script:endParameters = @{
       GitRoot = $script:gitRoot; PlanningRoot = $script:planning; SharedVSCodeWorktreePath = $script:shared
       WorktreePaths = @($script:utilities, $script:shared); VerifyCheckpoints = $true; Confirm = $false
+      # Live boundary, cleanup and handoff phases require an absolute evidence root outside every worktree.
+      EvidenceRoot = (Join-Path $TestDrive 'evidence')
     }
   }
 

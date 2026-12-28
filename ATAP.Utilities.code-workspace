@@ -397,7 +397,7 @@
     "dotnet.defaultSolution": "ATAP.Utilities.sln",
     "powershell.cwd": "ATAP.Utilities (Root)",
     "atap.sharedVSCode.repoRoot": "C:\\dropbox\\whertzing\\GitHub\\SharedVSCode",
-    "atap.sharedVSCode.templateRef": "SharedVSCode-wt-70-Sprint-0017-work-items",
-    "atap.sharedVSCode.profile": "sprint-0017"
+    "atap.sharedVSCode.templateRef": "main",
+    "atap.sharedVSCode.profile": "default"
   }
 }

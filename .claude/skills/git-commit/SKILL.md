@@ -55,7 +55,7 @@ dot-source the stable repo's copy instead of the sprint-local one. Search the
 family's public folders instead:
 
 ```powershell
-$ghRoot  = 'C:\Dropbox\whertzing\GitHub'
+$ghRoot  = 'E:\GitHub'
 
 $candidate = Get-ChildItem $ghRoot -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '^ATAP\.Utilities-wt-\d+-[Ss]print-\d{4}-' } |
@@ -97,7 +97,7 @@ Replace the `Paths` list with the actual files you worked on.
 > for an already-loaded command and this step becomes a no-op `Import-Module`.
 
 ```powershell
-$ghRoot  = 'C:\Dropbox\whertzing\GitHub'
+$ghRoot  = 'E:\GitHub'
 
 $candidate = Get-ChildItem $ghRoot -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '^ATAP\.Utilities-wt-\d+-[Ss]print-\d{4}-' } |
@@ -256,5 +256,5 @@ lowercase after the colon.
   interactive `git commit` sessions but is not used by this skill.
 - To activate the template globally:
   ```powershell
-  git config --global commit.template "C:/Dropbox/whertzing/GitHub/SharedVSCode/GitTemplates/git.commit.template.txt"
+  git config --global commit.template "E:/GitHub/SharedVSCode/GitTemplates/git.commit.template.txt"
   ```

@@ -1,6 +1,6 @@
 # Repo: ATAP.Utilities
 
-**Root:** `C:/Dropbox/whertzing/github/ATAP.Utilities`
+**Root:** `E:/GitHub/ATAP.Utilities`
 **Role:** Reusable C# class library — schema framework, DB operations, API interactions
 **Primary concerns:** NuGet-publishable packages, no UI dependencies, broad reusability,
 Entity Framework Core abstractions, Flyway migration helpers

@@ -110,7 +110,7 @@ function New-SprintStage2 {
     $stage2 | ConvertTo-Json -Depth 4
   .EXAMPLE
     $stage2 = New-SprintStage2 -Stage1Result $stage1 `
-      -TasksFilePath 'C:\Dropbox\whertzing\GitHub\_Planning-wt-12-sprint-0006-work-items\TASKS.md' `
+      -TasksFilePath 'X:\Repos\_Planning-wt-12-sprint-0006-work-items\TASKS.md' `
       -EvidenceRoot $OutputRoot
   .NOTES
     AI assisted using Powershell.instructions.md as guidelines
@@ -200,10 +200,12 @@ function New-SprintStage2 {
       $global:configRootKeys['BuildMasterBaseUrlConfigRootKey']
     } else { 'BuildMasterBaseUrl' }
 
-    $gitRootDefault = 'C:\Dropbox\whertzing\GitHub'
-    $gitRootForOwner = if (-not [string]::IsNullOrWhiteSpace($GitRoot)) { $GitRoot } else { $gitRootDefault }
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    $gitRootDefault = if ([string]::IsNullOrWhiteSpace($GitRoot)) { Resolve-SprintGitRoot } else { $GitRoot }
     $ownerDefault = if (Get-Command -Name 'Get-GitHubOwnerFromWorkspace' -ErrorAction SilentlyContinue) {
-      Get-GitHubOwnerFromWorkspace -GitRoot $gitRootForOwner -Fallback $env:USERNAME
+      Get-GitHubOwnerFromWorkspace -GitRoot $gitRootDefault -Fallback $env:USERNAME
     } else { $env:USERNAME }
     $proGetBaseUrlDefault = 'https://utat022:50000'
     $buildMasterBaseUrlDefault = 'https://utat022:50017'
@@ -225,7 +227,8 @@ function New-SprintStage2 {
           $resolvedSetting = Get-PVal -ParameterName $spec.Name `
             -originalPSBoundParameters $PSBoundParameters `
             -dottedPath $spec.Path -DefaultValue $spec.Default -AllowMissing
-          Set-Variable -Name $spec.Name -Value $resolvedSetting
+          # A dry run sets WhatIfPreference. Without -WhatIf:$false the setting would be ignored there.
+          Set-Variable -Name $spec.Name -Value $resolvedSetting -WhatIf:$false
         } catch {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug `
             -Message "Get-PVal lookup for '$($spec.Name)' fell back to its default. Exception: $($_.Exception.Message)"

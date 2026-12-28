@@ -14,11 +14,13 @@ markers both exist but differ, the function stops for human reconciliation.
 Sprint boundary being processed.
 
 .PARAMETER GitRoot
-Git repository root below the Dropbox account folder. The shared state path
-defaults to <parent-of-GitRoot>\ATAP\ParityState.
+Accepted for older callers and not used. The repositories can be outside Dropbox,
+so their folder does not tell where the shared marker is.
 
 .PARAMETER SharedStatePath
-Optional explicit Dropbox-synchronized ATAP ParityState folder.
+Optional explicit Dropbox-synchronized ATAP ParityState folder. Defaults to
+'<DropboxBase>\<user>\ATAP\ParityState' from DropboxBasePathConfigRootKey. The
+function stops when that setting is missing.
 
 .PARAMETER LegacyStatePath
 Legacy machine-local ParityState folder.
@@ -27,7 +29,7 @@ Legacy machine-local ParityState folder.
 PSCustomObject describing the boundary, action, and marker paths.
 
 .EXAMPLE
-Sync-SprintBoundaryPrimaryRoleMarker -Boundary Start -GitRoot 'C:\Dropbox\whertzing\GitHub'
+Sync-SprintBoundaryPrimaryRoleMarker -Boundary Start -WhatIf
 
 .NOTES
 This function never changes marker content and never chooses between conflicting
@@ -43,7 +45,7 @@ Set-SprintBoundaryContext
     [ValidateSet('Start', 'End')]
     [string] $Boundary,
 
-    [string] $GitRoot = 'C:\Dropbox\whertzing\GitHub',
+    [string] $GitRoot,
 
     [string] $SharedStatePath,
 
@@ -56,8 +58,10 @@ Set-SprintBoundaryContext
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering function $fn (Boundary=$Boundary)"
 
     if ([string]::IsNullOrWhiteSpace($SharedStatePath)) {
-      $dropboxAccountRoot = Split-Path -Path ([IO.Path]::GetFullPath($GitRoot)) -Parent
-      $SharedStatePath = Join-Path $dropboxAccountRoot 'ATAP\ParityState'
+      if (-not (Get-Command -Name 'Resolve-SprintParityStatePath' -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot '..\private\Resolve-SprintParityStatePath.ps1')
+      }
+      $SharedStatePath = Resolve-SprintParityStatePath
     }
 
     $validateMarker = {

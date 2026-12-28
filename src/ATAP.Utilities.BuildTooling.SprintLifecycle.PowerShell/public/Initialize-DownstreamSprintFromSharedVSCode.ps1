@@ -19,7 +19,7 @@ function Initialize-DownstreamSprintFromSharedVSCode {
     'Profile' for backward compatibility; the parameter is named ProfileName so
     it does not shadow the automatic $PROFILE variable.
   .PARAMETER GitRoot
-    Root directory containing all Git repositories.
+    Root directory containing all Git repositories. Defaults to the setting GitRoot of this host.
   .PARAMETER SharedVSCodeRepoName
     Name of the SharedVSCode repository folder.
   .PARAMETER SharedHooksSubPath
@@ -46,7 +46,7 @@ function Initialize-DownstreamSprintFromSharedVSCode {
 
     [Alias('Profile')]
     [string]$ProfileName = 'default',
-    [string]$GitRoot = 'C:\dropbox\whertzing\GitHub',
+    [string]$GitRoot,
     [string]$SharedVSCodeRepoName = 'SharedVSCode',
     [string]$SharedHooksSubPath = '.githooks',
     [string]$CommitTemplateRelativePath = 'GitTemplates\git.commit.template.txt'
@@ -56,6 +56,11 @@ function Initialize-DownstreamSprintFromSharedVSCode {
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.BuildTooling.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering function $fn"
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
   }
 
   process {

@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.1.69
+
+- Take the default folder of the repositories from the setting `GitRoot` (then `GitHubRoot`) of
+  the host. The functions no longer contain a fixed folder. Without the setting they stop with a
+  clear message; a given parameter still comes first.
+- Take the shared folder of `PrimaryRole.json` from the Dropbox setting, not from the folder above
+  the repositories. The repositories can now be outside Dropbox. The function stops when the
+  setting or the Dropbox account folder is missing, instead of reporting that no marker exists.
+- `New-SprintStage1` reads the GitHub owner from the same folder that it uses for the start.
+  Its result names `gitRoot` and `primaryRoleStatePath`, also in a dry run.
+- A dry run of `New-SprintStage1` and `New-SprintStage2` uses the settings of the host. Before, it
+  ignored them and showed the built-in defaults, while a real start used the settings.
+- `Set-SprintBoundaryContext` names the marker folder as `TargetPath`, also with `-WhatIf`.
+- The profile test accepts a source on `main`, so that the module can be released between sprints.
+- `Save-SprintWorkSession` loads helpers from its own source tree.
+
 ## 0.1.68
 
 - Add `-RetainedGeneratedArtifacts` to `Invoke-SprintEndLifecycle`, `New-SprintEndHandoff`

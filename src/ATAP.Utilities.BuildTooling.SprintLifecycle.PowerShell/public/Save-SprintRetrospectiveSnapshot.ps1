@@ -49,7 +49,7 @@ function Save-SprintRetrospectiveSnapshot {
     back to (Get-Date).AddDays(-14).
   .PARAMETER GitRoot
     Root directory that contains all worktree folders.
-    Defaults to 'C:\Dropbox\whertzing\GitHub'.
+    Defaults to the setting GitRoot of this host.
   .PARAMETER PlanningRoot
     Root directory of the `_Planning` repo (or its sprint worktree). The
     snapshot file is written under
@@ -109,7 +109,7 @@ function Save-SprintRetrospectiveSnapshot {
     [Nullable[datetime]]$SprintStart,
 
     [Parameter(Mandatory = $false)]
-    [string]$GitRoot = 'C:\Dropbox\whertzing\GitHub',
+    [string]$GitRoot,
 
     [Parameter(Mandatory = $false)]
     [string]$PlanningRoot,
@@ -125,6 +125,11 @@ function Save-SprintRetrospectiveSnapshot {
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.BuildTooling.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering function $fn"
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     if (-not (Test-Path -LiteralPath $GitRoot -PathType Container)) {
       $msg = "GitRoot '$GitRoot' does not exist or is not a directory."

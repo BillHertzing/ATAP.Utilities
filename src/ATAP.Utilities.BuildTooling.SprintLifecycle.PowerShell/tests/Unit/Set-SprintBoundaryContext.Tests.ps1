@@ -48,6 +48,7 @@ Describe 'Set-SprintBoundaryContext [public]' {
   }
 
   BeforeEach {
+    Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Resolve-SprintParityStatePath { 'X:\Box\user\ATAP\ParityState' }
     Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Set-AIAgentMemoryJunction { [pscustomobject]@{ Success = $true; Skipped = $false; MemoryRoot = $script:gitRoot; Errors = @() } }
     Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Set-SprintLoginScheduledTaskTarget { [PSCustomObject]@{ Ok = $true; Planned = $false; Changed = $false; Tasks = @(); Failures = @() } }
     Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Set-WorktreeJunctions { [PSCustomObject]@{ Success = $true; Errors = @() } }
@@ -116,6 +117,43 @@ Describe 'Set-SprintBoundaryContext [public]' {
     It 'Rejects an invalid ProfiledRemotingPolicy value' {
       { Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start -SharedVSCodeWorktreePath $script:svSprint -ProfiledRemotingPolicy Sometimes } |
         Should -Throw
+    }
+  }
+
+  Context 'Shared primary-role folder' {
+    It 'passes the folder from the Dropbox setting, not the folder above GitRoot' {
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
+        -SharedVSCodeWorktreePath $script:svSprint -GitRoot $script:gitRoot
+
+      ($result.Concerns | Where-Object Concern -EQ 'SharedPrimaryRoleMarker').TargetPath | Should -Be 'X:\Box\user\ATAP\ParityState'
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Sync-SprintBoundaryPrimaryRoleMarker -Times 1 -Exactly -Scope It `
+        -ParameterFilter { $SharedStatePath -eq 'X:\Box\user\ATAP\ParityState' }
+    }
+
+    It 'names the folder under WhatIf without processing the marker' {
+      $result = Set-SprintBoundaryContext -Boundary Start -SharedVSCodeWorktreePath $script:svSprint -GitRoot $script:gitRoot -WhatIf
+
+      $concern = $result.Concerns | Where-Object Concern -EQ 'SharedPrimaryRoleMarker'
+      $concern.Action | Should -Be 'WhatIf'
+      $concern.TargetPath | Should -Be 'X:\Box\user\ATAP\ParityState'
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Sync-SprintBoundaryPrimaryRoleMarker -Times 0 -Exactly -Scope It
+    }
+
+    It 'reports an error when the folder is unknown' {
+      Mock -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Resolve-SprintParityStatePath { throw 'folder unknown' }
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
+        -SharedVSCodeWorktreePath $script:svSprint -GitRoot $script:gitRoot
+
+      ($result.Concerns | Where-Object Concern -EQ 'SharedPrimaryRoleMarker').Succeeded | Should -BeFalse
+      ($result.Errors -join '; ') | Should -Match 'folder unknown'
+    }
+
+    It 'lets an explicit folder win' {
+      $result = Set-SprintBoundaryContext -EvidenceRoot $script:evidenceRoot -Boundary Start `
+        -SharedVSCodeWorktreePath $script:svSprint -GitRoot $script:gitRoot -PrimaryRoleSharedStatePath 'X:\Given'
+
+      ($result.Concerns | Where-Object Concern -EQ 'SharedPrimaryRoleMarker').TargetPath | Should -Be 'X:\Given'
+      Should -Invoke -ModuleName ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell Resolve-SprintParityStatePath -Times 0 -Exactly -Scope It
     }
   }
 

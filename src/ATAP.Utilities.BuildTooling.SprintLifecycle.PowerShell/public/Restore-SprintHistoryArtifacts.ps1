@@ -31,7 +31,7 @@ function Restore-SprintHistoryArtifacts {
 
   .EXAMPLE
   Restore-SprintHistoryArtifacts `
-    -PlanningRoot 'C:\Dropbox\whertzing\GitHub\_Planning' `
+    -PlanningRoot 'X:\Repos\_Planning' `
     -SprintNumber 9 `
     -SourceRef 'e7831e2' `
     -SourcePath 'TASKS.md', 'Tasks.Accomplished.html'

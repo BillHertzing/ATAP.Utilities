@@ -47,7 +47,7 @@ function Clear-SprintGeneratedArtifacts {
     matching set of workTrees under $GitRoot.
   .PARAMETER GitRoot
     Root directory that contains all worktree folders.
-    Defaults to 'C:\Dropbox\whertzing\GitHub'.
+    Defaults to the setting GitRoot of this host.
   .PARAMETER WorktreePaths
     Optional explicit sprint worktrees to clear (the SprintEnd close set).
   .PARAMETER PlanningRoot
@@ -97,7 +97,7 @@ function Clear-SprintGeneratedArtifacts {
     [string]$SprintNumber,
 
     [Parameter(Mandatory = $false)]
-    [string]$GitRoot = 'C:\Dropbox\whertzing\GitHub',
+    [string]$GitRoot,
 
     [Parameter(Mandatory = $false)]
     [ValidateNotNullOrEmpty()]
@@ -120,6 +120,11 @@ function Clear-SprintGeneratedArtifacts {
   begin {
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.BuildTooling.PowerShell'
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose `
       -Message "Clearing _generated/ artifacts for sprint $SprintNumber under '$GitRoot'"

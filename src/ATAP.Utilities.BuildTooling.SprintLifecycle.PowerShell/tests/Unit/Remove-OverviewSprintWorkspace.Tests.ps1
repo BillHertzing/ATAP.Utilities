@@ -19,7 +19,7 @@ Describe 'Remove-OverviewSprintWorkspace [public]' {
     }
   ],
   "settings": {
-    "powershell.cwd": "C:\\Dropbox\\whertzing\\GitHub\\ATAP.Utilities-wt-100-Sprint-0007-work-items"
+    "powershell.cwd": "X:\\Repos\\ATAP.Utilities-wt-100-Sprint-0007-work-items"
   }
 }
 '@ | Set-Content -LiteralPath $script:sourceWorkspace -Encoding UTF8

@@ -68,7 +68,7 @@ function Invoke-GeneratedFolderRemediation {
   .PARAMETER Scope
     Scopes to process. Defaults to all three.
   .PARAMETER GitRoot
-    Folder that holds the stable worktrees and sprint worktrees.
+    Folder that holds the stable worktrees and sprint worktrees. Defaults to the setting GitRoot of this host.
   .PARAMETER RepositoryName
     Stable worktree folder names under -GitRoot.
   .PARAMETER StableBranch
@@ -135,7 +135,7 @@ function Invoke-GeneratedFolderRemediation {
 
     [Parameter()]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
-    [string]$GitRoot = 'C:\Dropbox\whertzing\GitHub',
+    [string]$GitRoot,
 
     [Parameter()]
     [ValidateNotNullOrEmpty()]
@@ -211,6 +211,11 @@ function Invoke-GeneratedFolderRemediation {
     if ($Scope -contains 'SprintCarryover' -and -not (Get-Command Get-GeneratedRemediationByteComparison -ErrorAction SilentlyContinue)) {
       . (Join-Path $PSScriptRoot '../private/Get-GeneratedRemediationByteComparison.ps1')
     }
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     $currentSprint = [int]$SprintNumber
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')

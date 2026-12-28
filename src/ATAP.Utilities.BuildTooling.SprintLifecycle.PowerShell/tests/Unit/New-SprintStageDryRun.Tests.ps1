@@ -216,6 +216,58 @@ Describe 'New-SprintStage dry-run support' -Tag 'Unit', 'PromotedModuleHostSensi
     $global:dryRunExternalCalls.Count | Should -Be 0
   }
 
+  It 'takes the root, the owner and the shared primary-role folder from the settings (Stage 1 dry run)' {
+    $boxRoot = Join-Path $script:tempGitRoot 'Box'
+    $repos = Join-Path $script:tempGitRoot 'Repos'
+    New-Item -ItemType Directory -Path $repos, (Join-Path $boxRoot $env:USERNAME) -Force | Out-Null
+    $oldConfigRootKeys = $global:configRootKeys
+    $oldSettings = $global:settings
+    $oldEnvironment = [Environment]::GetEnvironmentVariable('GitRoot', 'Process')
+    try {
+      [Environment]::SetEnvironmentVariable('GitRoot', $null, 'Process')
+      $global:configRootKeys = @{ DropboxBasePathConfigRootKey = 'DropboxBasePath' }
+      $global:settings = @{ GitRoot = $repos; DropboxBasePath = $boxRoot }
+
+      $result = New-SprintStage1 -Owner 'owner' -SprintNumber '0007' -DryRun
+      $result.gitRoot | Should -Be $repos
+      $result.sharedVSCode.worktreePath | Should -Be (Join-Path $repos 'SharedVSCode-wt-DRYRUN-Sprint-0007-work-items')
+      $result.primaryRoleStatePath | Should -Be (Join-Path $boxRoot "$env:USERNAME\ATAP\ParityState")
+      $result.primaryRoleStateError | Should -BeNullOrEmpty
+
+      $global:settings.Remove('DropboxBasePath')
+      $result = New-SprintStage1 -Owner 'owner' -SprintNumber '0007' -DryRun
+      $result.primaryRoleStatePath | Should -BeNullOrEmpty
+      $result.primaryRoleStateError | Should -Match 'DropboxBasePathConfigRootKey'
+
+      $global:settings = $null
+      { New-SprintStage1 -Owner 'owner' -SprintNumber '0007' -DryRun } | Should -Throw '*No folder was guessed*'
+      $global:dryRunExternalCalls.Count | Should -Be 0
+    } finally {
+      $global:configRootKeys = $oldConfigRootKeys
+      $global:settings = $oldSettings
+      [Environment]::SetEnvironmentVariable('GitRoot', $oldEnvironment, 'Process')
+    }
+  }
+
+  It 'uses the settings of the host in a dry run, like in a real start' {
+    if (-not (Get-Command -Name 'Get-PVal' -ErrorAction SilentlyContinue)) {
+      Set-ItResult -Skipped -Because 'Get-PVal is not available'
+      return
+    }
+    $oldSettings = $global:settings
+    $oldEnvironment = [Environment]::GetEnvironmentVariable('GitHubOwner', 'Process')
+    try {
+      [Environment]::SetEnvironmentVariable('GitHubOwner', $null, 'Process')
+      $global:settings = @{ GitRoot = $script:tempGitRoot; GitHubOwner = 'owner-from-settings' }
+
+      $stage1 = New-SprintStage1 -GitRoot $script:tempGitRoot -SprintNumber '0007' -DryRun
+      $stage1.owner | Should -Be 'owner-from-settings'
+    } finally {
+      $global:settings = $oldSettings
+      [Environment]::SetEnvironmentVariable('GitHubOwner', $oldEnvironment, 'Process')
+    }
+  }
+
   It 'previews Stage 2 without downstream side effects' {
     $tasksPath = Join-Path $script:tempGitRoot 'TASKS.md'
     Set-Content -LiteralPath $tasksPath -Encoding UTF8 -Value @(

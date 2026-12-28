@@ -23,7 +23,7 @@ function Get-SprintEndContext {
 
   .PARAMETER GitRoot
     Root directory containing all Git repositories.
-    Defaults to 'C:\Dropbox\whertzing\GitHub'.
+    Defaults to the setting GitRoot of this host.
 
   .PARAMETER CurrentPath
     Directory path to parse for the sprint number.
@@ -38,7 +38,7 @@ function Get-SprintEndContext {
     $ctx | ConvertTo-Json
 
   .EXAMPLE
-    $ctx = Get-SprintEndContext -CurrentPath 'C:\Dropbox\whertzing\GitHub\ATAP.Utilities-wt-107-Sprint-0008-work-items'
+    $ctx = Get-SprintEndContext -CurrentPath 'X:\Repos\ATAP.Utilities-wt-107-Sprint-0008-work-items'
     $ctx.ClosedSprintNumber  # '0008'
     $ctx.NextSprintNumber    # '0009'
 
@@ -49,7 +49,7 @@ function Get-SprintEndContext {
   [OutputType([PSCustomObject])]
   param(
     [Parameter()]
-    [string]$GitRoot = 'C:\Dropbox\whertzing\GitHub',
+    [string]$GitRoot,
 
     [Parameter()]
     [string]$CurrentPath
@@ -80,6 +80,10 @@ function Get-SprintEndContext {
 
     # Fallback: scan worktrees under GitRoot and take the most-frequent sprint number.
     if ($null -eq $closedSprintNumber) {
+      if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+      }
+      if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
       Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Verbose `
         -Message "Current path does not match sprint pattern; scanning worktrees under $GitRoot"
 

@@ -534,8 +534,12 @@ function Test-SprintPrerequisites {
 
       # 3. Fallback to parent directory discovery
       if (-not $sourcePath) {
-        $parentDir = 'C:\Dropbox\whertzing\GitHub'
-        if (Test-Path -LiteralPath $parentDir -PathType Container) {
+        if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+          . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+        }
+        # Without the setting this check is skipped with a message, as when no source is found.
+        $parentDir = try { Resolve-SprintGitRoot } catch { $null }
+        if ($parentDir -and (Test-Path -LiteralPath $parentDir -PathType Container)) {
           $siblingDirs = Get-ChildItem -LiteralPath $parentDir -Directory -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -eq 'ATAP.Utilities' -or $_.Name -like 'ATAP.Utilities-wt-*' }
           foreach ($sibling in $siblingDirs) {

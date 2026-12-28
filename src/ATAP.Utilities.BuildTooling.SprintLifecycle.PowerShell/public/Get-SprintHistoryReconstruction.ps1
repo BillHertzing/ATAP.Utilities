@@ -14,7 +14,7 @@ function Get-SprintHistoryReconstruction {
     PSCustomObject with LastCompletedSprintNumber, Evidence, Warnings, and
     Disagreements.
   .EXAMPLE
-    Get-SprintHistoryReconstruction -PlanningRoot C:\Dropbox\whertzing\GitHub\_Planning
+    Get-SprintHistoryReconstruction -PlanningRoot X:\Repos\_Planning
   .NOTES
     Used by SprintStart Stage 1 as a recovery-friendly lifecycle signal.
   #>

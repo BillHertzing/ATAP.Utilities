@@ -33,7 +33,8 @@ function Save-CopilotCheckpoint {
 
 .PARAMETER GitHubRoot
     Root directory that contains all sprint worktrees.
-    Defaults to C:\Dropbox\whertzing\GitHub.
+    Defaults to the setting GitRoot of this host. Not needed when -SprintN and
+    -PlanningRoot are given.
 
 .PARAMETER CopilotMemoryRoot
     Root directory where the Copilot memory tool stores persistent files.
@@ -78,7 +79,7 @@ function Save-CopilotCheckpoint {
         [string] $PlanningRoot = '',
 
         [Parameter(Mandatory = $false)]
-        [string] $GitHubRoot = 'C:\Dropbox\whertzing\GitHub',
+        [string] $GitHubRoot,
 
         [Parameter(Mandatory = $false)]
         [string] $CopilotMemoryRoot = (Join-Path $env:USERPROFILE '.copilot\memory'),
@@ -92,6 +93,16 @@ function Save-CopilotCheckpoint {
         $mn = $MyInvocation.MyCommand.ModuleName
         if (-not $mn) { $mn = 'Save-CopilotCheckpoint' }
         Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message 'Entering function'
+
+        if (-not $PSBoundParameters.ContainsKey('GitHubRoot')) {
+            if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+                . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+            }
+            try { $GitHubRoot = Resolve-SprintGitRoot } catch {
+                if (-not $SprintN -or -not $PlanningRoot) { throw }
+                $GitHubRoot = ''
+            }
+        }
 
         # Load the collision-free name-composition helper (private\New-CheckpointNameComponents.ps1)
         # when running from source (dot-sourced directly, as the Pester tests do) rather than via
@@ -130,7 +141,7 @@ function Save-CopilotCheckpoint {
             }
 
             # ── Derive branchTag from SharedVSCode worktree name ───────────────────
-            $svWtForTag = Get-ChildItem $GitHubRoot -Directory -ErrorAction SilentlyContinue |
+            $svWtForTag = @(if ($GitHubRoot) { Get-ChildItem $GitHubRoot -Directory -ErrorAction SilentlyContinue }) |
                 Where-Object { $_.Name -match "^SharedVSCode-wt-(.+-[Ss]print-$SprintN-.+)$" } |
                 Sort-Object Name -Descending |
                 Select-Object -First 1

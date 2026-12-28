@@ -18,7 +18,7 @@ function Convert-TasksMdToSprintBoard {
   .OUTPUTS
     System.Management.Automation.PSCustomObject
   .EXAMPLE
-    Convert-TasksMdToSprintBoard -TasksFilePath 'C:\Dropbox\whertzing\GitHub\_Planning-wt-33-Sprint-0014-work-items\Tasks.Sprint0014.md'
+    Convert-TasksMdToSprintBoard -TasksFilePath 'X:\Repos\_Planning-wt-33-Sprint-0014-work-items\Tasks.Sprint0014.md'
 
     Writes the board to `Tasks.Sprint0014.html` beside the markdown source.
   .EXAMPLE

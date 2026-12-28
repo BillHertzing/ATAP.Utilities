@@ -28,7 +28,7 @@ function New-SprintStage1 {
     of the return object and stops further processing for that repo while still
     returning a populated result.
   .PARAMETER GitRoot
-    Root directory containing all Git repositories.
+    Root directory containing all Git repositories. Defaults to the setting GitRoot of this host.
   .PARAMETER Owner
     GitHub owner / organisation name.
   .PARAMETER SprintNumber
@@ -120,10 +120,12 @@ function New-SprintStage1 {
       $global:configRootKeys['ProGetBaseUrlConfigRootKey']
     } else { 'ProGetBaseUrl' }
 
-    $gitRootDefault = 'C:\Dropbox\whertzing\GitHub'
-    $gitRootForOwner = if (-not [string]::IsNullOrWhiteSpace($GitRoot)) { $GitRoot } else { $gitRootDefault }
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    $gitRootDefault = if ([string]::IsNullOrWhiteSpace($GitRoot)) { Resolve-SprintGitRoot } else { $GitRoot }
     $ownerDefault = if (Get-Command -Name 'Get-GitHubOwnerFromWorkspace' -ErrorAction SilentlyContinue) {
-      Get-GitHubOwnerFromWorkspace -GitRoot $gitRootForOwner -Fallback $env:USERNAME
+      Get-GitHubOwnerFromWorkspace -GitRoot $gitRootDefault -Fallback $env:USERNAME
     } else { $env:USERNAME }
     $proGetBaseUrlDefault = 'https://utat022:50000'
 
@@ -143,7 +145,8 @@ function New-SprintStage1 {
           $resolvedSetting = Get-PVal -ParameterName $spec.Name `
             -originalPSBoundParameters $PSBoundParameters `
             -dottedPath $spec.Path -DefaultValue $spec.Default -AllowMissing
-          Set-Variable -Name $spec.Name -Value $resolvedSetting
+          # A dry run sets WhatIfPreference. Without -WhatIf:$false the setting would be ignored there.
+          Set-Variable -Name $spec.Name -Value $resolvedSetting -WhatIf:$false
         } catch {
           Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug `
             -Message "Get-PVal lookup for '$($spec.Name)' fell back to its default. Exception: $($_.Exception.Message)"
@@ -170,6 +173,17 @@ function New-SprintStage1 {
       }
     }
 
+    # A dry run does not reach Set-SprintBoundaryContext. Report the shared primary-role
+    # folder here, so that a wrong or missing folder shows before the first change.
+    if (-not (Get-Command -Name 'Resolve-SprintParityStatePath' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintParityStatePath.ps1')
+    }
+    $primaryRoleStatePath = $null
+    $primaryRoleStateError = $null
+    try { $primaryRoleStatePath = Resolve-SprintParityStatePath } catch { $primaryRoleStateError = $_.Exception.Message }
+    Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important `
+      -Message "GitRoot '$GitRoot'; shared primary-role folder '$($primaryRoleStatePath ?? $primaryRoleStateError)'."
+
     # Autoload-or-throw contract (FSS-10): the BuildTooling module is CI-built and
     # installed, so the functions this stage calls must resolve by module autoload.
     # A missing command is an environment fault the user must repair — never a
@@ -193,6 +207,9 @@ function New-SprintStage1 {
       previousSprintNumber = $null
       dryRun               = $DryRun.IsPresent
       owner                = $Owner
+      gitRoot              = $GitRoot
+      primaryRoleStatePath  = $primaryRoleStatePath
+      primaryRoleStateError = $primaryRoleStateError
       sharedVSCode         = @{
         issueNumber  = $null
         branchName   = $null

@@ -88,7 +88,7 @@ function Set-SprintBoundaryContext {
     `.claude` / `.github` folders are not recreated as junctions during close.
   .PARAMETER GitRoot
     Root directory containing all Git repositories. Used to derive each worktree's
-    stable repo path (junction source). Defaults to 'C:\dropbox\whertzing\GitHub'.
+    stable repo path (junction source). Defaults to the setting GitRoot of this host.
   .PARAMETER SharedVSCodeRepoName
     Name of the SharedVSCode repository folder. Passed through to the downstream
     context workers.
@@ -164,8 +164,8 @@ function Set-SprintBoundaryContext {
     registration. This lifecycle never calls Enable-PSRemoting.
   .PARAMETER PrimaryRoleSharedStatePath
     Optional explicit Dropbox-synchronized ParityState folder for the canonical
-    PrimaryRole.json marker. Defaults to the ATAP\ParityState folder beside the
-    GitHub folder under the Dropbox account root.
+    PrimaryRole.json marker. Defaults to '<DropboxBase>\<user>\ATAP\ParityState' from
+    DropboxBasePathConfigRootKey. It does not depend on GitRoot.
   .PARAMETER HostDisposition
       Explicit operator-approved host and identity disposition. Allows only the declared
       personal BW_SESSION scopes and login-task mode; omission retains strict defaults.
@@ -177,12 +177,12 @@ function Set-SprintBoundaryContext {
     # Sprint start — retarget every sprint worktree to the SharedVSCode sprint worktree
     Set-SprintBoundaryContext -Boundary Start `
       -WorktreePaths $worktrees.FullName `
-      -SharedVSCodeWorktreePath 'C:\Dropbox\whertzing\GitHub\SharedVSCode-wt-42-Sprint-0007-work-items'
+      -SharedVSCodeWorktreePath 'X:\Repos\SharedVSCode-wt-42-Sprint-0007-work-items'
   .EXAMPLE
     # Sprint end — retarget everything back to stable SharedVSCode
     Set-SprintBoundaryContext -Boundary End `
       -WorktreePaths $worktrees.FullName `
-      -SharedVSCodeWorktreePath 'C:\Dropbox\whertzing\GitHub\SharedVSCode'
+      -SharedVSCodeWorktreePath 'X:\Repos\SharedVSCode'
   .NOTES
     AI assisted using ./.claude/Rules/Powershell.md as guidelines.
     Completes V4-H03 (Sprint 0007). See
@@ -221,7 +221,7 @@ function Set-SprintBoundaryContext {
     [Parameter(Mandatory = $false)]
     [string]$AIAgentMemoryRoot,
 
-    [string]$GitRoot = 'C:\dropbox\whertzing\GitHub',
+    [string]$GitRoot,
 
     [string]$SharedVSCodeRepoName = 'SharedVSCode',
 
@@ -324,7 +324,8 @@ function Set-SprintBoundaryContext {
 
     # When the file is dot-sourced from source (no module import), the private
     # settings-symlink helpers are not yet defined. Load them on demand.
-    foreach ($privateHelperName in @('Set-UserSettingsSymlink', 'Set-AIAgentMemoryJunction', 'Set-SprintOwnedGitSafeDirectory')) {
+    foreach ($privateHelperName in @('Set-UserSettingsSymlink', 'Set-AIAgentMemoryJunction', 'Set-SprintOwnedGitSafeDirectory',
+        'Resolve-SprintGitRoot', 'Resolve-SprintParityStatePath')) {
       if (-not (Get-Command -Name $privateHelperName -CommandType Function -ErrorAction SilentlyContinue)) {
         $privateHelperPath = Join-Path $PSScriptRoot '..' 'private' "$privateHelperName.ps1"
         if (Test-Path -LiteralPath $privateHelperPath) {
@@ -332,6 +333,8 @@ function Set-SprintBoundaryContext {
         }
       }
     }
+
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     if (-not (Get-Command -Name 'Set-ServiceAccountGitSafeDirectory' -CommandType Function -ErrorAction SilentlyContinue)) {
       $serviceAccountGitTrustHelperPath = Join-Path $PSScriptRoot 'Set-ServiceAccountGitSafeDirectory.ps1'
@@ -1179,21 +1182,19 @@ function Set-SprintBoundaryContext {
     $primaryRoleMarkerOk = $true
     $primaryRoleMarkerError = $null
     $primaryRoleMarkerAction = 'NotProcessed'
+    $primaryRoleTarget = $null
     try {
       $primaryRoleTarget = if ([string]::IsNullOrWhiteSpace($PrimaryRoleSharedStatePath)) {
-        Join-Path (Split-Path -Path ([IO.Path]::GetFullPath($GitRoot)) -Parent) 'ATAP\ParityState'
+        Resolve-SprintParityStatePath
       } else {
         $PrimaryRoleSharedStatePath
       }
       if ($PSCmdlet.ShouldProcess($primaryRoleTarget, "Validate shared DPOM primary-role marker ($Boundary)")) {
         $primaryRoleParameters = @{
           Boundary = $Boundary
-          GitRoot = $GitRoot
+          SharedStatePath = $primaryRoleTarget
           Confirm = $false
           WhatIf = $WhatIfPreference
-        }
-        if (-not [string]::IsNullOrWhiteSpace($PrimaryRoleSharedStatePath)) {
-          $primaryRoleParameters.SharedStatePath = $PrimaryRoleSharedStatePath
         }
         $primaryRoleResult = Sync-SprintBoundaryPrimaryRoleMarker @primaryRoleParameters
         $primaryRoleMarkerAction = $primaryRoleResult.Action
@@ -1211,6 +1212,7 @@ function Set-SprintBoundaryContext {
         Action         = $primaryRoleMarkerAction
         StableByDesign = $true
         Succeeded      = $primaryRoleMarkerOk
+        TargetPath     = $primaryRoleTarget
         Error          = $primaryRoleMarkerError
       })
 

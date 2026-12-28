@@ -262,7 +262,7 @@ Describe 'Save-SprintWorkSession' {
             -SprintN '0008' `
             -PlanningRoot $customPlanRoot `
             -ClaudeProjectsRoot $customClaudeRoot `
-            -GitHubRoot 'C:\Dropbox\whertzing\GitHub' `
+            -GitHubRoot (Split-Path -Parent $script:atapWt) `
             -WhatIf `
             -ErrorVariable ev `
             -ErrorAction SilentlyContinue

@@ -12,6 +12,7 @@ function New-OverviewSprintWorkspace {
     Sprint number to encode in the workspace file name and metadata.
   .PARAMETER GitRoot
     Root directory containing the repository stable and sprint worktrees.
+    Defaults to the setting GitRoot of this host.
   .PARAMETER SourceWorkspacePath
     Source Overview workspace file. Defaults to Overview.code-workspace under GitRoot.
   .PARAMETER OutputWorkspacePath
@@ -45,7 +46,7 @@ function New-OverviewSprintWorkspace {
     [int]$SprintNumber,
 
     [ValidateNotNullOrEmpty()]
-    [string]$GitRoot = "C:\Dropbox\$env:USERNAME\GitHub",
+    [string]$GitRoot,
 
     [string]$SourceWorkspacePath,
 
@@ -67,6 +68,11 @@ function New-OverviewSprintWorkspace {
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.BuildTooling.PowerShell'
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering function $fn"
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     function ConvertFrom-WorkspaceJsonContent {
       [CmdletBinding()]

@@ -167,7 +167,7 @@ function Save-SprintWorkSession {
         [string] $CodexRoot = (Join-Path $env:USERPROFILE '.codex'),
 
         [Parameter(Mandatory = $false)]
-        [string] $GitHubRoot = 'C:\Dropbox\whertzing\GitHub',
+        [string] $GitHubRoot,
 
         [Parameter(Mandatory = $false)]
         [switch] $AllowMainFallback
@@ -460,16 +460,9 @@ function Save-SprintWorkSession {
             # Get-PVal is an alias for Get-ParameterValueFromNeoConfigurationRoot, used to populate parameters.
             @{FunctionName = 'Get-ParameterValueFromNeoConfigurationRoot'; ModuleName = 'ATAP.Utilities.PowerShell' }
         )
-        # These are three hardcoded values which we use until we get packaging working
-        $repoRootParentPath = 'C:\Dropbox\whertzing\GitHub'
-        $stablePath = 'ATAP.Utilities'
-        # If we are in a sprint branch, use the sprint branch version of the helper functions, otherwise use the
-        # stable branch version.  This allows us to use helper functions that are in progress in the sprint branch
-        # without having to merge them into the stable branch first.
-        $wtFolder = $PWD.Path.Split([IO.Path]::DirectorySeparatorChar) |
-            Where-Object { $_ -like '*-wt-*' } |
-            Select-Object -First 1
-        $resolvedModulePath = $wtFolder ? (Join-Path $repoRootParentPath $wtFolder 'src') : (Join-Path $repoRootParentPath $stablePath 'src')
+        # When this file runs from source, take the helpers from the same source tree. An installed module has no
+        # such folder; its helpers come from module autoloading.
+        $resolvedModulePath = Join-Path $PSScriptRoot '..\..'
         foreach ($helpfunction in $helpfunctionsneeded) {
             try {
                 if (-not (Test-Path -LiteralPath "Function:\$($helpfunction.FunctionName)")) {
@@ -502,6 +495,15 @@ function Save-SprintWorkSession {
                 Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug `
                     -Message "Helper 'New-CheckpointNameComponents' not found at '$checkpointNameHelperPath'."
             }
+        }
+
+        # The settings give the folder of the repositories. A shell without settings can still save: the search
+        # below then uses only -PlanningRoot or the folder above the current worktree.
+        if (-not $PSBoundParameters.ContainsKey('GitHubRoot')) {
+            if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+                . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+            }
+            try { $GitHubRoot = Resolve-SprintGitRoot } catch { $GitHubRoot = '' }
         }
 
         # Populate parameters from settings only when Get-PVal is available.
@@ -609,7 +611,7 @@ function Save-SprintWorkSession {
             #      is set, so sprint artifacts never silently land in the main
             #      planning repo.
             if (-not $PlanningRoot) {
-                $mainPlanning = Join-Path $GitHubRoot '_Planning'
+                $mainPlanning = if ($GitHubRoot) { Join-Path $GitHubRoot '_Planning' }
                 $searchRoots = @($GitHubRoot, (Split-Path -Parent (Get-Location).Path)) |
                     Where-Object { $_ -and (Test-Path $_) } |
                     Select-Object -Unique
@@ -629,7 +631,7 @@ function Save-SprintWorkSession {
                 } elseif ($planningWTs.Count -gt 1) {
                     $candidates = ($planningWTs | ForEach-Object { $_.FullName }) -join ', '
                     throw "Multiple _Planning sprint worktrees match sprint $SprintN. Pass -PlanningRoot to disambiguate: $candidates"
-                } elseif ($AllowMainFallback) {
+                } elseif ($AllowMainFallback -and $mainPlanning) {
                     $PlanningRoot = $mainPlanning
                     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Important -Tag 'Warning' -Message "No _Planning sprint worktree found for sprint $SprintN. -AllowMainFallback set; using main _Planning: $PlanningRoot"
                 } else {

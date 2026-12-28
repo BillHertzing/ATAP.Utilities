@@ -276,6 +276,9 @@ Describe 'Settings lifecycle entrypoint integration Task16.11' {
     Set-Content (Join-Path $script:planning 'SprintRetrospective/Notebook-SprintWorkSession-0016-End.md') '# End'
     Mock Invoke-SprintAIAdapterLifecycle { [PSCustomObject]@{ DriftClean = $true } }
     Mock Sync-SprintBoundaryPrimaryRoleMarker { [PSCustomObject]@{ Action = 'Unchanged' } }
+    # The marker folder depends on the host and on the user name, for example of a build service.
+    . (Join-Path $PSScriptRoot '../../private/Resolve-SprintParityStatePath.ps1')
+    Mock Resolve-SprintParityStatePath { 'X:\Box\user\ATAP\ParityState' }
     Mock Get-SprintEndContext { [PSCustomObject]@{ Ok = $true; ClosedSprintNumber = '0016'; NextSprintNumber = '0017' } }
     Mock Test-SprintEndWriteTarget { [PSCustomObject]@{ Ok = $true; BlockedPaths = @() } }
     Mock Get-SprintEndApprovalPlan { [PSCustomObject]@{ Ok = $true; Concerns = @(); RequiredPrompts = @() } }

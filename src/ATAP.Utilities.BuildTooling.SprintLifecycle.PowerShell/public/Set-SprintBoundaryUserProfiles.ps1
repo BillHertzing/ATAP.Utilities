@@ -30,6 +30,7 @@ function Set-SprintBoundaryUserProfiles {
     service-account metadata.
   .PARAMETER GitRoot
     Parent directory containing the overview workspace files.
+    Defaults to the setting GitRoot of this host.
   .PARAMETER OverviewWorkspacePath
     Optional explicit path to the sprint or stable overview `.code-workspace`
     file. When omitted, select the highest numeric sprint beneath GitRoot using
@@ -52,8 +53,8 @@ function Set-SprintBoundaryUserProfiles {
     PSCustomObject with `Profiles`, `Warnings`, `Failures`, and `Ok`.
   .EXAMPLE
     Set-SprintBoundaryUserProfiles `
-      -ATAPUtilitiesRoot 'C:\Dropbox\whertzing\GitHub\ATAP.Utilities-wt-118-Sprint-0011-work-items' `
-      -ATAPIACRoot 'C:\Dropbox\whertzing\GitHub\ATAP.IAC-wt-13-Sprint-0011-work-items'
+      -ATAPUtilitiesRoot 'X:\Repos\ATAP.Utilities-wt-118-Sprint-0011-work-items' `
+      -ATAPIACRoot 'X:\Repos\ATAP.IAC-wt-13-Sprint-0011-work-items'
   #>
   [CmdletBinding(SupportsShouldProcess = $true)]
   [OutputType([PSCustomObject])]
@@ -68,7 +69,7 @@ function Set-SprintBoundaryUserProfiles {
 
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$GitRoot = 'C:\Dropbox\whertzing\GitHub',
+    [string]$GitRoot,
 
     [Parameter()]
     [string]$OverviewWorkspacePath,
@@ -94,6 +95,11 @@ function Set-SprintBoundaryUserProfiles {
     $mn = 'ATAP.Utilities.BuildTooling.PowerShell'
     $localComputerName = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [Environment]::MachineName }
     Write-PSFMessage -FunctionName $fn -ModuleName $mn -Level Debug -Message "Entering function $fn"
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     if ([string]::IsNullOrWhiteSpace($CurrentUserAllHostsProfilePath)) {
       $documentsRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)

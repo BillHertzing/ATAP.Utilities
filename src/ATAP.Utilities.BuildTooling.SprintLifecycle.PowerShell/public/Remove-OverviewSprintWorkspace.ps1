@@ -18,7 +18,7 @@ source file.
 
 .PARAMETER GitRoot
 Root directory containing stable repositories, sprint worktrees, and the
-_Planning repository.
+_Planning repository. Defaults to the setting GitRoot of this host.
 
 .PARAMETER SourceWorkspacePath
 Source sprint workspace file. Defaults to the exact closing-sprint workspace
@@ -58,7 +58,7 @@ New-OverviewSprintWorkspace
 
     [Parameter(Mandatory = $false)]
     [ValidateNotNullOrEmpty()]
-    [string]$GitRoot = "C:\Dropbox\$env:USERNAME\GitHub",
+    [string]$GitRoot,
 
     [Parameter(Mandatory = $false)]
     [ValidateNotNullOrEmpty()]
@@ -75,6 +75,11 @@ New-OverviewSprintWorkspace
   begin {
     $fn = $MyInvocation.MyCommand.Name
     $mn = 'ATAP.Utilities.BuildTooling.PowerShell'
+
+    if (-not (Get-Command -Name 'Resolve-SprintGitRoot' -ErrorAction SilentlyContinue)) {
+      . (Join-Path $PSScriptRoot '..\private\Resolve-SprintGitRoot.ps1')
+    }
+    if (-not $PSBoundParameters.ContainsKey('GitRoot')) { $GitRoot = Resolve-SprintGitRoot }
 
     function Write-RemoveOverviewMessage {
       param(

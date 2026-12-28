@@ -12,7 +12,7 @@
 RootModule = 'ATAP.Utilities.BuildTooling.SprintLifecycle.PowerShell.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.68'
+ModuleVersion = '0.1.69'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Core'

@@ -78,7 +78,11 @@ BeforeAll {
 
     $sprint = profileSprint $current[0].Branch
     $mode = 'CurrentRegisteredBranch'
-    if (-not $sprint) {
+    # A source on main belongs to ATAP.IAC on main. Between two sprints no Sprint branch exists.
+    $stable = -not $sprint -and $current[0].Branch -ceq 'refs/heads/main'
+    if ($stable) {
+      $mode = 'CurrentStableBranch'
+    } elseif (-not $sprint) {
       # A clean detached build checkout can live on another volume. Bind only
       # to a unique Sprint branch registered at its exact source revision.
       $sprints = @(@(foreach ($worktree in $utilities) {
@@ -90,7 +94,9 @@ BeforeAll {
       $mode = 'ExactHeadRegisteredSprintBranch'
     }
     $iacResult = Invoke-SprintEndNativeCommand -FilePath git -ArgumentList @('-C', $iacAnchor, 'worktree', 'list', '--porcelain', '-z')
-    $candidates = @(profileWorktrees $iacResult.Output | Where-Object { -not $_.Prunable -and (profileSprint $_.Branch) -eq $sprint })
+    $candidates = @(profileWorktrees $iacResult.Output | Where-Object {
+        -not $_.Prunable -and $(if ($stable) { $_.Branch -ceq 'refs/heads/main' } else { (profileSprint $_.Branch) -eq $sprint })
+      })
     if ($candidates.Count -eq 0) { throw 'ProfileDependency.MissingMatchingSprintIac' }
     if ($candidates.Count -ne 1) { throw 'ProfileDependency.AmbiguousMatchingSprintIac' }
     [pscustomobject]@{ IacRoot = normalizedProfilePath $candidates[0].Path; SprintNumber = $sprint; Binding = $mode; CommonGitDirectory = $commonPath }
@@ -676,6 +682,16 @@ Describe 'SprintEnd typed lifecycle' -Tag 'Unit' {
         $result.SprintNumber | Should -Be '0042'
         $result.Binding | Should -Be 'CurrentRegisteredBranch'
         $result.IacRoot | Should -Be ($script:p49Iac.Replace('\', '/'))
+      }
+
+      It 'selects ATAP.IAC on main for a source on main, also when no Sprint branch exists' {
+        $script:p49Utilities = $script:p49Utilities.Replace('branch refs/heads/source-Sprint-0042-work-items', 'branch refs/heads/main')
+
+        $result = Resolve-ProfileTestIacRoot -UtilitiesRoot $script:p49Source
+
+        $result.Binding | Should -Be 'CurrentStableBranch'
+        $result.SprintNumber | Should -BeNullOrEmpty
+        $result.IacRoot | Should -Be ($script:p49Anchor.Replace('\', '/'))
       }
 
       It 'resolves a detached relocated checkout through its common repository and exact source revision' {

@@ -12,9 +12,9 @@ Entity Framework Core abstractions, Flyway migration helpers
 
 | Source File    | Last Modified            |
 | -------------- | ------------------------ |
-| main-instructions.md | 2026-12-28 16:41:31 |
+| main-instructions.md | 2026-12-28 18:07:36 |
 | ai-local.md | 2026-12-28 17:00:12 |
-| CLAUDE.md (combined) | 2026-12-28 17:00:23 |
+| CLAUDE.md (combined) | 2026-12-28 18:10:42 |
 
 ---
 
@@ -139,8 +139,12 @@ Existing task scope and operation-specific holds still apply.
 
 ## Sprint overview discovery
 
-Use the generic `WorkingPrompts/DesktopCoordinatorStartup.prompt.md` in the
-selected Planning worktree for coordinator and subordinate startup. Resolve
+For coordinator startup, use the prompts in `WorkingPrompts/` of the selected
+Planning worktree: `DesktopCoordinatorPrimary.prompt.md` for the one primary
+coordinator and `DesktopCoordinatorSecondary.prompt.md` for every other
+coordinator. A subordinate chat starts with
+`DesktopOrchestratorCoordination.contract.md`, its binding and one bounded
+assignment. Resolve
 `GitHubRoot` once from runtime/operator configuration. New sprint manifests use
 `Overview.SprintNNNN.code-workspace`; read existing
 `Overview.Sprint.NNNN.code-workspace` files during transition. Match filenames

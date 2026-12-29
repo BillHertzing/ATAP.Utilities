@@ -140,7 +140,7 @@ junctions for all other repos and must not have junctions itself.
 
 - **Sprint worktrees** (branch name includes `sprint-NNNN`): junctions must point to the
   active SharedVSCode **sprint** worktree (for example, the current
-  `E:\GitHub\SharedVSCode` target),
+  `E:\GitHub\SharedVSCode-wt-75-Sprint-0018-work-items` target),
   not the main worktree. Use `-DevSourceRepoPath` for this.
 - **Normal issue worktrees**: junctions point to the SharedVSCode **main** worktree
   (default behavior — just copy targets from the source repo).

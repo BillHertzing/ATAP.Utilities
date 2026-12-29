@@ -12,9 +12,9 @@ Entity Framework Core abstractions, Flyway migration helpers
 
 | Source File    | Last Modified            |
 | -------------- | ------------------------ |
-| main-instructions.md | 2026-12-28 13:46:48 |
-| ai-local.md | 2026-12-28 13:46:48 |
-| CLAUDE.md (combined) | 2026-12-28 13:47:09 |
+| main-instructions.md | 2026-12-28 16:41:31 |
+| ai-local.md | 2026-12-28 17:00:12 |
+| CLAUDE.md (combined) | 2026-12-28 17:00:23 |
 
 ---
 

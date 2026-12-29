@@ -26,6 +26,11 @@
 # (-OmitSprintWorktrees) so the round trip stays idempotent.
 [sandbox_workspace_write]
 writable_roots = [
+  "E:\\GitHub\\SharedVSCode-wt-75-Sprint-0018-work-items",
+  "E:\\GitHub\\_Planning-wt-52-Sprint-0018-work-items",
+  "E:\\GitHub\\ATAP.Utilities-wt-156-Sprint-0018-work-items",
+  "E:\\GitHub\\ATAP.IAC-wt-33-Sprint-0018-work-items",
+  "E:\\GitHub\\Ace-wt-54-Sprint-0018-work-items",
   "C:\\Users\\whertzing\\AppData\\Local\\PSResourceGet",
   "E:\\GitHub\\SharedVSCode\\.git",
   "E:\\GitHub\\ATAP.Utilities\\.git",
